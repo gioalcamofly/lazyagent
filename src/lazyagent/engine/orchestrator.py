@@ -183,11 +183,18 @@ class _Letter:
     tag: str | None = None
     on_sent: Callable[[], None] | None = None
     on_gone: Callable[[], None] | None = None
+    # The work item it is about, for a line to the orchestrator.
+    key: str | None = None
+
+
+def _keys(letters: list[_Letter]) -> list[str]:
+    return list(dict.fromkeys(x.key for x in letters if x.key))
 
 
 class Mailbox:
     """Lines for agents, sent once the agent's turn is over (never in the
-    middle of one): the review-reply delivery path."""
+    middle of one) and the prompt holds nothing of a person's (notices.py):
+    the review-reply delivery path."""
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -218,17 +225,18 @@ class Mailbox:
         return False
 
     def send_now(self, slot: tuple[str, str]) -> bool:
-        """Type ``slot``'s letters now, idle or not (the user's Send
-        anyway); False when there are none, or they are being typed."""
+        """Type ``slot``'s letters now, idle or not, draft or not (the user's
+        Send anyway); False when there are none, or they are being typed."""
         letters = [x for x in self._letters if x.slot == slot]
         if not letters or slot in self._sending:
             return False
-        self._send(slot, letters)
+        self._send(slot, letters, force=True)
         return True
 
     def ready(self, slot: tuple[str, str]) -> bool:
-        """``slot``'s letters go on the next flush: its agent is free."""
-        return self._idle(slot) is True
+        """``slot``'s letters go on the next flush: its agent is free, and
+        no one has text at its prompt."""
+        return self._idle(slot) is True and not self._engine.notices.why(slot)
 
     def _idle(self, slot: tuple[str, str]) -> bool | None:
         """True idle, False busy, None gone."""
@@ -260,11 +268,13 @@ class Mailbox:
                     if letter.on_gone is not None:
                         letter.on_gone()
                 continue
-            if not idle:
+            if not idle or self._engine.notices.blocked(slot, _keys(letters)):
                 continue
             self._send(slot, letters)
 
-    def _send(self, slot: tuple[str, str], letters: list[_Letter]) -> None:
+    def _send(
+        self, slot: tuple[str, str], letters: list[_Letter], *, force: bool = False
+    ) -> None:
         self._letters = [x for x in self._letters if x.slot != slot]
         self._sending.add(slot)
         self._in_flight.extend(letters)
@@ -277,7 +287,12 @@ class Mailbox:
 
         async def send() -> None:
             try:
-                await engine.send_agent_input(slot[0], slot[1], text)
+                if force:
+                    await engine.send_agent_input(slot[0], slot[1], text)
+                    engine.notices.delivered(slot)
+                elif not await engine.notices.deliver(slot, text, _keys(letters)):
+                    self._letters = letters + self._letters
+                    return
             except (ValueError, OSError) as e:
                 log.warning("could not send to %s/%s: %s", slot[0], slot[1] or "orchestrator", e)
                 self._letters = letters + self._letters
@@ -401,7 +416,8 @@ class FirstResponder:
             return
         record["holder"] = "orchestrator"
         record["routed"] = {"at": now, "mandate": self.mandate(key, now)}
-        self.mailbox.post((ORCHESTRATOR_KEY, ""), wake_text(record), tag=f"wake:{record['id']}")
+        self.mailbox.post((ORCHESTRATOR_KEY, ""), wake_text(record), tag=f"wake:{record['id']}",
+                          key=record["key"])
 
     def held(self, key: str) -> bool:
         return key in self.held_keys()

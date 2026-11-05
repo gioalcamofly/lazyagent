@@ -15,8 +15,9 @@ it is ``on_it`` its items leave the user's inbox and the row reads ``agent
 A second delegation on the same row adds its items to the same record: to
 the letter still waiting when there is one, else in a follow-up letter of
 its own. Nothing pending is dropped. A letter waits while the agent is not
-idle: the row says so (``held``: ``waiting for a5 to be free (possibly
-hanged)``), and ``send_now`` (the user's Send anyway) types it at once.
+idle, or someone has text at its prompt (notices.py): the row says so
+(``held``: ``waiting for a5 to be free (possibly hanged)``), and ``send_now``
+(the user's Send anyway) types it at once.
 
 - The agent asks the user something (a question, a brief): those items are
   not the delegated one, so they show on the row instead of the fact.
@@ -132,6 +133,9 @@ class Delegations:
         if key in self._reading:
             return "reading the CI log"
         path = self._engine.status.path_of(key)
+        typing = self._engine.notices.why((path, d["agent"])) if path is not None else ""
+        if typing:
+            return typing
         state = self._engine.agent_states(path).get(d["agent"]) if path is not None else None
         return (state.status.value if state is not None else "starting").replace("_", " ")
 

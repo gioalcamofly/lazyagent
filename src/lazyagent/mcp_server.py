@@ -684,7 +684,8 @@ async def send_agent_input(
     until the current turn ends) or "unchecked" (``confirm=False``).
     ``status_before`` says what the agent was doing; if it was blocked on a
     permission prompt or a question, a warning notes that the text answered
-    that dialog rather than starting a new prompt.
+    that dialog rather than starting a new prompt; if someone had unsent text
+    at the prompt, a warning says it was submitted with this text.
 
     Args:
         worktree_path: Absolute path of the worktree.

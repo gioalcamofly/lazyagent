@@ -100,6 +100,7 @@ from lazyagent.engine.notes import (
 from lazyagent.engine.reviews import ReviewStore, reviews_path
 from lazyagent.engine.scheduler import Scheduler
 from lazyagent.engine.rules.hub import RulesHub
+from lazyagent.engine.notices import Notices
 from lazyagent.engine.status import TICK as STATUS_TICK
 from lazyagent.engine.status import StatusProjection
 from lazyagent.engine.actions import ActionsHub
@@ -322,6 +323,7 @@ class Engine:
         # The orchestrator as first responder: routing, presence, mandate,
         # caps, revert (engine/orchestrator.py); opt-in auto-delegation.
         self.first_responder = FirstResponder(self)
+        self.notices = Notices(self)
         # Explain this and Request a new brief (engine/explain.py, I5).
         self.explainer = Explainer(self)
         self.autodelegate = AutoDelegate(self)
@@ -425,6 +427,7 @@ class Engine:
         if self._started:
             self.events.emit(ENGINE_SHUTDOWN, {"reason": reason})
         self._started = False
+        self.notices.stop()
         self._scheduler.stop()
         self.status.stop()
         self.actionables.stop()
@@ -1161,6 +1164,7 @@ class Engine:
             worktree_path=key,
             agent_id=agent_id,
             observer=observer,
+            prompt_reader=provider.prompt_reader,
             spawn_id=spawn_id,
         )
         self._tokens[token] = (key, agent_id)
@@ -1303,7 +1307,8 @@ class Engine:
             self._end_notes(self._notes_ids.pop(slot, None), keep=True)
             raise
         session = AgentSession(
-            command, worktree_path=ORCHESTRATOR_KEY, observer=observer
+            command, worktree_path=ORCHESTRATOR_KEY, observer=observer,
+            prompt_reader=provider.prompt_reader,
         )
         self._tokens[token] = (ORCHESTRATOR_KEY, "")
         return self._start_agent(

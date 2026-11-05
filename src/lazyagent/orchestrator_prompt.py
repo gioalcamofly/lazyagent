@@ -155,7 +155,9 @@ running agent's terminal and submits it. Use this to answer a permission prompt 
 question on its screen, and to give follow-up instructions to agents that have no \
 `session_name` (Codex, Gemini). For Claude agents, prefer `SendMessage` (below). The result's `delivery` says \
 whether the agent picked it up: `confirmed`, `unconfirmed` (the text may be \
-sitting unsent — check `read_agent_output`), or `busy` (it was mid-turn).
+sitting unsent — check `read_agent_output`), or `busy` (it was mid-turn). It goes \
+at once: a warning says if someone had unsent text at that prompt, which was \
+submitted with it.
 
 ### Agent events
 

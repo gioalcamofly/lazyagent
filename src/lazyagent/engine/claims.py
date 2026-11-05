@@ -78,7 +78,7 @@ HOLD_NOTE_CHARS = 60
 # may not answer (approvals) or was not routed (questions, briefs), and a
 # review a teammate asked of the user.
 USERS_KINDS = frozenset({"approval", "question", "turn_question", "decision",
-                         "review_request"})
+                         "review_request", "notice_waiting"})
 # The finished work of the orchestrator's own workers it holds first.
 AUTO_HOLD_KINDS = frozenset({"done", "review"})
 NO_RESPONSE = "orchestrator did not respond"
@@ -519,25 +519,35 @@ class Claims:
             s.status.value in _IDLE or s.at_prompt_on_background for s in states.values()
         )
 
+    def retry(self) -> None:
+        """Try again the lines a person's typing held back (notices.py)."""
+        if self._wakes and self.orchestrator_alive():
+            self._wake()
+
     def _wake(self) -> None:
-        """Send the waiting lines once the orchestrator's turn is over:
-        never in the middle of one."""
+        """Send the waiting lines once the orchestrator's turn is over, never
+        in the middle of one, and never over what a person has typed. A line
+        stays queued until it is typed."""
         if self._waking or not self._orchestrator_idle():
             return
         # Only what still waits for it: a line whose pass or hold ended is moot.
-        wakes = [w for w in self._wakes if w.key in self.active or w.key in self.holds]
-        self._wakes = []
-        if not wakes:
-            return
+        self._wakes = [w for w in self._wakes if w.key in self.active or w.key in self.holds]
+        wakes = list(self._wakes)
         agent_ids = self._engine.agent_ids(ORCHESTRATOR_KEY)
-        if not agent_ids:
+        if not wakes or not agent_ids:
+            return
+        slot = (ORCHESTRATOR_KEY, agent_ids[0])
+        keys = [w.key for w in wakes]
+        notices = self._engine.notices
+        if notices.blocked(slot, keys):
             return
         text = "\n".join(w.text for w in wakes)
         self._waking = True
 
         async def send() -> None:
             try:
-                await self._engine.send_agent_input(ORCHESTRATOR_KEY, agent_ids[0], text)
+                if await notices.deliver(slot, text, keys):
+                    self._wakes = [w for w in self._wakes if all(w is not x for x in wakes)]
             except (ValueError, OSError) as e:
                 log.warning("could not wake the orchestrator: %s", e)
             finally:
@@ -547,7 +557,6 @@ class Claims:
             self._engine._spawn(send())
         except RuntimeError:  # no loop (a sync test): try on the next pass
             self._waking = False
-            self._wakes = wakes + self._wakes
 
     # --- What comes back to the user ---
 

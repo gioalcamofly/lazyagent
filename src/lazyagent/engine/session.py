@@ -48,6 +48,7 @@ import pyte
 
 from lazyagent import diagnostics as diag
 from lazyagent.agent_observers import AgentLifecycleEvent, AgentObserver
+from lazyagent.agent_prompt import DRAFT, EMPTY
 from lazyagent.engine.screen import (
     SNAPSHOT_SCROLLBACK_LINES,
     ScrollbackScreen,
@@ -148,12 +149,53 @@ def env_hang_seconds() -> float:
 # same chunk. Bounded, because a busy or silent agent must not stall the submit.
 SUBMIT_ACK_TIMEOUT = _env_seconds("LAZYAGENT_SUBMIT_ACK_TIMEOUT", 2.0)
 
+# How long after the last key a person counts as typing: the engine types no
+# notice into that terminal yet (engine/notices.py). Long enough for a key to
+# reach the screen and for a pause between words.
+KEY_QUIET_SECONDS = _env_seconds("LAZYAGENT_KEY_QUIET_SECONDS", 3.0)
+
 # Small floor applied after the acknowledgement. The child redraws as soon as
 # it has *parsed* the paste, which can be a beat before its input state has
 # committed; a submit key racing into the same dispatch batch would submit the
 # prompt as it was before the paste. There is no observable signal for that
 # commit, so this one is a delay by necessity — kept tiny and overridable.
 SUBMIT_SETTLE_DELAY = _env_seconds("LAZYAGENT_SUBMIT_SETTLE_DELAY", 0.05)
+
+
+# Input that no person typed: mouse reports, focus changes, and the terminal's
+# answers to the child's queries.
+_NOT_KEYS = re.compile(
+    rb"\x1b\[<\d+;\d+;\d+[Mm]"  # SGR mouse
+    rb"|\x1b\[M[\x20-\xff]{3}"  # X10 mouse
+    rb"|\x1b\[[IO]"  # focus in, out
+    rb"|\x1b\[\d+;\d+R"  # cursor position
+    rb"|\x1b\[[?>]?[\d;]*[cn]"  # device attributes, status
+    rb"|\x1b\[\?[\d;]+(?:\$y|u)"  # mode and keyboard reports
+    rb"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC answers
+    rb"|\x1b[P_^][^\x1b]*\x1b\\"  # DCS, APC, PM answers
+)
+_PASTE = re.compile(rb"\x1b\[200~.*?\x1b\[201~", re.DOTALL)
+# Arrow keys and the like: they move the cursor, they add no text.
+_KEY_SEQUENCE = re.compile(rb"\x1b(?:\[[\d;:?]*[ -/]*[@-~]|O.|.)?", re.DOTALL)
+
+
+def _as_bytes(data: bytes | str) -> bytes:
+    return data.encode("utf-8", "replace") if isinstance(data, str) else data
+
+
+def typed_after(typed: int, keys: bytes) -> int:
+    """How many characters are unsent after ``keys``, ``typed`` before them,
+    going by the keys alone. Only a guess, for a prompt the screen cannot say
+    about: Enter, Ctrl-C and Ctrl-U empty it, Backspace takes one."""
+    keys = _PASTE.sub(b"x", keys)
+    for byte in _KEY_SEQUENCE.sub(b"", keys):
+        if byte in (0x0d, 0x0a, 0x03, 0x15):
+            typed = 0
+        elif byte in (0x7f, 0x08):
+            typed = max(0, typed - 1)
+        elif byte >= 0x20 and not 0x80 <= byte <= 0xbf:  # one per UTF-8 character
+            typed += 1
+    return typed
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +376,12 @@ class TerminalSession:
         # Set on every output chunk; send_input waits on it to know the child
         # has read what we wrote. See SUBMIT_ACK_TIMEOUT.
         self._output_event = asyncio.Event()
+        # What a person (or a client on their behalf) sent; see input_block.
+        self.last_key_at: float | None = None  # time.monotonic()
+        self.typed_unsent = 0
+        # While send_input is between its paste and its Enter, keys wait here.
+        self._sends = 0
+        self._held_input: list[bytes | str] = []
 
         self.exit_code: int | None = None
         self._emulator: PtyEmulator | None = None
@@ -708,7 +756,46 @@ class TerminalSession:
         """Queue raw input for the child (keys, mouse reports, commands)."""
         if self._emulator is None:
             raise RuntimeError("terminal is not running")
+        keys = _NOT_KEYS.sub(b"", _as_bytes(data))
+        if keys:
+            self.last_key_at = time.monotonic()
+        if self._sends:
+            self._held_input.append(data)
+            return
+        self.typed_unsent = typed_after(self.typed_unsent, keys)
+        self._put(data)
+
+    def _put(self, data: bytes | str) -> None:
         self._emulator.recv_queue.put_nowait(["stdin", data])
+
+    def _release_input(self) -> None:
+        held, self._held_input = self._held_input, []
+        if self._emulator is None:
+            return
+        for data in held:
+            self.write(data)
+
+    def input_block(self) -> str | None:
+        """Why the engine should not type here now: ``"keys"`` (a key in the
+        last :data:`KEY_QUIET_SECONDS`), ``"draft"`` (unsent text at the
+        prompt), or None."""
+        at = self.last_key_at
+        if at is not None and time.monotonic() - at < KEY_QUIET_SECONDS:
+            return "keys"
+        return "draft" if self.has_draft() else None
+
+    def has_draft(self) -> bool:
+        """Unsent text at the prompt: what the screen shows where the
+        provider's prompt can be read, else what the keys add up to."""
+        state = self._read_prompt()
+        if state == EMPTY:
+            self.typed_unsent = 0
+            return False
+        return state == DRAFT or self.typed_unsent > 0
+
+    def _read_prompt(self) -> str | None:
+        """``EMPTY``, ``DRAFT`` or None when this session cannot tell."""
+        return None
 
     def resize(self, rows: int, cols: int) -> None:
         """Resize the PTY and the headless screen together."""
@@ -747,13 +834,23 @@ class TerminalSession:
         # Cleared before the write so only output produced *after* it counts
         # as an acknowledgement.
         self._output_event.clear()
-        self.write(self.frame_input(text))
+        self._put(self.frame_input(text))
 
         if not submit:
             return
 
-        await self._await_child_ack()
-        self.write(SUBMIT_KEY)
+        # A key from now to the Enter would be submitted with the text: it
+        # waits, and lands in the prompt the submit leaves empty.
+        self._sends += 1
+        try:
+            await self._await_child_ack()
+            if self._emulator is not None:
+                self._put(SUBMIT_KEY)
+                self.typed_unsent = 0
+        finally:
+            self._sends -= 1
+            if not self._sends:
+                self._release_input()
 
     async def _await_child_ack(self) -> None:
         """Wait (briefly, and bounded) for the child to react to our write."""
@@ -881,6 +978,7 @@ class AgentSession(TerminalSession):
         worktree_path: str,
         agent_id: str = "",
         observer: AgentObserver | None = None,
+        prompt_reader: Callable[[ScrollbackScreen], str | None] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(
@@ -894,6 +992,7 @@ class AgentSession(TerminalSession):
         # The last CPU sample of the process tree: (time.monotonic(), ticks).
         self._cpu: tuple[float, int] | None = None
         self._observer = observer or AgentObserver()
+        self._prompt_reader = prompt_reader
         # Whether it has had a turn since it started (AgentObserver.turned).
         self.turned = bool(self._observer.turned)
         self.background_runs = 0
@@ -960,6 +1059,9 @@ class AgentSession(TerminalSession):
             previous=self.status.value,
             confidence=confidence.value,
         )
+        if new_status == AgentStatus.RUNNING and self.status != AgentStatus.RUNNING:
+            # A turn began: what the keys added up to was an answer, not a draft.
+            self.typed_unsent = 0
         self.status = new_status
         self.confidence = confidence
         self.detail = detail
@@ -1079,6 +1181,12 @@ class AgentSession(TerminalSession):
                 )
             )
         self.poll()
+
+    def _read_prompt(self) -> str | None:
+        if self._prompt_reader is None:
+            return None
+        self.flush()
+        return self._prompt_reader(self.screen)
 
     def _on_disconnect(self) -> None:
         self._apply_events(self._observer.on_disconnect())
