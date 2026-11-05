@@ -623,8 +623,9 @@ Delegate sends **every** delegable item of the row to its agent in one
 letter, a numbered list (the button reads "Delegate all (2)" when there are
 several; an item about the agent itself, its own Hanged?, is left out); in
 the expanded line, **Delegate this one** on an item's own section sends it alone.
-A letter goes once the agent's turn is over. Until then the row says why it
-waits ("waiting for a5 to be free (possibly hanged)"), and after a minute
+A letter goes once the agent's turn is over and no one has text at its
+prompt. Until then the row says why it waits ("waiting for a5 to be free
+(possibly hanged)", "(unsent text at its prompt)"), and after a minute
 the expanded line offers **Send anyway** (typed at once, whatever the agent
 is doing). Delegating again on the same row adds the new items to the letter
 still waiting, or sends them in a follow-up once it went: nothing pending is
