@@ -32,10 +32,12 @@ The rows themselves stay a projection (status.py); this store keeps only:
   mandate there is none (engine/orchestrator.py).
 - **orchestrator**, today's counts of its own decisions and actions (the
   caps on autonomy, ``auto_actions`` / ``auto_reverted``).
-- **released**, the orchestrator's last release of a pass or a hold on each
-  item (``{outcome, note, at}``): the row's note for :data:`RELEASED_FOR`.
-- **spawned**, who spawned each agent of an item (the orchestrator's
-  workers, whose finished work it holds first: claims.py).
+- **released**, the orchestrator's (or a holding agent's) last release of a
+  pass or a hold on each item (``{outcome, note, at, by?}``, ``by`` only for
+  an agent): the row's note for :data:`RELEASED_FOR`.
+- **spawned**, who spawned each agent of an item (``{by, at, path?}``:
+  ``orchestrator``, or ``agent:<id>`` with its worktree ``path``), whose
+  finished work that spawner holds first: claims.py.
 - **delegations**, inbox items the user delegated to the branch's agent
   (delegation.py).
 - **orchestrator_report**, the orchestrator's own last ``status_report``
@@ -514,8 +516,11 @@ class Overlay:
 
     # --- The orchestrator's ---
 
-    def release(self, key: str, outcome: str, note: str, now: float) -> None:
+    def release(self, key: str, outcome: str, note: str, now: float,
+                by: str = "orchestrator") -> None:
         self.released[key] = {"outcome": outcome, "note": note, "at": now}
+        if by != "orchestrator":
+            self.released[key]["by"] = by
         self.changed()
 
     def released_note(self, key: str, now: float) -> dict[str, Any] | None:
@@ -528,14 +533,31 @@ class Overlay:
             return None
         return r
 
-    def set_spawned(self, key: str, agent_id: str, by: str, now: float) -> None:
-        self.spawned.setdefault(key, {})[agent_id] = {"by": by, "at": now}
+    def set_spawned(self, key: str, agent_id: str, by: str, now: float,
+                    path: str = "") -> None:
+        """``agent_id`` on ``key`` was spawned by ``by``: ``orchestrator``, or
+        ``agent:<id>`` with ``path``, that agent's worktree."""
+        record: dict[str, Any] = {"by": by, "at": now}
+        if path:
+            record["path"] = path
+        self.spawned.setdefault(key, {})[agent_id] = record
         self.changed()
 
     def spawned_by(self, key: str) -> dict[str, str]:
         """agent id → who spawned it (only what was recorded)."""
         return {a: r["by"] for a, r in self.spawned.get(key, {}).items()
                 if isinstance(r, dict) and isinstance(r.get("by"), str)}
+
+    def spawners(self, key: str) -> dict[str, tuple[str, str]]:
+        """agent id → ``(by, path)`` of who spawned it: ``("orchestrator",
+        "")``, or ``("agent:<id>", <its worktree>)``."""
+        out = {}
+        for a, r in self.spawned.get(key, {}).items():
+            if not isinstance(r, dict) or not isinstance(r.get("by"), str):
+                continue
+            path = r.get("path")
+            out[a] = (r["by"], path if isinstance(path, str) else "")
+        return out
 
     def prune(self, now: float) -> None:
         for key, ring in list(self.timeline.items()):

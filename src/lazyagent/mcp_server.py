@@ -440,7 +440,9 @@ async def actionables_list(include_hidden: bool = False, include_held: bool = Fa
     Args:
         include_hidden: Also the parked items (with ``park`` set).
         include_held: Also the items a hold or pass keeps from the user,
-            with ``held_by`` {holder, note, until}.
+            with ``held_by`` {holder, note, until} (``holder`` is
+            ``orchestrator``, or ``agent:<id>`` with ``holder_path`` for an
+            agent holding its worker's finished work).
 
     Returns:
         Object with ``table`` (plain text, ready to show), ``items`` (id,
@@ -463,7 +465,11 @@ async def orchestrator_release(key: str, outcome: str, note: str = "") -> dict:
     orchestrator"; its status_list row has ``claim`` set and reads
     "orchestrator · looking"), or your own hold (``orchestrator_hold``, or
     the engine's hold on a worker you spawned; the row has ``hold`` set).
-    Orchestrator only.
+    Orchestrator only, with one exception: an agent that spawned workers
+    (``spawn_agent``) is woken with "Item <key>: agent <id> (spawned by
+    you) — …; held for you until HH:MM" when one finishes, and releases
+    that hold with this tool (only a hold it holds; its row reads "agent
+    <id> · <note>" and its note "agent <id>: <note>").
 
     Call it once you have dealt with the item (``outcome="done"``), or to
     hand it back to the user (``outcome="returned"`` with a short ``note``
@@ -500,7 +506,9 @@ async def orchestrator_hold(key: str, note: str, ttl_s: int = 7200) -> dict:
     It widens nothing: questions and briefs still follow your mandate, and
     tool approvals stay with the user. End it with ``orchestrator_release``
     (done, or returned with a note); past ``ttl_s`` it goes to the user as
-    "orchestrator did not respond". Holding again renews it.
+    "orchestrator did not respond". Holding again renews it. An agent that
+    holds its worker's finished work (it spawned that worker) may only
+    renew that hold with this tool.
 
     Args:
         key: The work item's key (``status_list`` rows).

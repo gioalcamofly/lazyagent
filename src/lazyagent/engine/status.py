@@ -419,7 +419,9 @@ def row_note(facts: Facts) -> dict[str, Any] | None:
         })
     released = facts.released
     if released is not None and released.get("note"):
-        found.append({"text": f"orchestrator: {released['note']}", "by": "orchestrator",
+        by = released.get("by") or "orchestrator"
+        who = "agent " + by[len("agent:"):] if by.startswith("agent:") else by
+        found.append({"text": f"{who}: {released['note']}", "by": by,
                       "at": released["at"]})
     # The later one wins; on a tie the report over the notes, as before.
     return max(reversed(found), key=lambda n: n.get("at") or 0, default=None)
@@ -433,6 +435,9 @@ def holder_of(facts: Facts, derived: Derived, zone: str) -> str | None:
     or was delegated the item); else None (others, stalled, done)."""
     if zone == "inbox":
         return "user"
+    if derived.rule == HOLD_RULE and facts.hold is not None \
+            and facts.hold.get("holder", "orchestrator") != "orchestrator":
+        return "agent"  # an agent holds its worker's finished work (claims.py)
     if facts.holder == "orchestrator" or derived.rule in (CLAIM_RULE, HELD_RULE, HOLD_RULE):
         return "orchestrator"
     if zone == "parked":

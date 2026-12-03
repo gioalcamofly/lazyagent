@@ -180,7 +180,7 @@ Each line's state comes from the first rule that matches, top to bottom. An unkn
 | verb | state | when | key |
 |---|---|---|---|
 | orchestrator | orchestrator · looking | You passed it to the orchestrator |  |
-| orchestrator | orchestrator · (holding / ‹the orchestrator's hold note›) | The orchestrator holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |  |
+| orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |  |
 | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |  |
 | agent | ‹why its letter waits› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |  |
 | ‹your label's ball› | (the state below) | Your gesture is label |  |
@@ -227,7 +227,7 @@ First match wins. *queue off*: rules for an engine without the inbox queue.
 | 5 | `park` (locked) | (the ball below) | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Your gesture is park and not (the top inbox item's level is known and the top inbox item's level is now) |
 | 6 | `queue` (locked) | you | ‹the top inbox item's state› | There are open inbox items on the work item |
 | 7 | `claim` (locked) | orchestrator | orchestrator · looking | You passed it to the orchestrator |
-| 8 | `hold` (locked) | orchestrator | orchestrator · (holding / ‹the orchestrator's hold note›) | The orchestrator holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |
+| 8 | `hold` (locked) | orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |
 | 9 | `held` (locked) | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |
 | 10 | `delegated` (locked) | agent | ‹why its letter waits› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |
 | 11 | `approve` *queue off* | you | approve: ‹the agent's detail› | The inbox queue is off and the agents' statuses include waiting for approval |
@@ -492,8 +492,9 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `gesture.waiting` | a feeder's Waiting lane | bool | overlay | per pass | free |
 | `gesture.source` | the feeder that parked it | text | overlay | per pass | free |
 | `claim.active` | you passed it to the orchestrator | bool | claims | per pass | free |
-| `hold.active` | the orchestrator holds it | bool | claims | per pass | free |
-| `hold.note` | the orchestrator's hold note (empty: none) | text | claims | per pass | free |
+| `hold.active` | the orchestrator or the worker's spawning agent holds it | bool | claims | per pass | free |
+| `hold.holder` | who holds it: orchestrator, or agent <id> (empty: none) | text | claims | per pass | free |
+| `hold.note` | the hold's note (empty: none) | text | claims | per pass | free |
 | `holder` | who holds a routed item here (empty: nobody) | text | first responder | per pass | free |
 | `delegation.phase` | the delegation's phase | text | delegation | per pass | free |
 | `delegation.agent` | the agent it was delegated to | text | delegation | per pass | free |

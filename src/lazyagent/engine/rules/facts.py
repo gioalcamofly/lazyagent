@@ -382,6 +382,11 @@ def _tracker_qa(c: RowContext) -> Any:
     return _feeder_fact(c, "tracker.qa")
 
 
+def _holder_name(hold: dict[str, Any]) -> str:
+    holder = hold.get("holder") or "orchestrator"
+    return "agent " + holder[len("agent:"):] if holder.startswith("agent:") else holder
+
+
 def _delegation(key: str) -> Getter:
     def get(c: RowContext) -> Any:
         d = c.facts.delegation
@@ -887,9 +892,12 @@ _fact("gesture.source", TEXT, "the feeder that parked it", _OV, "per pass", "fre
 
 _fact("claim.active", BOOL, "you passed it to the orchestrator", "claims", "per pass",
       "free", row=lambda c: c.facts.claim is not None)
-_fact("hold.active", BOOL, "the orchestrator holds it", "claims", "per pass", "free",
-      row=lambda c: c.facts.hold is not None)
-_fact("hold.note", TEXT, "the orchestrator's hold note (empty: none)", "claims",
+_fact("hold.active", BOOL, "the orchestrator or the worker's spawning agent holds it",
+      "claims", "per pass", "free", row=lambda c: c.facts.hold is not None)
+_fact("hold.holder", TEXT, "who holds it: orchestrator, or agent <id> (empty: none)", "claims",
+      "per pass", "free",
+      row=lambda c: UNKNOWN if c.facts.hold is None else _holder_name(c.facts.hold))
+_fact("hold.note", TEXT, "the hold's note (empty: none)", "claims",
       "per pass", "free",
       row=lambda c: UNKNOWN if c.facts.hold is None else c.facts.hold.get("note") or "")
 _fact("holder", TEXT, "who holds a routed item here (empty: nobody)", "first responder",

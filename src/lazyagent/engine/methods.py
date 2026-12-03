@@ -28,7 +28,7 @@ from lazyagent.agent_providers import (
 )
 from lazyagent.engine import actions, approvals
 from lazyagent.engine import overlay as overlay_mod
-from lazyagent.engine.claims import NOTHING_TO_RELEASE
+from lazyagent.engine.claims import HOLDER, NOTHING_TO_RELEASE, agent_holder
 from lazyagent.engine.events import ENGINE_RESTORED, REVIEW_REPLIED
 from lazyagent.engine.notes import MODES as NOTES_MODES
 from lazyagent.engine.notes import Notes, NotesConflict, NotesStore
@@ -435,7 +435,7 @@ class EngineMethods:
                 check_comment_id(comment_id)
 
         # The caps bind agents (the orchestrator included), not the user.
-        role, _ = self._caller(params)
+        role, caller_slot = self._caller(params)
         responder = self._engine.first_responder
         held_key = None
         if role == ORCHESTRATOR_BY and kind == AGENT_KIND:
@@ -473,12 +473,16 @@ class EngineMethods:
             raise
         if caps is not None:
             caps.done()
-        if role == ORCHESTRATOR_BY and kind == AGENT_KIND:
-            # Its workers' finished work is held for it first (claims.py).
+        if role != USER_BY and kind == AGENT_KIND and caller_slot is not None:
+            # Its workers' finished work is held for it first (claims.py):
+            # the orchestrator's, or an agent's (addressed by its worktree).
             key = self._engine.status.key_of(worktree_path)
             if key is not None:
+                by, parent = ORCHESTRATOR_BY, ""
+                if role == AGENT_BY:
+                    by, parent = agent_holder(caller_slot[1]), caller_slot[0]
                 self._engine.overlay.set_spawned(
-                    key, info.agent_id, ORCHESTRATOR_BY, self._engine.status.clock()
+                    key, info.agent_id, by, self._engine.status.clock(), path=parent
                 )
         if held_key is not None:
             responder.record_action(
@@ -1579,18 +1583,26 @@ class EngineMethods:
         """The orchestrator ends its pass or hold on a work item. Params:
         key, outcome (``done``, or ``returned``: back to the user's Round with
         the note), note (shown on the row either way), caller (the
-        orchestrator's token)."""
-        role, _ = self._caller(params)
-        if role != ORCHESTRATOR_BY:
+        orchestrator's token). An agent's token releases only a hold that
+        agent holds (its worker's finished work, claims.py)."""
+        role, slot = self._caller(params)
+        if role == USER_BY:
             raise ValueError("Only the orchestrator releases its claims (its token)")
         key = self._key(params)
+        holder, holder_path = HOLDER, ""
+        if role == AGENT_BY:
+            assert slot is not None
+            # Claims.release refuses what another holds.
+            holder, holder_path = agent_holder(slot[1]), slot[0]
         outcome = params.get("outcome")
         if not isinstance(outcome, str):
             raise ValueError("outcome must be a string")
         note = params.get("note", "")
         if not isinstance(note, str):
             raise ValueError("note must be a string")
-        claim = self._engine.claims.release(key, outcome, note)
+        claim = self._engine.claims.release(
+            key, outcome, note, holder=holder, holder_path=holder_path
+        )
         self._engine.status.flush()
         if claim is None:
             # Already ended (released, lapsed, or its worktree went): the
@@ -1605,14 +1617,42 @@ class EngineMethods:
         waits on a merge: the row reads "orchestrator · <note>" in flight
         and never reaches Round. Params: key, note, ttl_s (default 7200, at
         most 28800), caller (the orchestrator's token). End it with
-        orchestrator_release; past ttl_s it goes to the user."""
-        role, _ = self._caller(params)
-        if role != ORCHESTRATOR_BY:
+        orchestrator_release; past ttl_s it goes to the user. An agent's
+        token only renews a hold it holds (its worker's finished work): the
+        same items stay hidden, nothing more."""
+        role, slot = self._caller(params)
+        if role == USER_BY:
             raise ValueError("Only the orchestrator holds items (its token)")
         key = self._key(params)
-        hold = self._engine.claims.hold(key, params.get("note"), ttl_s=params.get("ttl_s"))
+        claims = self._engine.claims
+        if role == AGENT_BY:
+            assert slot is not None
+            holder, holder_path = agent_holder(slot[1]), slot[0]
+            if not self._agent_holds(key, holder, holder_path):
+                raise ValueError(
+                    "Only the orchestrator holds items (its token); an agent only renews "
+                    "a hold it holds (its worker's finished work)"
+                )
+            held = claims.holds[key]
+            hold = claims.hold(
+                key, params.get("note"), ttl_s=params.get("ttl_s"), by=held.by,
+                items=held.items, agent=held.agent, holder=holder, holder_path=holder_path,
+            )
+            self._engine.status.flush()
+            return {"key": key, "hold": hold.to_dict()}
+        held = claims.holds.get(key)
+        if held is not None and held.holder != HOLDER:
+            raise ValueError(
+                f"{key} is held by {held.holder_name} ({held.holder_path}): only it renews it"
+            )
+        hold = claims.hold(key, params.get("note"), ttl_s=params.get("ttl_s"))
         self._engine.status.flush()
         return {"key": key, "hold": hold.to_dict()}
+
+    def _agent_holds(self, key: str, holder: str, holder_path: str) -> bool:
+        held = self._engine.claims.holds.get(key)
+        return held is not None and key not in self._engine.claims.active \
+            and (held.holder, held.holder_path) == (holder, holder_path)
 
     async def decision_answer(self, params: dict) -> Any:
         """Answer a brief. Params: id, choice (an option's key; with no

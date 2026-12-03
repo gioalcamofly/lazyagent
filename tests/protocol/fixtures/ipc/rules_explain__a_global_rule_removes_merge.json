@@ -61,7 +61,7 @@
           "failed": "hold.active",
           "id": "hold",
           "origin": "builtin",
-          "said": "The orchestrator holds it",
+          "said": "The orchestrator or the worker's spawning agent holds it",
           "value": "false"
         },
         {

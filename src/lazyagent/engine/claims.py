@@ -34,6 +34,18 @@ ends a pass or a hold; its note stays on the row (``orchestrator: <note>``)
 and on the timeline. Releasing what already ended is ``nothing_to_release``,
 not an error.
 
+An **agent** can spawn workers too (a project agent in its worktree): then
+the finished work of its workers is held for that agent, not the
+orchestrator (``holder`` ``agent:<id>``, ``holder_path`` its worktree), the
+row reads ``agent <id> · <note>``, and the agent is woken with the same line
+(through :mod:`~lazyagent.engine.notices`, once its own turn is over). It
+releases with ``orchestrator_release``, or renews with ``orchestrator_hold``,
+only a hold it holds; the orchestrator cannot release it, the user can take
+it back. If the agent is gone when its worker finishes, or while it holds,
+the hold is the orchestrator's (same ``until``), and with no orchestrator
+either the item is the user's, as before. An unreleased hold expires to the
+user: "agent <id> did not respond".
+
 A pass or a hold whose worktree goes ends quietly (nothing to return, no
 wake line); so does an automatic hold whose agent is stopped.
 
@@ -111,14 +123,27 @@ class Claim:
     # An automatic hold hides only these items (their ids), of this agent.
     items: tuple[str, ...] = ()
     agent: str = ""
+    # An agent's hold (holder ``agent:<id>``): the worktree of that agent.
+    holder_path: str = ""
 
     @property
     def auto(self) -> bool:
         return bool(self.items)
 
+    @property
+    def holder_slot(self) -> tuple[str, str] | None:
+        """The holding agent's ``(worktree, agent id)``; None for the
+        orchestrator."""
+        return agent_slot(self.holder, self.holder_path)
+
+    @property
+    def holder_name(self) -> str:
+        """``orchestrator`` or ``agent <id>``, as rows and lines say it."""
+        return holder_name(self.holder)
+
     def to_dict(self) -> dict[str, Any]:
         if self.kind == "hold":
-            return {
+            out = {
                 "key": self.key,
                 "holder": self.holder,
                 "at": self.at,
@@ -127,6 +152,9 @@ class Claim:
                 "note": self.note,
                 "auto": self.auto,
             }
+            if self.holder_path:
+                out["holder_path"] = self.holder_path
+            return out
         return {
             "key": self.key,
             "holder": self.holder,
@@ -149,21 +177,24 @@ class Returned:
 
     @property
     def state(self) -> str:
+        who = self.claim.holder_name
         if self.reason == "returned":
-            return clip_words(self.note) if self.note else "returned by orchestrator"
+            return clip_words(self.note) if self.note else f"returned by {who}"
         if self.claim.kind == "hold" and self.reason == "expired":
-            return NO_RESPONSE
+            return NO_RESPONSE if who == HOLDER else f"{who} did not respond"
         return "delegation lapsed"
 
     @property
     def detail(self) -> str:
+        who = self.claim.holder_name
         if self.reason == "expired" and self.claim.kind == "hold":
-            return f"{NO_RESPONSE}: its hold ({self.claim.note}) expired"
+            return f"{self.state}: its hold ({self.claim.note}) expired"
         if self.reason == "expired":
             return "the claim expired before the orchestrator released it"
+        the = "the " if who == HOLDER else ""
         if self.reason == "orchestrator_gone":
-            return "the orchestrator exited while it held the item"
-        return self.note or "the orchestrator handed it back"
+            return f"{the}{who} exited while it held the item"
+        return self.note or f"{the}{who} handed it back"
 
 
 @dataclass
@@ -171,6 +202,28 @@ class _Wake:
     key: str
     text: str
     at: float = field(default_factory=time.time)
+    # Whom it wakes: an agent's (worktree, id); None for the orchestrator.
+    slot: tuple[str, str] | None = None
+
+
+AGENT_PREFIX = "agent:"
+
+
+def agent_holder(agent_id: str) -> str:
+    return AGENT_PREFIX + agent_id
+
+
+def agent_slot(holder: str, path: str) -> tuple[str, str] | None:
+    """``(worktree, agent id)`` of an agent holder; None for the orchestrator."""
+    if holder.startswith(AGENT_PREFIX) and path:
+        return path, holder[len(AGENT_PREFIX):]
+    return None
+
+
+def holder_name(holder: str) -> str:
+    if holder.startswith(AGENT_PREFIX):
+        return "agent " + holder[len(AGENT_PREFIX):]
+    return holder
 
 
 def hold_wake_text(claim: Claim, what: str) -> str:
@@ -204,7 +257,8 @@ class Claims:
         self._auto_seen: set[str] = set()
         self._auto_turns: set[tuple[str, str, int, str]] = set()
         self._wakes: list[_Wake] = []
-        self._waking = False
+        # Whom a wake is being typed to now (None: the orchestrator).
+        self._waking: set[tuple[str, str] | None] = set()
         engine.actionables.add_detector(self.items)
         engine.actionables.on_dismiss.append(self._dismissed)
 
@@ -214,6 +268,15 @@ class Claims:
 
     def orchestrator_alive(self) -> bool:
         return self._engine.has_agent(ORCHESTRATOR_KEY)
+
+    def agent_alive(self, slot: tuple[str, str]) -> bool:
+        """Whether the agent ``(worktree, id)`` has a live process."""
+        session = self._engine.get_session(*slot)
+        return session is not None and bool(getattr(session, "running", False))
+
+    def holder_alive(self, claim: Claim) -> bool:
+        slot = claim.holder_slot
+        return self.orchestrator_alive() if slot is None else self.agent_alive(slot)
 
     def get(self, key: str) -> dict[str, Any] | None:
         claim = self.active.get(key)
@@ -241,7 +304,10 @@ class Claims:
         claim = self.active.get(key) or self.holds.get(key)
         if claim is None:
             return None
-        return {"holder": claim.holder, "note": claim.note, "until": claim.until}
+        out = {"holder": claim.holder, "note": claim.note, "until": claim.until}
+        if claim.holder_path:
+            out["holder_path"] = claim.holder_path
+        return out
 
     # --- Gestures ---
 
@@ -288,12 +354,19 @@ class Claims:
         self, key: str, note: Any, *, ttl_s: Any = None, by: str = "orchestrator",
         items: tuple[str, ...] = (), wake: str | None = None,
         row: dict[str, Any] | None = None, agent: str = "",
+        holder: str = HOLDER, holder_path: str = "",
     ) -> Claim:
-        """The orchestrator holds ``key`` itself for ``ttl_s`` seconds
+        """The orchestrator (or ``holder``, an agent ``agent:<id>`` in
+        ``holder_path``) holds ``key`` itself for ``ttl_s`` seconds
         (:data:`HOLD_TTL` by default, at most :data:`MAX_HOLD_TTL`) while it
         verifies or waits; a second hold renews it."""
-        if not self.orchestrator_alive():
-            raise ValueError("No orchestrator is running")
+        slot = agent_slot(holder, holder_path)
+        if slot is None:
+            holder, holder_path = HOLDER, ""
+            if not self.orchestrator_alive():
+                raise ValueError("No orchestrator is running")
+        elif not self.agent_alive(slot):
+            raise ValueError(f"{holder_name(holder)} is not running")
         if not isinstance(note, str) or not note.strip():
             raise ValueError("note is required: what you are doing (shown on the row)")
         if row is None:
@@ -313,23 +386,28 @@ class Claims:
         now = self.clock()
         note = " ".join(note.split())[:HOLD_NOTE_CHARS]
         hold = Claim(key, row["worktree_path"], now, now + float(ttl_s), by,
-                     kind="hold", note=note, items=items, agent=agent)
+                     kind="hold", note=note, items=items, agent=agent, holder=holder,
+                     holder_path=holder_path)
         self.holds[key] = hold
         self.returned.pop(key, None)
         self._engine.events.emit(HOLD_CREATED, {"hold": hold.to_dict()})
         until = time.strftime("%H:%M", time.localtime(hold.until))
-        self._engine.overlay.add(key, "delegate", "orchestrator" if by == "orchestrator" else "engine",
-                                 f"held by the orchestrator until {until}: {note}")
+        actor = "engine" if by == "engine" else holder
+        the = "the " if slot is None else ""
+        self._engine.overlay.add(key, "delegate", actor,
+                                 f"held by {the}{hold.holder_name} until {until}: {note}")
         if wake is not None:
             self._wakes = [w for w in self._wakes if w.key != key]
-            self._wakes.append(_Wake(key, hold_wake_text(hold, wake), now))
+            self._wakes.append(_Wake(key, hold_wake_text(hold, wake), now, slot))
         self._changed()
         return hold
 
     def auto_hold(self, items: Iterable[dict[str, Any]], now: float) -> None:
-        """Hold for the orchestrator the finished work of the agents it
-        spawned (``done``, ``review``), once per occurrence and agent turn,
-        while the worktree and the agent are there."""
+        """Hold the finished work (``done``, ``review``) of a worker for
+        whoever spawned it: the agent that did (while it runs), else the
+        orchestrator (while it runs), else nobody (the user's). Once per
+        occurrence and agent turn, while the worktree and the worker are
+        there."""
         ttl = self._engine.config.orchestrator.hold_spawned_ttl_min * 60
         if ttl <= 0:
             return
@@ -343,8 +421,8 @@ class Claims:
                 continue
             if item["occurrence"] in self._auto_seen:
                 continue
-            spawned = overlay.spawned_by(key)
-            workers = [a for a, by in spawned.items() if by == "orchestrator"]
+            spawned = overlay.spawners(key)
+            workers = list(spawned)
             agent = item.get("agent_id")
             if not workers or (agent is not None and agent not in workers):
                 continue
@@ -356,7 +434,7 @@ class Claims:
                 paths = self._paths()
             if path not in paths:
                 continue
-            # A stopped worker: nothing for the orchestrator to verify.
+            # A stopped worker: nothing for its spawner to verify.
             live = [a for a in (agent,) if a is not None] or workers
             live = [a for a in live if a in engine.agent_ids(path)]
             if not live:
@@ -370,10 +448,18 @@ class Claims:
             turn = (key, who, engine.status.turn(path, who), item["kind"])
             if turn in self._auto_turns:
                 continue
-            if alive is None:
-                alive = self.orchestrator_alive()
-            if not alive:
-                return
+            by, parent_path = spawned[who]
+            holder, holder_path = HOLDER, ""
+            parent = agent_slot(by, parent_path)
+            if parent is not None and parent != (path, who) and self.agent_alive(parent):
+                holder, holder_path = by, parent_path
+            else:
+                # Its spawner is the orchestrator, or an agent that is gone:
+                # the orchestrator's, while it runs; else the user's.
+                if alive is None:
+                    alive = self.orchestrator_alive()
+                if not alive:
+                    continue
             self._auto_seen.add(item["occurrence"])
             self._auto_turns.add(turn)
             what = "agent finished" if item["kind"] == "done" else "changes requested"
@@ -383,9 +469,10 @@ class Claims:
                     by="engine", items=(item["id"],), agent=who,
                     row={"worktree_path": path, "ball": "you"},
                     wake=f"agent {who} (spawned by you) — {what}: {item['state']}",
+                    holder=holder, holder_path=holder_path,
                 )
             except ValueError as e:
-                log.info("not holding %s for the orchestrator: %s", key, e)
+                log.info("not holding %s for its spawner: %s", key, e)
 
     def clear(self, key: str) -> Claim:
         """The user takes the item back: the pass or the hold ends, nothing
@@ -416,20 +503,28 @@ class Claims:
         self._changed()
         return claim
 
-    def release(self, key: str, outcome: str, note: str = "") -> Claim | None:
-        """The orchestrator ends its pass or hold: ``done``, or ``returned``
-        to the user's Round with ``note``. The note shows on the row and on
-        the timeline either way. None when nothing holds ``key`` (any more:
-        released, lapsed, its worktree gone); an unknown key is an error."""
+    def release(self, key: str, outcome: str, note: str = "", *,
+                holder: str = HOLDER, holder_path: str = "") -> Claim | None:
+        """The orchestrator (or ``holder``, an agent in ``holder_path``) ends
+        its pass or hold: ``done``, or ``returned`` to the user's Round with
+        ``note``. The note shows on the row and on the timeline either way.
+        None when nothing holds ``key`` (any more: released, lapsed, its
+        worktree gone); an unknown key, or one another holds, is an error."""
         if outcome not in OUTCOMES:
             raise ValueError(f"outcome must be one of {', '.join(OUTCOMES)}")
-        claim = self.active.pop(key, None)
-        if claim is None:
-            claim = self.holds.pop(key, None)
-        if claim is None:
+        held = self.active.get(key) or self.holds.get(key)
+        if held is None:
             if self._engine.status.row(key) is None:
                 raise ValueError(f"No work item {key!r}")
             return None
+        if agent_slot(holder, holder_path) != held.holder_slot or (
+                held.holder_slot is None and holder != HOLDER):
+            where = f" ({held.holder_path})" if held.holder_path else ""
+            the = "the " if held.holder == HOLDER else ""
+            raise ValueError(f"Only {the}{held.holder_name}{where} releases {key}: it holds it")
+        claim = self.active.pop(key, None)
+        if claim is None:
+            claim = self.holds.pop(key)
         note = " ".join(note.split())[:NOTE_CHARS]
         now = self.clock()
         self._wakes = [w for w in self._wakes if w.key != key]
@@ -443,11 +538,12 @@ class Claims:
                     self._engine.actionables.mark(item_id, "dismiss", by=HOLDER)
                 except ValueError:
                     pass
-        overlay.release(key, outcome, note, now)
+        overlay.release(key, outcome, note, now, by=claim.holder)
         what = "handed back" if outcome == "returned" else "done"
-        overlay.add(key, "delegate", "orchestrator", f"orchestrator {what}: {note}" if note
-                    else f"orchestrator {what}")
-        self._engine.status.by(key, "orchestrator")
+        who = claim.holder_name
+        overlay.add(key, "delegate", claim.holder, f"{who} {what}: {note}" if note
+                    else f"{who} {what}")
+        self._engine.status.by(key, claim.holder)
         self._engine.events.emit(
             CLAIM_RELEASED,
             {"key": key, "outcome": outcome, "note": note, "claim": claim.to_dict()},
@@ -493,12 +589,31 @@ class Claims:
                         claim.worktree_path or ""):
                     # Its agent was stopped: nothing left to verify.
                     self._drop(key, table)
-                elif not alive:
+                elif claim.holder_slot is not None and not self.agent_alive(claim.holder_slot):
+                    if alive and now < claim.until:
+                        self._to_orchestrator(claim, now)
+                    else:
+                        self._lapse(key, "orchestrator_gone", now, table)
+                elif claim.holder_slot is None and not alive:
                     self._lapse(key, "orchestrator_gone", now, table)
                 elif now >= claim.until:
                     self._lapse(key, "expired", now, table)
-        if alive and self._wakes:
+        if self._wakes:
             self._wake()
+
+    def _to_orchestrator(self, claim: Claim, now: float) -> None:
+        """An agent's hold whose agent is gone: the orchestrator's now, until
+        the same time, and it is woken with the same line."""
+        gone = claim.holder_name
+        claim.holder, claim.holder_path = HOLDER, ""
+        until = time.strftime("%H:%M", time.localtime(claim.until))
+        self._engine.overlay.add(claim.key, "delegate", "engine",
+                                 f"{gone} is gone: held by the orchestrator until {until}")
+        self._wakes = [w for w in self._wakes if w.key != claim.key]
+        text = hold_wake_text(claim, f"{gone}, which held it ({claim.note}), is gone")
+        self._wakes.append(_Wake(claim.key, text, now))
+        self._engine.events.emit(HOLD_CREATED, {"hold": claim.to_dict()})
+        self._engine.status.mark_dirty()
 
     def _paths(self) -> set[str]:
         """The worktrees there now (the main checkout among them)."""
@@ -521,50 +636,75 @@ class Claims:
         )
         self._engine.status.mark_dirty()
 
-    def _orchestrator_idle(self) -> bool:
-        states = self._engine.agent_states(ORCHESTRATOR_KEY)
-        return bool(states) and all(
-            s.status.value in _IDLE or s.at_prompt_on_background for s in states.values()
+    def _idle(self, target: tuple[str, str] | None) -> bool:
+        """Whether the orchestrator (None) or the agent ``target`` is between
+        turns."""
+        if target is None:
+            states = self._engine.agent_states(ORCHESTRATOR_KEY)
+            return bool(states) and all(
+                s.status.value in _IDLE or s.at_prompt_on_background for s in states.values()
+            )
+        state = self._engine.agent_states(target[0]).get(target[1])
+        return state is not None and (
+            state.status.value in _IDLE or state.at_prompt_on_background
         )
+
+    def _orchestrator_idle(self) -> bool:
+        return self._idle(None)
 
     def retry(self) -> None:
         """Try again the lines a person's typing held back (notices.py)."""
-        if self._wakes and self.orchestrator_alive():
+        if self._wakes:
             self._wake()
 
     def _wake(self) -> None:
-        """Send the waiting lines once the orchestrator's turn is over, never
-        in the middle of one, and never over what a person has typed. A line
-        stays queued until it is typed."""
-        if self._waking or not self._orchestrator_idle():
-            return
+        """Send the waiting lines to whom they wake (the orchestrator, or the
+        agent that holds) once its turn is over, never in the middle of one,
+        and never over what a person has typed. A line stays queued until it
+        is typed."""
         # Only what still waits for it: a line whose pass or hold ended is moot.
         self._wakes = [w for w in self._wakes if w.key in self.active or w.key in self.holds]
-        wakes = list(self._wakes)
-        agent_ids = self._engine.agent_ids(ORCHESTRATOR_KEY)
-        if not wakes or not agent_ids:
+        targets: dict[tuple[str, str] | None, list[_Wake]] = {}
+        for w in self._wakes:
+            targets.setdefault(w.slot, []).append(w)
+        for target, wakes in targets.items():
+            self._wake_one(target, wakes)
+
+    def _wake_one(self, target: tuple[str, str] | None, wakes: list[_Wake]) -> None:
+        if target in self._waking or not self._idle(target):
             return
-        slot = (ORCHESTRATOR_KEY, agent_ids[0])
+        if target is None:
+            if not self.orchestrator_alive():
+                return
+            agent_ids = self._engine.agent_ids(ORCHESTRATOR_KEY)
+            if not agent_ids:
+                return
+            slot = (ORCHESTRATOR_KEY, agent_ids[0])
+        else:
+            if not self.agent_alive(target):
+                return
+            slot = target
         keys = [w.key for w in wakes]
         notices = self._engine.notices
         if notices.blocked(slot, keys):
             return
         text = "\n".join(w.text for w in wakes)
-        self._waking = True
+        self._waking.add(target)
+        who = "the orchestrator" if target is None else f"agent {target[1]} in {target[0]}"
 
         async def send() -> None:
             try:
                 if await notices.deliver(slot, text, keys):
                     self._wakes = [w for w in self._wakes if all(w is not x for x in wakes)]
             except (ValueError, OSError) as e:
-                log.warning("could not wake the orchestrator: %s", e)
+                log.warning("could not wake %s: %s", who, e)
             finally:
-                self._waking = False
+                self._waking.discard(target)
 
         try:
             self._engine._spawn(send())
         except RuntimeError:  # no loop (a sync test): try on the next pass
-            self._waking = False
+            self._waking.discard(target)
 
     # --- What comes back to the user ---
 
@@ -597,11 +737,13 @@ class Claims:
     # --- What the user sees of the orchestrator ---
 
     def queue(self) -> list[dict[str, Any]]:
-        """The passes and holds in force, soonest ``until`` first:
-        ``{key, kind: pass | hold, note, until, by, auto}``."""
+        """The orchestrator's passes and holds in force (an agent's hold is
+        not its), soonest ``until`` first: ``{key, kind: pass | hold, note,
+        until, by, auto}``."""
         out = [
             {"key": c.key, "kind": c.kind, "note": c.note, "until": c.until, "by": c.by,
              "auto": c.auto}
             for c in (*self.active.values(), *self.holds.values())
+            if c.holder == HOLDER
         ]
         return sorted(out, key=lambda c: (c["until"], c["key"]))

@@ -1821,7 +1821,7 @@
    "cost": "free",
    "freshness": "per pass",
    "name": "hold.active",
-   "phrase": "the orchestrator holds it",
+   "phrase": "the orchestrator or the worker's spawning agent holds it",
    "scopes": [
     "row"
    ],
@@ -1832,8 +1832,20 @@
   {
    "cost": "free",
    "freshness": "per pass",
+   "name": "hold.holder",
+   "phrase": "who holds it: orchestrator, or agent <id> (empty: none)",
+   "scopes": [
+    "row"
+   ],
+   "source": "claims",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "free",
+   "freshness": "per pass",
    "name": "hold.note",
-   "phrase": "the orchestrator's hold note (empty: none)",
+   "phrase": "the hold's note (empty: none)",
    "scopes": [
     "row"
    ],
@@ -2561,11 +2573,11 @@
    "queue_off": false,
    "replaces": null,
    "says": "",
-   "sentence": "The orchestrator holds it and not ((the agents' statuses include running or the agents' statuses include starting))",
-   "state_text": "orchestrator · (holding / ‹the orchestrator's hold note›)",
+   "sentence": "The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting))",
+   "state_text": "‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›)",
    "then": {
     "ball": "agent",
-    "state_expr": "clip(\"orchestrator · \" + (hold.note == \"\" ? \"holding\" : hold.note), 8)"
+    "state_expr": "clip(hold.holder + \" · \" + (hold.note == \"\" ? \"holding\" : hold.note), 8)"
    },
    "verb": null,
    "when": "hold.active and not (\"running\" in agents.statuses or \"starting\" in agents.statuses)",

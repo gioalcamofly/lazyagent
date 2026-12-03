@@ -322,7 +322,7 @@
     },
     "orchestrator.hold": {
       "type": "object",
-      "description": "The orchestrator holds a work item itself (orchestrator_hold, or the engine for its worker's finished work; feature holds).",
+      "description": "The orchestrator holds a work item itself (orchestrator_hold, or the engine for its worker's finished work; feature holds), or the engine holds it for the agent that spawned the worker (hold.holder agent:<id>; also when such a hold passes to the orchestrator because that agent is gone).",
       "required": ["hold"],
       "properties": {
         "hold": {"$ref": "methods.json#/$defs/hold"}

@@ -88,6 +88,14 @@ report to:
   then wait for the go.** When the work is done and the checks are green, send
   "ready to merge <branch>" with the commits, the test results, your decisions
   and your doubts, then wait. Do not merge, push or publish before the "go".
+- **Workers you spawn are yours to check.** When you call `spawn_agent`
+  yourself (a project agent starting workers), a worker's finished turn comes
+  to you before the user: you are woken with "Item <key>: agent <id> (spawned
+  by you) — …; held for you until HH:MM", and its row reads "agent <your id> ·
+  <note>". Verify it, then `orchestrator_release(key, "done", note)`, or
+  `"returned"` with what the user must decide; `orchestrator_hold(key, note)`
+  renews it. You can release only holds you hold. Unanswered, or once you
+  exit, it goes to the orchestrator or the user.
 
 ## If you are the orchestrator
 
