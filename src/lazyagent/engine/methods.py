@@ -279,6 +279,16 @@ class EngineMethods:
             raise ValueError("Unknown caller token: its agent is gone")
         return (ORCHESTRATOR_BY if slot[0] == ORCHESTRATOR_KEY else AGENT_BY), slot
 
+    def _actor(self, params: dict) -> str:
+        """The timeline actor of a call (``user``, ``orchestrator``,
+        ``agent:<id>``); ``engine`` for a token whose agent is gone, which
+        these calls never refused."""
+        try:
+            role, slot = self._caller(params)
+        except ValueError:
+            return "engine"
+        return overlay_mod.actor_of(role, slot[1] if slot is not None else "")
+
     async def list_worktrees(self, params: dict) -> Any:
         """List all worktrees with agent status and git status."""
         return self._engine.worktrees_payload()
@@ -518,7 +528,7 @@ class EngineMethods:
 
         agent_id = resolve_agent_id(agent_ids, params.get("agent_id"))
         _, text = self._engine.stop_agent_with_notes(
-            worktree_path, agent_id, notes=notes
+            worktree_path, agent_id, notes=notes, by=self._actor(params)
         )
         result: dict[str, Any] = {
             "worktree_path": worktree_path,
@@ -750,7 +760,8 @@ class EngineMethods:
 
     async def dismiss_restorable(self, params: dict) -> Any:
         """Stop offering restorable agents (all of them without ``ids``)."""
-        return {"dismissed": self._engine.dismiss_restorable(self._ids(params))}
+        return {"dismissed": self._engine.dismiss_restorable(
+            self._ids(params), by=self._actor(params))}
 
     # ------------------------------------------------------------------
     # Session notes (proposal 0011)
@@ -1289,8 +1300,11 @@ class EngineMethods:
             unwaited = feeder is not None and engine.work_items.override_waiting(feeder["url"])
             if claims.get(key) is not None or claims.get_hold(key) is not None:
                 claims.clear(key)
-            elif gesture is None and kept is None and not delegated and not unwaited:
+            elif gesture is None and kept is None and not delegated and not unwaited \
+                    and not engine.overlay.end_handoff(key=key):
                 raise ValueError(f"{key} has no gesture and is not with the orchestrator")
+            # Taking it back is acting on it: a gone agent's hand-off ends.
+            engine.overlay.end_handoff(key=key)
             status.by(key, role)
         elif kind in ("label", "park", "close"):
             row = status.row(key)
@@ -1314,7 +1328,7 @@ class EngineMethods:
             if kind == "close" and stop_agents and row["worktree_path"]:
                 path = row["worktree_path"]
                 for agent_id in list(engine.agent_ids(path)):
-                    engine.stop_agent(path, agent_id, notes="keep")
+                    engine.stop_agent(path, agent_id, notes="keep", by=USER_BY)
                     stopped.append(agent_id)
             status.by(key, role)
         else:
@@ -1388,6 +1402,7 @@ class EngineMethods:
         else:
             raise ValueError("what must be one of park, delegate, pass")
         engine.overlay.add(key, "undo", USER_BY, f"undone: {what}")
+        engine.overlay.end_handoff(key=key)
         engine.status.by(key, USER_BY)
         return out
 
@@ -1501,7 +1516,15 @@ class EngineMethods:
         at = params.get("at", now)
         if isinstance(at, bool) or not isinstance(at, (int, float)):
             raise ValueError("at must be a Unix time")
-        seen = self._engine.overlay.mark_seen(client, key, min(float(at), now))
+        overlay = self._engine.overlay
+        # The first mark on an item never looked at is the desktop's seed
+        # (it marks such rows seen on its own, at every start), not a look.
+        looked_before = key is not None and overlay.seen_at(key, client) is not None
+        seen = overlay.mark_seen(client, key, min(float(at), now))
+        if looked_before:
+            # A look at the item (opening it, marking it seen) takes a gone
+            # agent's hand-off made before it.
+            overlay.end_handoff(key=key, seen_at=min(float(at), now))
         self._engine.status.mark_dirty()
         return {"client": client, "seen": seen}
 
