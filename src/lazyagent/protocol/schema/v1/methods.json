@@ -1636,12 +1636,12 @@
 
     "github_health": {
       "type": "object",
-      "description": "Whether GitHub answers (feature github_health). While gh fails, the PR, Actions and review request polls retry 1, 2, 4, 8, then every 10 minutes, and keep their last data.",
+      "description": "Whether GitHub answers (feature github_health). While gh fails, the PR, Actions and review request polls retry 1, 2, 4, 8, then every 10 minutes (before GitHub first answered since the engine started: five retries a minute apart first), and keep their last data.",
       "required": ["available"],
       "properties": {
         "available": {"type": "boolean"},
         "installed": {"type": "boolean", "description": "False: gh is not installed (found once). Absent: installed or not checked yet."},
-        "since": {"type": ["number", "null"], "description": "When the outage began (the first failed call)."},
+        "since": {"type": ["number", "null"], "description": "When the outage began (the first failed call); with installed false, when gh was found missing."},
         "error": {"type": ["string", "null"], "description": "gh's last error, on one line, shortened."},
         "retry_at": {"type": "number", "description": "When the polls try again."},
         "pr_data_at": {"type": "number", "description": "When a PR poll last answered: the age of the PR data rows show."}

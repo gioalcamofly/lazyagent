@@ -2037,6 +2037,9 @@ def format_table(
     ]
     if hidden:
         head += "   (" + ", ".join(hidden) + ")"
+    github = github_text(result.get("github"))
+    if github:
+        head += "\n" + github
     rows = result["rows"]
     if not rows:
         return head + "\nno work items"
@@ -2064,6 +2067,18 @@ def format_table(
         if links:
             lines += [f"    {text}" for text in row_links(rows[i])]
     return "\n".join(lines)
+
+
+def github_text(github: dict[str, Any] | None) -> str:
+    """The line under ``lazyagent status``'s counts while GitHub does not
+    answer (``status_list.github``, github_health.py); "" while it does."""
+    if not github or github.get("available", True):
+        return ""
+    if github.get("installed") is False:
+        return "GitHub: gh is not installed (no PR, CI or review data)"
+    since = github.get("since")
+    when = f" since {time.strftime('%H:%M', time.localtime(since))}" if since else ""
+    return f"GitHub unavailable{when}: PR, CI and review data may be missing or stale"
 
 
 def row_links(row: dict[str, Any]) -> list[str]:

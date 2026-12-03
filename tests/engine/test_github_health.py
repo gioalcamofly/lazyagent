@@ -5,11 +5,14 @@ the XDG dirs are the test's (conftest.py)."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from lazyagent.engine.actions import ActionsHub
-from lazyagent.engine.github_health import BACKOFF_MAX, GithubHealth, backoff, short
+from lazyagent.engine.github_health import BACKOFF_MAX, GithubHealth, backoff, lasted, short
 from lazyagent.engine.review_requests import ReviewRequestHub
+from lazyagent.engine.status import format_table, github_text
 from lazyagent.engine.rules.facts import RowContext
 from lazyagent.engine.rules.lang import UNKNOWN
 from lazyagent.models import AgentState, AgentStatus, PrInfo
@@ -69,9 +72,38 @@ def test_backoff_doubles_from_a_minute_up_to_ten():
     assert BACKOFF_MAX == 600
 
 
+def test_before_github_ever_answered_five_retries_come_a_minute_apart():
+    assert [backoff(n, answered=False) for n in range(1, 11)] == [
+        60, 60, 60, 60, 60, 120, 240, 480, 600, 600]
+
+
+def test_how_long_an_outage_lasted_reads_plainly():
+    assert [lasted(s) for s in (0, 45, 60, 192, 3600, 7500)] == [
+        "0 s", "45 s", "1 min", "3 min 12 s", "1 h", "2 h 5 min"]
+
+
+def test_the_recovery_is_one_warning_with_how_long_it_was_down(caplog):
+    clock = Clock()
+    health = GithubHealth(clock)
+    caplog.set_level("INFO", logger="lazyagent.engine.github_health")
+    health.succeeded()  # no outage: nothing to say
+    health.failed(OFFLINE, NOW)
+    clock.now = NOW + 60
+    health.failed(OFFLINE, NOW + 60)
+    clock.now = NOW + 192
+    health.succeeded()
+    health.succeeded()
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ("WARNING", f"GitHub unavailable (gh: {OFFLINE}); keeping the last PR data, "
+                    "retrying with backoff"),
+        ("WARNING", "GitHub available again after 3 min 12 s (2 failed attempts)"),
+    ]
+
+
 def test_failures_in_the_same_round_count_once():
     clock = Clock()
     health = GithubHealth(clock)
+    health.answered = True
     health.failed("a", NOW)
     health.failed("b", NOW + 5)  # another poll, same round
     assert health.failures == 1 and health.retry_at == NOW + 60
@@ -113,6 +145,34 @@ def test_status_list_says_whether_github_answers_and_the_event_follows():
     [event] = events
     assert event.data == result["github"]
     validation.validate_event("github.updated", event.data)
+
+
+def test_status_list_says_since_when_gh_is_missing():
+    engine, _ = _engine()
+    engine.worktree_service.github.installed_flag = None
+    engine.worktree_service.github.set_installed(False)
+    result, _ = _rows(engine)
+    assert result["github"] == {"available": False, "installed": False,
+                                "error": "gh is not installed", "since": NOW}
+
+
+def test_lazyagent_status_says_github_is_unavailable_under_the_counts(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        engine, _ = _engine()
+        assert "GitHub" not in format_table(engine.status.list(), NOW)
+        engine.worktree_service.github.failed(OFFLINE, NOW)
+        lines = format_table(engine.status.list(), NOW).splitlines()
+        assert lines[1] == ("GitHub unavailable since 08:00: PR, CI and review data "
+                            "may be missing or stale")
+        engine.worktree_service.github.succeeded()
+        assert "GitHub" not in format_table(engine.status.list(), NOW)
+        assert github_text({"available": False, "installed": False}) == (
+            "GitHub: gh is not installed (no PR, CI or review data)")
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
 
 
 def test_a_startup_outage_does_not_make_a_finished_agent_look_prless():
