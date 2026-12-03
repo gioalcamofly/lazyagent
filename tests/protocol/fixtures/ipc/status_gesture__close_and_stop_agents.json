@@ -40,7 +40,12 @@
         "holder": null,
         "key": "repo:export-csv",
         "last_event_at": 1700000000.0,
-        "last_step": null,
+        "last_step": {
+          "actor": "user",
+          "at": 1700000000.0,
+          "kind": "agent",
+          "text": "agent a2 stopped by user"
+        },
         "level": null,
         "needs_you": null,
         "note": null,

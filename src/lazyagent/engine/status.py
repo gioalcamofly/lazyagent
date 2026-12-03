@@ -935,6 +935,12 @@ class StatusProjection:
             if isinstance(path, str) and isinstance(agent_id, str):
                 # As it happens: a short run between two passes still counts.
                 self.saw_status(path, agent_id, data.get("status", ""))
+        elif event.event == "agent.spawned":
+            data = event.data if isinstance(event.data, dict) else {}
+            path, agent_id = data.get("worktree_path"), data.get("agent_id")
+            if isinstance(path, str) and isinstance(agent_id, str):
+                # A gone agent's hand-off there: the new agent carries on.
+                self._engine.overlay.agent_started(path, agent_id)
         if event.event == "worktrees.changed":
             self._worktrees_changed()
         elif event.event == "pr_info.updated":
@@ -991,8 +997,10 @@ class StatusProjection:
 
     def input_sent(self, path: str, agent_id: str) -> None:
         """An agent got input: its report's ``needs_user`` / ball are
-        answered."""
-        if self._engine.overlay.answer_report(path, agent_id):
+        answered, and so is a gone agent's hand-off in the same worktree."""
+        overlay = self._engine.overlay
+        answered = overlay.answer_report(path, agent_id)
+        if overlay.end_handoff(worktree_path=path) or answered:
             self.mark_dirty()
 
     def mark_dirty(self) -> None:

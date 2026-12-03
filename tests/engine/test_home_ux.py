@@ -425,13 +425,13 @@ async def test_close_and_stop_stops_the_agents_and_nothing_else():
     engine.worktree_service._pr_infos[FEAT] = _pr()
     engine.refresh_pr_info = AsyncMock()
     stops = []
-    engine.stop_agent = lambda path, agent_id, notes="delete": (
-        stops.append((path, agent_id, notes)), _drop(engine, path, agent_id))
+    engine.stop_agent = lambda path, agent_id, notes="delete", by="engine": (
+        stops.append((path, agent_id, notes, by)), _drop(engine, path, agent_id))
     methods = EngineMethods(engine)
     result = await methods.status_gesture({"key": KEY, "kind": "close", "how": "done",
                                            "stop_agents": True})
     assert result["stopped"] == ["a1", "a2"]
-    assert stops == [(FEAT, "a1", "keep"), (FEAT, "a2", "keep")]
+    assert stops == [(FEAT, "a1", "keep", "user"), (FEAT, "a2", "keep", "user")]
     assert (result["row"]["state"], result["row"]["agents"]) == ("closed by you", [])
     assert any(wt.path == FEAT for wt in engine.worktrees) and engine.world.removed == []
     assert engine.worktree(FEAT).branch == "feat"

@@ -1377,7 +1377,7 @@
       "required": ["at", "kind", "actor", "text"],
       "properties": {
         "at": {"type": "number", "description": "When it happened (a commit: its commit time)."},
-        "kind": {"type": "string", "x-known-values": ["commit", "ci", "ball", "state", "notes", "decision", "review", "outward", "action", "delegate", "approval", "undo", "attest", "owner_approval"]},
+        "kind": {"type": "string", "x-known-values": ["commit", "ci", "ball", "state", "notes", "decision", "review", "outward", "action", "delegate", "approval", "undo", "attest", "owner_approval", "agent"]},
         "actor": {"type": "string", "description": "user, agent:<id>, orchestrator or engine (what the engine saw)."},
         "text": {"type": "string", "description": "At most 200 characters."},
         "ref": {"type": "string", "description": "A commit sha, a decision id, a notes id, or an outward action's ref."},
