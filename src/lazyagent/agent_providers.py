@@ -8,10 +8,13 @@ import shlex
 import stat
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Any
+
+from lazyagent.agent_prompt import read_claude_prompt
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +149,9 @@ class AgentProvider:
     session_name_flag: str | None = None
     # Takes one of CLAUDE_PERMISSION_MODES; None: only bypass or not.
     permission_mode_flag: str | None = None
+    # Reads what its prompt holds off the screen (agent_prompt.py). None: only
+    # the keys the terminal saw say whether a draft is there.
+    prompt_reader: Callable[[Any], str | None] | None = None
 
     def permission_args(self, mode: str) -> list[str]:
         """The CLI args for a permission mode (see PERMISSION_MODES)."""
@@ -347,6 +353,7 @@ PROVIDERS = {
         system_prompt_flag="--append-system-prompt",
         session_name_flag="--name",
         permission_mode_flag="--permission-mode",
+        prompt_reader=read_claude_prompt,
     ),
     "codex": AgentProvider(
         name="codex",

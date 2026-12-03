@@ -622,6 +622,11 @@ class EngineMethods:
                 f"{state.detail if state else ''!r}), so the text answered that "
                 "dialog instead of starting a new prompt."
             )
+        if session.has_draft() is True:
+            warnings.append(
+                "Someone had unsent text at the agent's prompt: it was submitted "
+                "together with this text."
+            )
 
         # send_input, not a raw queue put: the text and the Enter that
         # submits it have to reach the agent CLI as separate reads, or the

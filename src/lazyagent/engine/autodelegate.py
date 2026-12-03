@@ -123,6 +123,10 @@ NOTES_SECTIONS = ("Pending", "Doubts")
 NOTES_BULLETS = 2
 
 
+def _letter_tag(slot: tuple[str, str]) -> str:
+    return f"auto_delegate:{slot[0]}:{slot[1]}"
+
+
 def brief_text(branch: str, kind: str, state: str, attempt: int,
                leave: list[str] | None = None,
                nondeterministic: list[str] | None = None) -> str:
@@ -262,6 +266,8 @@ class AutoDelegate:
         for slot, attempt in list(self.attempts.items()):
             if slot in open_items:
                 if attempt["in_flight"] and attempt.get("left") and slot not in self._busy:
+                    if self._engine.first_responder.mailbox.pending(_letter_tag(slot)):
+                        continue  # it has not even read the brief: nothing sent again
                     if self._waiting(slot[0], attempt, items) or self._at_it(rows.get(slot[0]), now):
                         continue  # on the user: not a failure, nothing sent again
                     # Back after the agent's go: that attempt failed.
@@ -424,7 +430,7 @@ class AutoDelegate:
                 engine.claims.claim(key, by="engine")
                 done = "passed to the orchestrator"
             else:
-                done = await self._to_owner(path, text, attempt)
+                done = await self._to_owner(path, text, attempt, _letter_tag(slot))
             attempt["count"] = n
             attempt["in_flight"] = True
             attempt["tries"].append(f"{time.strftime('%H:%M')} {done}")
@@ -454,13 +460,15 @@ class AutoDelegate:
             summary = None
         return with_summary(text, summary, runs)
 
-    async def _to_owner(self, path: str, text: str, attempt: dict[str, Any]) -> str:
+    async def _to_owner(self, path: str, text: str, attempt: dict[str, Any], tag: str) -> str:
         engine = self._engine
+        mailbox = engine.first_responder.mailbox
+        mailbox.drop(tag)  # at most one brief per item waits in the queue
         live = engine.agent_ids(path)
         if live:
             agent_id = live[0]
-            engine.first_responder.mailbox.post((path, agent_id), text)
-            engine.first_responder.mailbox.flush()
+            mailbox.post((path, agent_id), text, tag=tag)
+            mailbox.flush()
             attempt["agent"] = agent_id
             return f"sent to agent {agent_id}"
         manifest = engine.manifest
@@ -471,7 +479,7 @@ class AutoDelegate:
             restored = result.get("restored") or []
             if restored:
                 agent_id = restored[0].get("agent_id", "")
-                engine.first_responder.mailbox.post((path, agent_id), text)
+                mailbox.post((path, agent_id), text, tag=tag)
                 attempt["agent"] = agent_id
                 return f"restored agent {agent_id} with the brief"
         caps = engine.spawn_caps

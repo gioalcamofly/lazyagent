@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- A notice the engine types into an agent's terminal (a wake of the
+  orchestrator, a decision's answer, a delegation, an auto-delegation's brief)
+  no longer mixes with what you are typing there, or submits it. It waits while
+  your draft is at the prompt or you typed in the last 3 seconds, and goes once
+  when the prompt is free; after a minute the row shows "notice waits on the
+  prompt". Holds still time out to you. Grey suggestions are not drafts. Codex
+  and Gemini: judged from the keys the terminal saw, not the screen. Keys that
+  arrive while a line is being submitted go right after it. An auto-delegation's
+  brief no longer doubles when its item comes back while the first still waits.
+  An explicit `send_agent_input` still goes at once; its result warns if a
+  draft was there
 - A Claude agent that ends a turn with its own background work running (a
   background shell, a Monitor on a command, a subagent, a pending wake-up) or
   that woke by itself and ended its turn again no longer reads as "agent
