@@ -12,8 +12,12 @@ The rows themselves stay a projection (status.py); this store keeps only:
   like an inbox park (actionables.py).
 - **reports**, an agent's last ``status_report`` on its own work item: a
   note, and optionally a ball and ``needs_user``. The ball and
-  ``needs_user`` clear once the agent has ended a turn and runs again, when
-  it is sent input, or when it is gone; the note stays as the row's note.
+  ``needs_user`` clear once the agent has ended a turn and runs again, or
+  when it is sent input; the note stays as the row's note. When the agent
+  is gone (it exited or was stopped) its ball clears, but ``needs_user``
+  (a hand-off) stays until the user acts on it (:meth:`Overlay.end_handoff`):
+  dismisses the item, answers, looks at the item, takes back a gesture on
+  it, or a new agent starts in the worktree; or the item closes.
   The ball also lapses at the report's ``until`` (at most
   :data:`MAX_REPORT_FOR`; ball ``agent``, background work, defaults to
   :data:`REPORT_FOR`, the others to none). While it holds, the agent's
@@ -108,6 +112,8 @@ TIMELINE_KINDS = (
     "approval",
     # The user took back one gesture (status_gesture undo).
     "undo",
+    # An agent stopped, or a restorable one dismissed, and by whom.
+    "agent",
     # An attestation filed, confirmed, rejected, revoked or expired
     # (engine/attest.py).
     "attest",
@@ -270,6 +276,10 @@ class Overlay:
         self._report_runs: dict[str, int] = {}
         self._saved: str | None = None
         self._handle: asyncio.TimerHandle | None = None
+        actionables = getattr(engine, "actionables", None)
+        if actionables is not None:
+            # Dismissing a gone agent's hand-off ends it.
+            actionables.on_dismiss.append(self._report_dismissed)
 
     @property
     def clock(self) -> Callable[[], float]:
@@ -733,9 +743,11 @@ class Overlay:
 
     def expire_reports(self, now: float) -> None:
         """A report's ``needs_user`` and ball last until its agent has ended
-        a turn and runs again, or is gone; the ball also lapses at the
-        report's ``until``. A turn that ended with background work running
-        has not ended here: the report outlives the wake-ups."""
+        a turn and runs again; the ball also lapses at the report's
+        ``until``, or when the agent is gone. A turn that ended with
+        background work running has not ended here: the report outlives the
+        wake-ups. A gone agent's ``needs_user`` is a hand-off: it waits for
+        the user (:meth:`end_handoff`), or for the item to close."""
         if self._engine is None:
             return
         from lazyagent.engine.status import _RUNNING, TURN_OVER
@@ -754,7 +766,13 @@ class Overlay:
                 self.changed()
             turn = self._report_turns.get(key)
             if agent_id not in self._engine.agent_ids(path):
-                self._answered(r)
+                # Gone: nobody works on it any more, but what it handed
+                # over still waits for the user.
+                if key in self.closed:
+                    self._answered(r)
+                elif r.get("ball"):
+                    r["ball"] = None
+                    self.changed()
             elif turn is not None and self._engine.status.turn(path, agent_id) > turn:
                 # A turn after the report's: it has not reported again.
                 self._answered(r)
@@ -786,6 +804,69 @@ class Overlay:
         r["needs_user"] = False
         r["ball"] = None
         self.changed()
+
+    def _handoff(self, r: dict[str, Any]) -> bool:
+        """Whether ``r`` is a hand-off: ``needs_user`` from an agent that is
+        gone."""
+        if not r.get("needs_user") or self._engine is None:
+            return False
+        return r["agent"] not in self._engine.agent_ids(r["worktree_path"])
+
+    def end_handoff(
+        self,
+        *,
+        key: str | None = None,
+        worktree_path: str | None = None,
+        seen_at: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """The user acted on a gone agent's hand-off (on ``key``, or in
+        ``worktree_path``): it is answered. With ``seen_at``, only a report
+        made before that look. The reports it ended."""
+        ended = []
+        for k, r in self.reports.items():
+            if key is not None and k != key:
+                continue
+            if worktree_path is not None and r["worktree_path"] != worktree_path:
+                continue
+            if seen_at is not None and r["at"] > seen_at:
+                continue
+            if self._handoff(r):
+                self._answered(r)
+                ended.append(r)
+        return ended
+
+    def agent_started(self, worktree_path: str, agent_id: str) -> bool:
+        """A new agent (spawned or restored) in ``worktree_path``: its
+        turns speak for the worktree now, so a gone agent's hand-off there,
+        or one of an agent restored under the same id, is answered."""
+        found = False
+        for r in self.reports.values():
+            if r["worktree_path"] != worktree_path or not r.get("needs_user"):
+                continue
+            if r["agent"] == agent_id or self._handoff(r):
+                self._answered(r)
+                found = True
+        return found
+
+    def _report_dismissed(self, item: Any) -> Callable[[], None] | None:
+        """``ActionableQueue.on_dismiss``: a dismissed hand-off is answered;
+        undismissing it brings it back."""
+        from lazyagent.engine.actionables import REPORT
+
+        if item.kind != REPORT.name or not item.worktree_path or item.agent_id is None:
+            return None
+        r = self.reports.get(item.work_item or "")
+        if r is None or (r["worktree_path"], r["agent"]) != (item.worktree_path, item.agent_id) \
+                or not self._handoff(r):
+            return None
+        self._answered(r)
+
+        def back() -> None:
+            if self.reports.get(item.work_item or "") is r:
+                r["needs_user"] = True
+                self.changed()
+
+        return back
 
     def items(self, snap: Any) -> Any:
         """Inbox items: a report with ``needs_user`` (Round, Quick)."""

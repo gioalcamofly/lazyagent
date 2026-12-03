@@ -649,6 +649,16 @@ back when the until lapses, the agent dies or exits, or it asks you
 (`request_decision`, a question). Approvals, questions, briefs, your Review
 and Merge, review requests and `needs_user` reports interrupt as before.
 
+**A hand-off outlives its agent.** A worker that ends with
+`status_report(needs_user=true, note="PR up, ready for your review")` and is
+then stopped (by the orchestrator, by you) or exits keeps its Round item and
+its note. It goes when you act on it: dismiss it, open the line or mark it
+seen, take back a gesture on it, send input to another agent there, or start
+or restore an agent in that worktree; and when the item is merged, closed or
+its worktree removed. A park hides it until the park ends. Stopping an agent
+and dismissing a restorable one are steps on the item's timeline, with who
+did it ("agent a2 stopped by orchestrator").
+
 An agent whose turn ends with a question to you in prose ("Should I fix it
 in this PR, or open a separate task?") gets an **Asks you** item (verb
 Answer, Enter opens its terminal): it is in the inbox queue, so it leads the

@@ -61,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   answered once the first five retries come a minute apart before the
   backoff doubles. A network that came up two minutes after boot left the
   rows without PR data for four minutes
+- A worker's hand-off (`status_report` with `needs_user`) no longer vanishes
+  when its agent is stopped or exits: the Round item and its note stay until
+  you dismiss it, look at it, take back a gesture on it, answer another agent
+  there, or a new agent starts in the worktree; or the item closes
+- Stopping an agent and dismissing a restorable one write a timeline step
+  with who did it (timeline kind `agent`)
 - A notice the engine types into an agent's terminal (a wake of the
   orchestrator, a decision's answer, a delegation, an auto-delegation's brief)
   no longer mixes with what you are typing there, or submits it. It waits while

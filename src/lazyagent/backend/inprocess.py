@@ -175,7 +175,7 @@ class InProcessBackend(Backend):
         )
 
     def stop_agent(self, key: str, agent_id: str = "") -> None:
-        self.engine.stop_agent(key, agent_id)
+        self.engine.stop_agent(key, agent_id, by="user")
 
     async def session(self, key: str, agent_id: str = "") -> AgentSession | None:
         return self.engine.get_session(key, agent_id)
