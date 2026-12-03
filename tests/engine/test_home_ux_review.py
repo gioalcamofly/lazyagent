@@ -16,7 +16,7 @@ from lazyagent.engine.rules import doc
 from lazyagent.engine.status import format_table, item_name
 from lazyagent.models import CiCheck, GitStatus, PrInfo
 from tests.engine.fake_gh import SHA_A, FakeGh, jobs_json, run_json
-from tests.engine.fakes import make_engine, worktree
+from tests.engine.fakes import commits_at, make_engine, worktree
 from tests.engine.test_actions import _hub
 
 pytestmark = pytest.mark.asyncio
@@ -92,7 +92,7 @@ async def test_a_parked_row_with_a_deep_item_is_not_counted_in_the_inbox():
 
 async def test_a_merge_item_found_at_the_start_dates_from_the_last_activity():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - 20 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 20 * DAY})
     engine.status.list()  # the first pass: no PR info yet
     clock.now += 60  # the PR poller's first answer
     engine.worktree_service._pr_infos[FEAT] = _pr(
@@ -107,7 +107,7 @@ async def test_a_merge_item_found_at_the_start_dates_from_the_last_activity():
 
 async def test_an_item_that_happens_while_the_engine_runs_dates_from_then():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - 20 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 20 * DAY})
     engine.worktree_service._pr_infos[FEAT] = _pr()
     engine.status.list()
     clock.now += 600
@@ -119,7 +119,7 @@ async def test_an_item_that_happens_while_the_engine_runs_dates_from_then():
 
 async def test_an_in_flight_row_whose_pr_info_comes_late_keeps_its_age():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - 3 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 3 * DAY})
     engine.worktree_service._pr_infos[FEAT] = None
     engine.status.list()
     clock.now += 60
@@ -134,7 +134,7 @@ async def test_an_in_flight_row_whose_pr_info_comes_late_keeps_its_age():
 
 async def test_a_parked_row_is_aged_from_its_park_and_says_until_when():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - 3 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 3 * DAY})
     engine.worktree_service._pr_infos[FEAT] = _pr(mergeable="CONFLICTING")
     engine.status.list()
     clock.now += 5 * HOUR
@@ -156,7 +156,7 @@ async def test_a_parked_row_is_aged_from_its_park_and_says_until_when():
 async def test_a_stale_row_carries_its_dirty_files_and_is_counted():
     old = worktree("/tmp/repo-old", "old", is_main=False)
     engine, _ = _engine(old)
-    engine.status._commit_times = {"feat": NOW, "old": NOW - 60 * DAY}
+    engine.status._commits = commits_at({"feat": NOW, "old": NOW - 60 * DAY})
     engine.worktree_service.git_statuses["/tmp/repo-old"] = GitStatus(dirty_count=13)
     listing = engine.status.list(include_done=True)
     old_row = next(r for r in listing["rows"] if r["key"] == "repo:old")
@@ -170,7 +170,7 @@ async def test_a_stale_row_carries_its_dirty_files_and_is_counted():
 async def test_a_detached_head_is_named_by_its_directory_and_aged_by_its_commit():
     detached = worktree("/tmp/repo-hotfix-premerge-6bf0c80", None, is_main=False)
     engine, _ = _engine(detached)
-    engine.status._head_times[detached.head] = NOW - 2 * DAY
+    engine.status._head_commits.update(commits_at({detached.head: NOW - 2 * DAY}))
     row = next(r for r in _rows(engine).values() if r["branch"] is None and r["worktree_path"])
     assert item_name(row) == "repo-hotfix-premerge-6bf0c80"
     assert row["changed_at"] == NOW - 2 * DAY
@@ -313,7 +313,7 @@ async def test_a_restart_does_not_add_the_same_commit_or_fact_again():
 
 async def test_a_restarted_projection_tracks_no_duplicate_entries():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - DAY}
+    engine.status._commits = commits_at({"feat": NOW - DAY})
     engine.worktree_service._pr_infos[FEAT] = None
     engine.status.list()
     engine.worktree_service._pr_infos[FEAT] = _pr(RED)
@@ -339,7 +339,7 @@ async def test_a_restarted_projection_tracks_no_duplicate_entries():
 
 async def test_why_says_in_one_sentence_with_human_values():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - (2 * DAY + 6 * HOUR + 45 * 60)}
+    engine.status._commits = commits_at({"feat": NOW - (2 * DAY + 6 * HOUR + 45 * 60)})
     engine.status.list()
     out = engine.status.explain(KEY)
     assert out["rule"]["id"] == "no_activity"

@@ -18,7 +18,7 @@ from lazyagent.engine.notes import NotesStore
 from lazyagent.engine.orchestrator import midnight
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.models import AgentState, AgentStatus, CiCheck, PrInfo
-from tests.engine.fakes import add_session, make_engine, worktree
+from tests.engine.fakes import commits_at, add_session, make_engine, worktree
 
 pytestmark = pytest.mark.asyncio
 
@@ -258,7 +258,7 @@ async def test_questions_are_the_users_and_need_an_open_one():
 
 async def test_an_old_branch_seen_at_engine_start_is_aged_from_its_commit():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - 3 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 3 * DAY})
     row = _row(engine)
     assert (row["state"], row["changed_at"], row["activity_at"]) == (
         "no activity", NOW - 3 * DAY, NOW - 3 * DAY,
@@ -272,7 +272,7 @@ async def test_an_old_branch_seen_at_engine_start_is_aged_from_its_commit():
 
 async def test_notes_edits_count_as_activity(tmp_path):
     engine, _ = _engine()
-    engine.status._commit_times = {"feat": NOW - 3 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 3 * DAY})
     engine.open_manifest(tmp_path / "manifest.json")
     engine.notes = NotesStore(tmp_path / "notes", clock=lambda: NOW - 2 * HOUR)
     meta = engine.notes.create(FEAT, "a1", notes_id="0a1b2c3d4e51")
@@ -287,7 +287,7 @@ async def test_notes_edits_count_as_activity(tmp_path):
 
 async def test_only_agent_changes_seen_after_the_start_are_activity():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - 3 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 3 * DAY})
     _agent(engine, FEAT, "a1", "waiting")
     # Found idle when the engine starts: not activity.
     assert _row(engine)["activity_at"] == NOW - 3 * DAY
@@ -302,7 +302,7 @@ async def test_only_agent_changes_seen_after_the_start_are_activity():
 
 async def test_a_users_step_is_activity_and_the_engines_is_not():
     engine, clock = _engine()
-    engine.status._commit_times = {"feat": NOW - 3 * DAY}
+    engine.status._commits = commits_at({"feat": NOW - 3 * DAY})
     engine.overlay.add(KEY, "ci", "engine", "CI green", at=NOW - HOUR)
     assert _row(engine)["activity_at"] == NOW - 3 * DAY
     engine.overlay.add(KEY, "outward", "agent:a1", "pr_create", at=NOW - HOUR)
