@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- A worker's hand-off (`status_report` with `needs_user`) no longer vanishes
+  when its agent is stopped or exits: the Round item and its note stay until
+  you dismiss it, look at it, take back a gesture on it, answer another agent
+  there, or a new agent starts in the worktree; or the item closes
+- Stopping an agent and dismissing a restorable one write a timeline step
+  with who did it (timeline kind `agent`)
 - A notice the engine types into an agent's terminal (a wake of the
   orchestrator, a decision's answer, a delegation, an auto-delegation's brief)
   no longer mixes with what you are typing there, or submits it. It waits while
