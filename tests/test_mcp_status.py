@@ -28,6 +28,10 @@ async def test_status_list_answers_with_rows_and_a_ready_table(engine, monkeypat
     assert row["ball"] in ("agent", "you")
     assert result["counts"]["not_started"] == 0
     lines = result["table"].splitlines()
+    # The fake has no gh: once the PR poller's first round ran, a line under
+    # the counts says so.
+    if lines[1].startswith("GitHub"):
+        assert lines.pop(1) == "GitHub: gh is not installed (no PR, CI or review data)"
     assert lines[1].split() == ["LEVEL", "ITEM", "BALL", "STATE", "AGE"]
     assert lines[2].split()[1] == "feat"
 

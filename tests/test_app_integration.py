@@ -628,7 +628,14 @@ class TestPrStatusDebounce:
         async def refresh_pr_info(paths) -> None:
             lookups.append(list(paths))
 
-        monkeypatch.setattr(app.backend.engine.worktree_service, "refresh_pr_info", refresh_pr_info)
+        async def no_poll() -> None:
+            return None
+
+        service = app.backend.engine.worktree_service
+        monkeypatch.setattr(service, "refresh_pr_info", refresh_pr_info)
+        # The PR poller's own round (its first runs as the engine starts) is
+        # not a lookup on selection.
+        monkeypatch.setattr(service, "poll_pr_info", no_poll)
         return lookups
 
     @pytest.mark.asyncio

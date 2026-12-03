@@ -8,6 +8,16 @@ minutes apart (:data:`BACKOFF_MAX`). The first call that answers ends the
 outage and every poll is back to its normal cadence. What the polls fetched
 last stays meanwhile: a failed round changes nothing.
 
+Until GitHub has answered once since the engine started, the first five
+retries come a minute apart (:data:`BOOT_RETRIES`), then they double: at boot
+the network often comes up a little after the engine (DNS not ready yet),
+and a doubled backoff would leave the rows without PR data for minutes after
+it did.
+
+Both ends of an outage are logged at WARNING, once each (the engine's log
+keeps only warnings): when it began, and when GitHub answered again, with
+how long it was down.
+
 A ``gh`` that is not installed is found once (:meth:`GithubHealth.set_installed`),
 logged, and then no poll calls it.
 """
@@ -28,6 +38,9 @@ BACKOFF_MAX = 600.0
 # counts as due. Also what tells another poll's failure in the same round
 # (it does not lengthen the backoff again).
 SLACK = BACKOFF_BASE / 2
+# Before GitHub ever answered: this many more retries at BACKOFF_BASE
+# before the backoff doubles.
+BOOT_RETRIES = 4
 ERROR_CHARS = 200
 
 
@@ -37,9 +50,23 @@ def short(error: str) -> str:
     return text if len(text) <= ERROR_CHARS else text[: ERROR_CHARS - 1] + "…"
 
 
-def backoff(failures: int) -> float:
-    """How long after the ``failures``-th failure in a row to try again."""
-    return min(BACKOFF_BASE * 2 ** max(failures - 1, 0), BACKOFF_MAX)
+def backoff(failures: int, answered: bool = True) -> float:
+    """How long after the ``failures``-th failure in a row to try again;
+    shorter at boot (``answered`` False: GitHub never answered yet)."""
+    doubled = failures - 1 if answered else failures - 1 - BOOT_RETRIES
+    return min(BACKOFF_BASE * 2 ** max(doubled, 0), BACKOFF_MAX)
+
+
+def lasted(seconds: float) -> str:
+    """``seconds`` the way a log line says it: 45 s, 3 min 12 s, 2 h 5 min."""
+    total = max(int(round(seconds)), 0)
+    if total < 60:
+        return f"{total} s"
+    minutes, secs = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes} min {secs} s" if secs else f"{minutes} min"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if minutes else f"{hours} h"
 
 
 class GithubHealth:
@@ -47,6 +74,8 @@ class GithubHealth:
         self.clock = clock
         # None until checked; False: no gh on PATH (found once, logged).
         self.installed_flag: bool | None = None
+        # Whether a call ever answered since the engine started.
+        self.answered = False
         self.failures = 0
         self.since: float | None = None
         self.error: str | None = None
@@ -63,6 +92,7 @@ class GithubHealth:
         if value is False and self.installed_flag is not False:
             log.warning("gh is not installed: no PR, CI or review data from GitHub")
             self.installed_flag = False
+            self.since = self.clock()
             self.on_change()
             return
         self.installed_flag = value
@@ -90,7 +120,7 @@ class GithubHealth:
             return
         self.failures += 1
         self.error = short(error) or "gh failed"
-        self.retry_at = started + backoff(self.failures)
+        self.retry_at = started + backoff(self.failures, self.answered)
         if self.failures == 1:
             self.since = started
             log.warning("GitHub unavailable (gh: %s); keeping the last PR data, "
@@ -98,11 +128,13 @@ class GithubHealth:
             self.on_change()
 
     def succeeded(self) -> None:
+        self.answered = True
         if not self.failures:
             return
         down = self.clock() - (self.since or self.clock())
-        log.info("GitHub available again after %.0f s (%d failed attempts)",
-                 down, self.failures)
+        # WARNING like the outage's line: the engine's log keeps no INFO.
+        log.warning("GitHub available again after %s (%d failed attempts)",
+                    lasted(down), self.failures)
         self.failures = 0
         self.since = None
         self.error = None
@@ -119,6 +151,8 @@ class GithubHealth:
         if self.installed_flag is False:
             out["installed"] = False
             out["error"] = "gh is not installed"
+            if self.since is not None:
+                out["since"] = self.since
         if self.failures:
             out.update(since=self.since, error=self.error, retry_at=self.retry_at)
         if self.pr_data_at is not None:
