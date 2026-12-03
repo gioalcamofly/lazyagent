@@ -35,7 +35,7 @@ from lazyagent.engine.trackers import TrackerFact
 from lazyagent.engine.work_items import EXT_PREFIX
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.rules.facts import RowContext
-from lazyagent.models import AgentStatus, PrInfo
+from lazyagent.models import AgentStatus, Commit, PrInfo
 
 if TYPE_CHECKING:
     from lazyagent.engine.engine import Engine
@@ -139,7 +139,8 @@ class Facts:
     # False while GitHub fails and the PR poller never answered for this
     # worktree: a None pr is then unknown, not "no PR".
     pr_known: bool = True
-    commit_time: float | None = None
+    # The branch's (or a detached head's) last commit, as one read gave it.
+    commit: Commit | None = None
     restorable: int = 0
     note: dict[str, Any] | None = None
     # The work item's open inbox items (engine/actionables.py), top first;
@@ -185,6 +186,11 @@ class Facts:
     # The user's approval of the PR's head (engine/owner_approvals.py,
     # ApprovalFact), if one stands.
     owner_approval: Any = None
+
+    @property
+    def commit_time(self) -> float | None:
+        """The last commit's time (:attr:`commit`)."""
+        return self.commit.at if self.commit is not None else None
 
 
 def evolve(facts: Facts, **changes: Any) -> Facts:
@@ -671,9 +677,10 @@ class StatusProjection:
         # status, start or go (not the first sighting when it starts).
         self._saw: dict[str, float] = {}
         self._primed = False
-        self._commit_times: dict[str, float] = {}
-        # A detached head's commit time, by sha (read once each).
-        self._head_times: dict[str, float] = {}
+        # Each local branch's last commit (sha, time, subject), one read.
+        self._commits: dict[str, Commit] = {}
+        # A detached head's commit, by sha (read once each).
+        self._head_commits: dict[str, Commit] = {}
         # (key, head) → the branch that head is already in, or None.
         self._merged: dict[tuple[str, str], str | None] = {}
         # The review requests' rows no worktree holds (key → Facts), from
@@ -1116,20 +1123,20 @@ class StatusProjection:
         if not repo_root:
             return
         manager = self._engine._manager(repo_root)
-        read = getattr(manager, "branch_commit_times", None)
+        read = getattr(manager, "branch_commits", None)
         if read is None:
             return
 
         async def refresh() -> None:
-            times = await asyncio.to_thread(read)
-            # A detached worktree has no branch: its head commit's time.
+            commits = await asyncio.to_thread(read)
+            # A detached worktree has no branch: its head commit.
             heads = {wt.head for wt in self._members() if not wt.branch and getattr(wt, "head", None)}
-            for head in heads - self._head_times.keys():
-                at = await asyncio.to_thread(commit_time, repo_root, head)
-                if at is not None:
-                    self._head_times[head] = at
-            if times != self._commit_times:
-                self._commit_times = dict(times)
+            for head in heads - self._head_commits.keys():
+                commit = await asyncio.to_thread(commit_of, repo_root, head)
+                if commit is not None:
+                    self._head_commits[head] = commit
+            if commits != self._commits:
+                self._commits = dict(commits)
                 self.mark_dirty()
             await self.refresh_merged()
 
@@ -1417,7 +1424,6 @@ class StatusProjection:
         actors = self._actors
         self._actors = {}
         tracked: dict[str, dict[str, Any]] = {}
-        heads = {w.path: w.head for w in reversed(self._engine.worktrees)}
         for key, row in rows.items():
             facts = facts_by_key[key]
             pr = facts.pr
@@ -1427,19 +1433,23 @@ class StatusProjection:
                 "state": row["state"],
                 "ci": ci_state(pr),
                 "review": (pr.review_decision or "") if pr is not None else "",
-                "commit": facts.commit_time,
+                "commit": facts.commit,
             }
             tracked[key] = now_facts
             before = self._tracked.get(key)
             if before is None:
                 continue
-            ref = heads.get(facts.worktree_path)
             noted = False
-            if now_facts["commit"] and now_facts["commit"] != before["commit"] and (
-                before["commit"] is None or now_facts["commit"] > before["commit"]
+            # The sha, time and subject come from one read of the branch
+            # (or head), so the step names the commit at that time. Several
+            # commits between two passes: one step, for the newest.
+            commit, last = now_facts["commit"], before["commit"]
+            if commit is not None and (
+                last is None or (commit.sha != last.sha and commit.at >= last.at)
             ):
-                overlay.add(key, "commit", "engine", "commit " + (ref or "")[:7],
-                            ref=ref, at=min(now_facts["commit"], now))
+                overlay.add(key, "commit", "engine",
+                            _with("commit " + commit.sha[:7], commit.subject),
+                            ref=commit.sha, at=min(commit.at, now))
             if now_facts["ci"] != before["ci"] and now_facts["ci"] in ("green", "red"):
                 text = "CI green" if now_facts["ci"] == "green" else _with("CI red", _failing_check(pr))
                 overlay.add(key, "ci", "engine", text)
@@ -1514,7 +1524,7 @@ class StatusProjection:
 
     def _branches(self) -> set[str]:
         """Every local branch: the worktrees' and every for-each-ref one."""
-        branches = set(self._commit_times)
+        branches = set(self._commits)
         branches.update(wt.branch for wt in self._members() if wt.branch)
         return branches
 
@@ -1753,8 +1763,8 @@ class StatusProjection:
                     agents=agents,
                     pr=pr,
                     pr_known=pr is not None or engine.pr_known(wt.path),
-                    commit_time=self._commit_times.get(branch) if branch
-                    else self._head_times.get(head or ""),
+                    commit=self._commits.get(branch) if branch
+                    else self._head_commits.get(head or ""),
                     restorable=restorable.get(wt.path, 0),
                     note=self._note(wt.path, agents),
                     tracker=engine.trackers.fact(branch),
@@ -1914,21 +1924,24 @@ def project_wake_text(project: str, record: dict[str, Any], allowed: bool) -> st
     return head + " The user is present: propose it to them; do not start it alone."
 
 
-def commit_time(repo_root: str, sha: str) -> float | None:
-    """``sha``'s committer time; None when git cannot tell."""
+def commit_of(repo_root: str, sha: str) -> Commit | None:
+    """``sha``'s commit (full sha, committer time, subject) in one git
+    read; None when git cannot tell."""
     import subprocess
 
     try:
         out = subprocess.run(
-            ["git", "-C", repo_root, "show", "-s", "--format=%ct", sha],
+            ["git", "-C", repo_root, "show", "-s", "--format=%H%x00%ct%x00%s", sha],
             capture_output=True, text=True, timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    try:
-        return float(out.stdout.strip()) if out.returncode == 0 else None
-    except ValueError:
+    if out.returncode != 0:
         return None
+    parts = out.stdout.rstrip("\n").split("\0")
+    if len(parts) != 3 or not parts[0] or not parts[1].isdigit():
+        return None
+    return Commit(parts[0], float(parts[1]), parts[2])
 
 
 def merged_into(repo_root: str, head: str, targets: Iterable[str]) -> str | None:

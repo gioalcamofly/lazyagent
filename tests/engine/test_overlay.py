@@ -16,8 +16,8 @@ from lazyagent.engine.methods import EngineMethods
 from lazyagent.engine.overlay import STATUS_TIMELINE, Overlay, overlay_path
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.status import format_table
-from lazyagent.models import AgentState, AgentStatus, CiCheck, PrInfo
-from tests.engine.fakes import add_session, make_engine, worktree
+from lazyagent.models import AgentState, AgentStatus, CiCheck, Commit, PrInfo
+from tests.engine.fakes import commits_at, add_session, make_engine, worktree
 
 pytestmark = pytest.mark.asyncio
 
@@ -350,6 +350,54 @@ async def test_an_outward_action_is_on_the_timeline_as_the_agents():
 # --- Timeline and seen marks -----------------------------------------------------------
 
 
+async def _read_commits(engine, commits):
+    """The engine's branch read, as git answers it now (``git for-each-ref``)."""
+    import asyncio
+
+    engine.world.commits = commits
+    engine.status._refresh_commit_times()
+    await asyncio.gather(*list(engine._tasks))
+
+
+def _commit_steps(engine):
+    return [(e["ref"], e["at"], e["text"]) for e in engine.overlay.timeline.get(KEY, [])
+            if e["kind"] == "commit"]
+
+
+async def test_a_commit_step_names_the_commit_its_time_belongs_to():
+    """A worker commits between two reads while the worktree list still
+    holds the old head: the step's sha, time and subject are the new
+    commit's, all from the same read."""
+    engine, clock = _engine()
+    old = Commit("5fb0ba2" + "0" * 33, NOW - 600, "Older work")
+    await _read_commits(engine, {"feat": old})
+    _row(engine)
+
+    clock.now += 120
+    new = Commit("8f04ce0" + "1" * 33, NOW + 60, "Fix the login")
+    await _read_commits(engine, {"feat": new})
+    # The worktree list was not rescanned: its head is neither commit.
+    assert engine.worktree_service.worktree(FEAT).head == "abc123"
+    _row(engine)
+
+    assert _commit_steps(engine) == [(new.sha, NOW + 60, "commit 8f04ce0: Fix the login")]
+
+
+async def test_a_burst_of_commits_between_two_reads_is_one_step_for_the_newest():
+    engine, clock = _engine()
+    await _read_commits(engine, {"feat": Commit("a" * 40, NOW - 600, "Start")})
+    _row(engine)
+
+    clock.now += 300
+    # Three commits landed since the last read; for-each-ref sees the tip.
+    await _read_commits(engine, {"feat": Commit("d" * 40, NOW + 200, "Third")})
+    _row(engine)
+    clock.now += 60
+    _row(engine)
+
+    assert _commit_steps(engine) == [("d" * 40, NOW + 200, "commit ddddddd: Third")]
+
+
 async def test_the_timeline_lists_what_happened_while_the_user_was_away():
     engine, clock = _engine()
     _agent(engine, FEAT, "a1", "running")
@@ -358,7 +406,7 @@ async def test_the_timeline_lists_what_happened_while_the_user_was_away():
     await EngineMethods(engine).status_seen({})
 
     clock.now += 60
-    engine.status._commit_times = {"feat": NOW + 30}
+    engine.status._commits = commits_at({"feat": NOW + 30})
     engine.worktree_service._pr_infos[FEAT] = _pr(RED)
     _row(engine)
     clock.now += 60
@@ -369,7 +417,7 @@ async def test_the_timeline_lists_what_happened_while_the_user_was_away():
     result = await EngineMethods(engine).status_timeline({"key": KEY})
     assert result["since"] == NOW
     assert [(e["kind"], e["text"], e["at"]) for e in result["entries"]] == [
-        ("commit", "commit abc123", NOW + 30),
+        ("commit", "commit abc123: work on feat", NOW + 30),
         ("ci", "CI red: tests", NOW + 60),
         ("ci", "CI green", NOW + 120),
         ("review", "review: approved", NOW + 120),

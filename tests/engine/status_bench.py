@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 from lazyagent.models import AgentState, AgentStatus, CiCheck, PrInfo
 from tests.bench import median_time
-from tests.engine.fakes import add_session, make_engine, worktree
+from tests.engine.fakes import commits_at, add_session, make_engine, worktree
 
 NOW = 1_700_000_000.0
 
@@ -45,7 +45,7 @@ def build(n: int):
                 f"https://example.com/pull/{100 + i}", review_decision="REVIEW_REQUIRED",
                 mergeable="MERGEABLE",
             )
-        engine.status._commit_times[f"b{i:03d}"] = NOW - 3600 - i
+        engine.status._commits.update(commits_at({f"b{i:03d}": NOW - 3600 - i}))
         engine.overlay.decisions[f"d{i:03d}"] = {
             "id": f"d{i:03d}", "key": f"repo:b{i:03d}", "worktree_path": path,
             "agent": "a1", "holder": "user", "state": "answered",

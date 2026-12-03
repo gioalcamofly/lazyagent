@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lazyagent import diagnostics as diag
-from lazyagent.models import CiCheck, GitStatus, PrInfo, WorktreeInfo
+from lazyagent.models import CiCheck, Commit, GitStatus, PrInfo, WorktreeInfo
 
 log = logging.getLogger(__name__)
 
@@ -558,14 +558,16 @@ class WorktreeManager:
         except (subprocess.CalledProcessError, OSError):
             return ""
 
-    def branch_commit_times(self) -> dict[str, float]:
-        """Each local branch's last commit time (Unix), in one git call."""
+    def branch_commits(self) -> dict[str, Commit]:
+        """Each local branch's last commit (sha, committer time, subject),
+        in one git call: the three come from the same read of the ref."""
         try:
             result = _run(
                 [
                     "git",
                     "for-each-ref",
-                    "--format=%(refname:short)%09%(committerdate:unix)",
+                    "--format=%(refname:short)%00%(objectname)%00"
+                    "%(committerdate:unix)%00%(contents:subject)",
                     "refs/heads",
                 ],
                 capture_output=True,
@@ -575,12 +577,20 @@ class WorktreeManager:
             )
         except (subprocess.CalledProcessError, OSError):
             return {}
-        times: dict[str, float] = {}
-        for line in result.stdout.splitlines():
-            name, _, stamp = line.rpartition("\t")
-            if name and stamp.isdigit():
-                times[name] = float(stamp)
-        return times
+        commits: dict[str, Commit] = {}
+        # Not splitlines(): a subject may hold a character it splits on.
+        for line in result.stdout.split("\n"):
+            parts = line.split("\0")
+            if len(parts) != 4:
+                continue
+            name, sha, stamp, subject = parts
+            if name and sha and stamp.isdigit():
+                commits[name] = Commit(sha, float(stamp), subject)
+        return commits
+
+    def branch_commit_times(self) -> dict[str, float]:
+        """Each local branch's last commit time (Unix), in one git call."""
+        return {name: c.at for name, c in self.branch_commits().items()}
 
     def branch_heads(self) -> dict[str, str]:
         """Each local branch's head commit (full sha), in one git call."""

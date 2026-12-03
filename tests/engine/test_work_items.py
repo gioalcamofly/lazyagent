@@ -17,7 +17,7 @@ from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.trackers import TrackerConfig, TrackerHub, TrackerTask
 from lazyagent.engine.work_items import WorkItems, work_items_path
 from lazyagent.models import AgentState, AgentStatus, CiCheck, PrInfo, ticket_id
-from tests.engine.fakes import add_session, make_engine, worktree
+from tests.engine.fakes import commits_at, add_session, make_engine, worktree
 
 pytestmark = pytest.mark.asyncio
 
@@ -187,7 +187,7 @@ async def test_a_card_with_no_branch_is_not_started_and_joins_the_row_once_one_e
 async def test_a_local_branch_with_no_worktree_counts_as_started():
     engine, _ = _engine()
     await _upsert(engine, T + "SHOP-12", "Checkout flow")
-    engine.status._commit_times = {"SHOP-12-old-try": NOW}
+    engine.status._commits = commits_at({"SHOP-12-old-try": NOW})
     assert engine.status.list()["counts"]["not_started"] == 0
 
 

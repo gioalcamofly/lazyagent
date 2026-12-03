@@ -4,6 +4,7 @@ engine's projection (membership, ages, PR interest, coalesced events)."""
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import replace
 
 import pytest
@@ -24,8 +25,8 @@ from lazyagent.engine.status import (
     format_table,
     summarize,
 )
-from lazyagent.models import AgentState, AgentStatus, CiCheck, PrInfo, WorktreeInfo
-from tests.engine.fakes import add_session, make_engine, worktree
+from lazyagent.models import AgentState, AgentStatus, CiCheck, Commit, PrInfo, WorktreeInfo
+from tests.engine.fakes import commits_at, add_session, make_engine, worktree
 
 NOW = 1_700_000_000.0
 HOUR = 3600.0
@@ -436,8 +437,8 @@ def test_pr_facts_feed_the_row():
 
 def test_ages_start_at_the_last_commit_and_move_with_the_facts():
     engine, clock = _engine()
-    engine.world.commit_times = {"feat": NOW - 5 * HOUR, "fix-typo": NOW - 30 * 86400}
-    engine.status._commit_times = engine.world.manager("/tmp/repo").branch_commit_times()
+    engine.world.commits = commits_at({"feat": NOW - 5 * HOUR, "fix-typo": NOW - 30 * 86400})
+    engine.status._commits = engine.world.manager("/tmp/repo").branch_commits()
 
     result = engine.status.list()
     rows = {r["key"]: r for r in result["rows"]}
@@ -598,7 +599,7 @@ async def test_an_engine_start_owns_the_projection():
     assert not engine.status._started
 
 
-def test_branch_commit_times_parses_for_each_ref(monkeypatch, tmp_path):
+def test_branch_commits_parses_for_each_ref(monkeypatch, tmp_path):
     import subprocess
 
     from lazyagent import worktree_manager
@@ -606,10 +607,42 @@ def test_branch_commit_times_parses_for_each_ref(monkeypatch, tmp_path):
     def fake_run(cmd, **kwargs):
         assert cmd[:2] == ["git", "for-each-ref"]
         return subprocess.CompletedProcess(
-            cmd, 0, "main\t1700000000\nfeat/x\t1700000100\nbad line\n", ""
+            cmd, 0,
+            "main\0aaa111\x001700000000\0Fix it\n"
+            "feat/x\0bbb222\x001700000100\0Tabs\tand \x1c kept\nbad line\n",
+            "",
         )
 
     monkeypatch.setattr(worktree_manager, "_run", fake_run)
     manager = worktree_manager.WorktreeManager.__new__(worktree_manager.WorktreeManager)
     manager.repo_path = tmp_path
+    assert manager.branch_commits() == {
+        "main": Commit("aaa111", 1700000000.0, "Fix it"),
+        "feat/x": Commit("bbb222", 1700000100.0, "Tabs\tand \x1c kept"),
+    }
     assert manager.branch_commit_times() == {"main": 1700000000.0, "feat/x": 1700000100.0}
+
+
+def test_branch_commits_and_commit_of_read_one_commit_from_real_git(tmp_path):
+    import subprocess
+
+    from lazyagent.engine.status import commit_of
+    from lazyagent.worktree_manager import WorktreeManager
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    for subject, stamp in (("First", "1700000000"), ("Second: tabs\tand more", "1700000100")):
+        subprocess.run(
+            ["git", "-C", str(tmp_path), "-c", "user.email=t@example.com", "-c", "user.name=t",
+             "commit", "-q", "--allow-empty", "-m", subject],
+            check=True, capture_output=True,
+            env={**os.environ, "GIT_COMMITTER_DATE": f"@{stamp} +0000"},
+        )
+    sha = git("rev-parse", "HEAD")
+    expected = Commit(sha, 1700000100.0, "Second: tabs\tand more")
+    assert WorktreeManager(tmp_path).branch_commits() == {"main": expected}
+    assert commit_of(str(tmp_path), sha) == expected
+    assert commit_of(str(tmp_path), "0" * 40) is None
