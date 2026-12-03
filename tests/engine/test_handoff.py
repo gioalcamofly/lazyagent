@@ -129,6 +129,21 @@ async def test_a_look_at_the_item_ends_it():
     assert engine.overlay.reports[KEY]["note"] == NOTE
 
 
+async def test_the_desktops_seed_of_a_never_seen_row_is_not_a_look_at_it():
+    """The desktop marks a row seen on its own while its ``seen_at`` is null
+    (at every start): that first mark keeps the hand-off; a look after it
+    ends it."""
+    engine, clock = _engine()
+    await _gone(engine, clock)
+    assert _row(engine)["seen_at"] is None
+    methods = EngineMethods(engine)
+    await methods.status_seen({"key": KEY, "at": clock.now})
+    assert _items(engine) == [("report", NOTE)]
+    clock.now += 5
+    await methods.status_seen({"key": KEY})
+    assert _items(engine) == []
+
+
 async def test_mark_all_seen_is_not_a_look_at_it():
     engine, clock = _engine()
     await _gone(engine, clock)

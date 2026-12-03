@@ -1512,8 +1512,11 @@ class EngineMethods:
         if isinstance(at, bool) or not isinstance(at, (int, float)):
             raise ValueError("at must be a Unix time")
         overlay = self._engine.overlay
+        # The first mark on an item never looked at is the desktop's seed
+        # (it marks such rows seen on its own, at every start), not a look.
+        looked_before = key is not None and overlay.seen_at(key, client) is not None
         seen = overlay.mark_seen(client, key, min(float(at), now))
-        if key is not None:
+        if looked_before:
             # A look at the item (opening it, marking it seen) takes a gone
             # agent's hand-off made before it.
             overlay.end_handoff(key=key, seen_at=min(float(at), now))
