@@ -22,7 +22,7 @@ from lazyagent.engine.trackers import (
 from lazyagent.engine.trackers.github_issues import GithubIssues
 from lazyagent.models import AgentState, AgentStatus, CiCheck, PrInfo
 from lazyagent.protocol import validation
-from tests.engine.fakes import add_session, make_engine, worktree
+from tests.engine.fakes import commits_at, add_session, make_engine, worktree
 from tests.engine.trackers.fake_gh import FakeGh, issue
 
 NOW = 1_700_000_000.0
@@ -199,7 +199,7 @@ def test_assigned_issues_with_no_branch_are_not_started():
         issue(126, assignees=("someone",)),
     )
     engine, clock = _engine(gh)
-    engine.status._commit_times = {"main": NOW, "fix-123-login": NOW, "124-dark-mode": NOW}
+    engine.status._commits = commits_at({"main": NOW, "fix-123-login": NOW, "124-dark-mode": NOW})
     poll(engine, clock)
     result = listing(engine)
     assert result["counts"]["not_started"] == 1

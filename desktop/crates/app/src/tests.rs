@@ -5653,6 +5653,41 @@ fn home_names_a_broken_rule_by_its_file_and_line() {
 }
 
 #[test]
+fn home_shows_a_banner_while_github_is_unavailable_and_clears_it_on_recovery() {
+    let (app, tx) = engine_home(I4E);
+    let mut h = harness(app);
+    let since = 1_800_000_000.0;
+    let calls = fake_engine(&h, move |m, _| {
+        (m == "status_list").then(|| {
+            json!({"counts": {"now": 0, "round": 0, "in_flight": 0, "done": 0, "stale": 0, "not_started": 0},
+                   "rows": [], "generated_at": since,
+                   "github": {"available": false, "since": since, "error": "error connecting to api.github.com",
+                              "retry_at": since + 60.0}})
+        })
+    });
+    h.state_mut().state.fetch_inbox();
+    h.run_steps(3);
+    assert_eq!(calls_of(&calls, "status_list").len(), 1);
+    let at = crate::home::hhmm(since, crate::home::local_offset(since));
+    let banner = format!("GitHub unavailable since {at}: PR, CI and review data may be missing or stale");
+    h.get_by_label(&banner);
+    // GitHub answers again: the banner goes.
+    tx.send(event("github.updated", json!({"available": true, "pr_data_at": since + 120.0}))).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("GitHub unavailable").is_none());
+    // Down again: back, with the age of the PR data the rows keep.
+    let down = json!({"available": false, "since": since + 600.0, "error": "timeout",
+                      "retry_at": since + 660.0, "pr_data_at": since + 120.0});
+    tx.send(event("github.updated", down)).unwrap();
+    h.run_steps(3);
+    let again = crate::home::hhmm(since + 600.0, crate::home::local_offset(since));
+    let data = crate::home::hhmm(since + 120.0, crate::home::local_offset(since));
+    h.get_by_label(&format!(
+        "GitHub unavailable since {again}: PR, CI and review data may be missing or stale · PR data from {data}"
+    ));
+}
+
+#[test]
 fn github_line_says_since_when_and_how_old_the_pr_data_is() {
     use crate::home_view::github_line;
     use lazyagent_proto::types::GithubHealth;
@@ -5661,10 +5696,17 @@ fn github_line_says_since_when_and_how_old_the_pr_data_is() {
     assert_eq!(github_line(Some(&up), 0), None);
     // 09:12 and 09:05 UTC; an hour east, 10:12.
     let down = GithubHealth { since: Some(33_120.0), pr_data_at: Some(32_700.0), ..Default::default() };
-    assert_eq!(github_line(Some(&down), 0).unwrap(), "GitHub unavailable since 09:12 · PR data from 09:05");
-    assert_eq!(github_line(Some(&down), 3600).unwrap(), "GitHub unavailable since 10:12 · PR data from 10:05");
+    let stale = "PR, CI and review data may be missing or stale";
+    assert_eq!(
+        github_line(Some(&down), 0).unwrap(),
+        format!("GitHub unavailable since 09:12: {stale} · PR data from 09:05")
+    );
+    assert_eq!(
+        github_line(Some(&down), 3600).unwrap(),
+        format!("GitHub unavailable since 10:12: {stale} · PR data from 10:05")
+    );
     let first = GithubHealth { since: Some(33_120.0), ..Default::default() };
-    assert_eq!(github_line(Some(&first), 0).unwrap(), "GitHub unavailable since 09:12");
+    assert_eq!(github_line(Some(&first), 0).unwrap(), format!("GitHub unavailable since 09:12: {stale}"));
     let missing = GithubHealth { installed: Some(false), ..Default::default() };
     assert!(github_line(Some(&missing), 0).unwrap().contains("not installed"));
 }

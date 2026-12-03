@@ -73,6 +73,16 @@ class WorktreeInfo:
         return self.head[:12]
 
 
+@dataclass(frozen=True)
+class Commit:
+    """A commit as one git read gives it: its full sha, committer time
+    (Unix) and subject, so the three always belong to the same commit."""
+
+    sha: str
+    at: float
+    subject: str = ""
+
+
 @dataclass
 class GitStatus:
     """Git working tree status for a worktree."""

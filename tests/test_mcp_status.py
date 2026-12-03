@@ -28,6 +28,10 @@ async def test_status_list_answers_with_rows_and_a_ready_table(engine, monkeypat
     assert row["ball"] in ("agent", "you")
     assert result["counts"]["not_started"] == 0
     lines = result["table"].splitlines()
+    # The fake has no gh: once the PR poller's first round ran, a line under
+    # the counts says so.
+    if lines[1].startswith("GitHub"):
+        assert lines.pop(1) == "GitHub: gh is not installed (no PR, CI or review data)"
     assert lines[1].split() == ["LEVEL", "ITEM", "BALL", "STATE", "AGE"]
     assert lines[2].split()[1] == "feat"
 
@@ -51,6 +55,24 @@ async def test_actionables_list_shows_the_inbox_with_a_table(engine, monkeypatch
     assert "Needs approval: feat · Agent a9 · Bash" in result["table"]
     [row] = (await mcp_server.status_list())["rows"]
     assert row["needs_you"]["top"] == item["id"]
+
+
+async def test_actionables_list_leaves_out_a_held_item_unless_asked(engine, monkeypatch):
+    feat = engine.feat
+    orchestrator = await engine.spawn_agent("", kind="orchestrator")
+    _as_agent(engine, orchestrator, monkeypatch)
+    engine.registry.states.setdefault(feat, {})["a9"] = AgentState(
+        status=AgentStatus.COMPLETED, agent_id="a9"
+    )
+    assert [i["kind"] for i in (await mcp_server.actionables_list())["items"]] == ["done"]
+
+    engine.claims.hold("repo:feat", "verifying tests")
+
+    result = await mcp_server.actionables_list()
+    assert result["items"] == []
+    assert "nothing needs you" in result["table"]
+    [item] = (await mcp_server.actionables_list(include_held=True))["items"]
+    assert item["held_by"]["note"] == "verifying tests"
 
 
 async def test_the_orchestrator_releases_an_item_passed_to_it(engine, monkeypatch):

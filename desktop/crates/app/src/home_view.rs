@@ -1449,11 +1449,10 @@ pub fn rules_problem_text(p: &RulesProblem) -> String {
     text
 }
 
-/// Home's line while the rule files have errors (`rules.errors`): how many,
-/// and the first one named by its rule, file and line.
-/// Home's line while GitHub does not answer (`status_list.github`): since
-/// when, and when the PR data the rows still show was fetched. None while
-/// it answers.
+/// Home's banner while GitHub does not answer (`status_list.github`,
+/// `github.updated`): since when, what may be off, and when the PR data the
+/// rows still show was fetched. None while it answers: the banner clears on
+/// recovery.
 pub fn github_line(g: Option<&GithubHealth>, offset: i64) -> Option<String> {
     let g = g.filter(|g| !g.available)?;
     if g.installed == Some(false) {
@@ -1463,12 +1462,15 @@ pub fn github_line(g: Option<&GithubHealth>, offset: i64) -> Option<String> {
         Some(s) => format!("GitHub unavailable since {}", home::hhmm(s, offset)),
         None => "GitHub unavailable".to_string(),
     };
+    text.push_str(": PR, CI and review data may be missing or stale");
     if let Some(at) = g.pr_data_at {
         text.push_str(&format!(" · PR data from {}", home::hhmm(at, offset)));
     }
     Some(text)
 }
 
+/// Home's line while the rule files have errors (`rules.errors`): how many,
+/// and the first one named by its rule, file and line.
 pub fn rules_error_line(errors: &[RulesProblem]) -> Option<String> {
     let first = errors.first()?;
     let n = errors.len();

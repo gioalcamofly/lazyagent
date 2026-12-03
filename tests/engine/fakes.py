@@ -22,11 +22,17 @@ from lazyagent.config import Config
 from lazyagent.worktree_manager import PrDiff
 from lazyagent.engine.engine import Engine
 from lazyagent.engine.session import AgentSession
-from lazyagent.models import GitStatus, WorktreeInfo
+from lazyagent.models import Commit, GitStatus, WorktreeInfo
 
 FAKE_AGENT = Path(__file__).with_name("fake_agent.py")
 
 REPO = "/tmp/repo"
+
+
+def commits_at(times: dict[str, float], sha: str = "abc123") -> dict[str, Commit]:
+    """Branch → its last commit at each time (one sha for all, as the fake
+    worktrees' head), as `git for-each-ref` reads them."""
+    return {branch: Commit(sha, at, f"work on {branch}") for branch, at in times.items()}
 
 
 def worktree(path: str = REPO, branch: str | None = "main", is_main: bool = True) -> WorktreeInfo:
@@ -43,8 +49,9 @@ class World:
         self.removed: list[tuple[str, bool]] = []
         self.create_error: Exception | None = None
         self.list_error: Exception | None = None
-        # Branch → last commit time (Unix), as `git for-each-ref` reads it.
-        self.commit_times: dict[str, float] = {}
+        # Branch → last commit (sha, time, subject), as `git for-each-ref`
+        # reads it.
+        self.commits: dict[str, Commit] = {}
 
     def manager(self, repo_path: str) -> FakeManager:
         return FakeManager(self, repo_path)
@@ -83,8 +90,11 @@ class FakeManager:
     def get_last_commit_subject(self, path) -> str:
         return ""
 
+    def branch_commits(self) -> dict[str, Commit]:
+        return dict(self.world.commits)
+
     def branch_commit_times(self) -> dict[str, float]:
-        return dict(self.world.commit_times)
+        return {branch: c.at for branch, c in self.world.commits.items()}
 
     def get_diff(self, path, *, base=None, max_bytes=None) -> str:
         """Empty, as a clean worktree; a ``base`` called "no-such-branch"

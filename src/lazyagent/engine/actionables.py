@@ -1092,14 +1092,24 @@ class ActionableQueue:
     # --- Reads and marks ---
 
     def list(
-        self, *, repo: str | None = None, include_hidden: bool = False
+        self, *, repo: str | None = None, include_hidden: bool = False,
+        include_held: bool = False,
     ) -> dict[str, Any]:
-        """``actionables_list``: the visible items (and the parked ones with
-        ``include_hidden``), sorted, with counts."""
+        """``actionables_list``: the visible items the user has, as Home
+        shows them (not the ones a pass or a hold keeps from the user; with
+        ``include_held`` those too, ``held_by`` set), and the parked ones
+        with ``include_hidden``, sorted, with counts."""
         self._prime()
         now = self.clock()
-        visible = self._refresh(now)
+        claims = getattr(self._engine, "claims", None)
+        if claims is not None:
+            # A pass or hold that ran out is back now, its "delegation
+            # lapsed" item with it, not at the next status pass.
+            claims.check(now)
+        visible, held = self._held(self._refresh(now))
         items = list(visible)
+        if include_held:
+            items = sorted(items + held, key=sort_key)
         parked = [
             self._items[i].to_dict(_public_park(self._parked[i]))
             for i in self._parked
@@ -1126,6 +1136,33 @@ class ActionableQueue:
             },
             "generated_at": now,
         }
+
+    def _held(
+        self, visible: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """``visible`` split as the status pass splits it: the items left to
+        the user, and the ones the orchestrator's pass or hold keeps (with
+        ``held_by``), by the same :meth:`Claims.filter`."""
+        claims = getattr(self._engine, "claims", None)
+        if claims is None:
+            return visible, []
+        by_key: dict[str, list[dict[str, Any]]] = {}
+        for item in visible:
+            if item["work_item"] is not None:
+                by_key.setdefault(item["work_item"], []).append(item)
+        kept: set[str] = set()
+        holders: dict[str, dict[str, Any] | None] = {}
+        for key, items in by_key.items():
+            kept.update(i["id"] for i in claims.filter(key, items))
+            holders[key] = claims.held_by(key)
+        mine, held = [], []
+        for item in visible:
+            key = item["work_item"]
+            if key is None or item["id"] in kept:
+                mine.append(item)
+            else:
+                held.append(dict(item, held_by=holders[key]))
+        return mine, held
 
     def found(self, item_id: str) -> Item | None:
         """The item as the last pass found it (its condition holds), shown,

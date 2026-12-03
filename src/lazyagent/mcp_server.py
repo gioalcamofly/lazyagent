@@ -423,19 +423,24 @@ async def rules_catalog() -> dict:
 
 
 @mcp.tool()
-async def actionables_list(include_hidden: bool = False) -> dict:
+async def actionables_list(include_hidden: bool = False, include_held: bool = False) -> dict:
     """The user's inbox: what needs the user now, as the engine derives it
     (an agent waiting for approval or an answer, a failed / hung / exited
     agent, an agent done with its turn, a red or conflicting PR with no
     agent at work, changes requested, a failed job). Level ``now`` (an
     agent is blocked) comes first, then ``round``. Items the user dismissed
-    or parked are left out.
+    or parked are left out, and so are the items of a work item the
+    orchestrator holds (``orchestrator_hold``) or the user passed to it,
+    as on Home: tool approvals and questions or briefs left to the user
+    stay. An item comes back when the hold or pass ends.
 
     Use it to see what is waiting on the user; ``status_list`` gives the
     same per work item (``needs_you``), with everything else in flight.
 
     Args:
         include_hidden: Also the parked items (with ``park`` set).
+        include_held: Also the items a hold or pass keeps from the user,
+            with ``held_by`` {holder, note, until}.
 
     Returns:
         Object with ``table`` (plain text, ready to show), ``items`` (id,
@@ -446,7 +451,7 @@ async def actionables_list(include_hidden: bool = False) -> dict:
     from lazyagent.engine.actionables import format_items
 
     result = await _get_client().call(
-        "actionables_list", {"include_hidden": include_hidden}
+        "actionables_list", {"include_hidden": include_hidden, "include_held": include_held}
     )
     result["table"] = format_items(result, result.get("generated_at"))
     return result
