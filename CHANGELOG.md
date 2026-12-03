@@ -40,6 +40,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Losing and regaining GitHub is visible. The engine logs the recovery at
+  warning level too, once, with how long GitHub was down ("GitHub available
+  again after 3 min 12 s (N failed attempts)"); before, only the outage was
+  in the log. Home shows a banner while GitHub does not answer, "GitHub
+  unavailable since HH:MM: PR, CI and review data may be missing or stale",
+  and `lazyagent status` prints the same line under its counts; both clear
+  when GitHub answers. `status_list.github.since` is also set when `gh` is
+  not installed
+- The first PR data no longer comes minutes after the engine starts: the PR
+  poller's first round runs at start (it waited a full minute, and the
+  Actions and review request polls wait for it), and until GitHub has
+  answered once the first five retries come a minute apart before the
+  backoff doubles. A network that came up two minutes after boot left the
+  rows without PR data for four minutes
 - A notice the engine types into an agent's terminal (a wake of the
   orchestrator, a decision's answer, a delegation, an auto-delegation's brief)
   no longer mixes with what you are typing there, or submits it. It waits while
