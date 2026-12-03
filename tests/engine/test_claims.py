@@ -97,8 +97,10 @@ async def test_a_pass_takes_the_item_out_of_the_inbox_but_not_its_approvals():
     )
     assert result["row"] == row
     assert seen == [(CLAIM_CREATED, {"claim": claim})]
-    # The queue still has the item; only the user's inbox lost it.
-    assert [i["kind"] for i in engine.actionables.list()["items"]] == ["done"]
+    # The queue still has the item; the user's inbox and list lost it.
+    assert engine.actionables.list()["items"] == []
+    [held] = engine.actionables.list(include_held=True)["items"]
+    assert (held["kind"], held["held_by"]["holder"]) == ("done", "orchestrator")
 
     # A tool approval is never the orchestrator's: it stays in Now.
     _agent(engine, FEAT, "a2", "waiting_for_approval", "Bash")

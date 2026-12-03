@@ -293,7 +293,7 @@ def _apply(engine, info, events):
 
 
 def _kinds(engine):
-    return [i["kind"] for i in engine.actionables.list()["items"]]
+    return [i["kind"] for i in engine.actionables.list(include_held=True)["items"]]
 
 
 def _woken(orch):
