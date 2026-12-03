@@ -843,7 +843,8 @@ class FirstResponder:
         if agent_id not in self._engine.agent_ids(path):
             return f"agent {agent_id} already gone"
         try:
-            self._engine.stop_agent(path, agent_id, notes="keep")
+            # The user's override undoes it.
+            self._engine.stop_agent(path, agent_id, notes="keep", by="user")
         except ValueError as e:
             return f"could not stop agent {agent_id}: {e}"
         return f"stopped agent {agent_id}"

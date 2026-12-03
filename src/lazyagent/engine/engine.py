@@ -1426,18 +1426,20 @@ class Engine:
             )
 
     def stop_agent(
-        self, key: str, agent_id: str = "", *, notes: str = "delete"
+        self, key: str, agent_id: str = "", *, notes: str = "delete", by: str = "engine"
     ) -> AgentInfo:
         """Kill an agent (``key`` is a worktree path or ORCHESTRATOR_KEY).
 
         Emits ``agent.status`` (exited) and ``agent.exited`` with
         ``stopped: true``. Its session notes are deleted, or with
         ``notes="keep"`` kept as an orphan (see :meth:`stop_agent_with_notes`).
+        ``by``, a timeline actor (``user``, ``orchestrator``, ``agent:<id>``,
+        ``engine``): the work item's timeline says who stopped it.
         """
-        return self.stop_agent_with_notes(key, agent_id, notes=notes)[0]
+        return self.stop_agent_with_notes(key, agent_id, notes=notes, by=by)[0]
 
     def stop_agent_with_notes(
-        self, key: str, agent_id: str = "", *, notes: str = "delete"
+        self, key: str, agent_id: str = "", *, notes: str = "delete", by: str = "engine"
     ) -> tuple[AgentInfo, str | None]:
         """:meth:`stop_agent`, and the agent's final notes text (None when
         it had none, or only the template): the handoff of a caller with
@@ -1448,7 +1450,21 @@ class Engine:
         if agent is None:
             raise ValueError(f"No agent {agent_id!r} in this worktree")
         text = self._stop_agent(key, agent_id, notes=notes)
+        self._agent_step(key, f"agent {agent_id} stopped", by)
         return agent.info, text
+
+    def _agent_step(self, path: str, what: str, by: str) -> None:
+        """An ``agent`` step on the work item of ``path``: ``what`` happened
+        to one of its agents, and ``by`` whom."""
+        status = getattr(self, "status", None)
+        key = status.key_of(path) if status is not None and path != ORCHESTRATOR_KEY else None
+        if key is None:
+            return
+        who = by.replace(":", " ") if by.startswith("agent:") else by
+        self.overlay.add(key, "agent", by, f"{what} by {who}")
+        # The row's change that follows is theirs too.
+        status.by(key, by)
+        status.mark_dirty()
 
     def _stop_agent(
         self, key: str, agent_id: str, *, notes: str = "delete"
@@ -2039,12 +2055,18 @@ class Engine:
         self._reconcile_restorable()
         return self._offerable()
 
-    def dismiss_restorable(self, ids: Iterable[str] | None = None) -> list[str]:
-        """Stop offering these agents (every one when ``ids`` is None)."""
+    def dismiss_restorable(
+        self, ids: Iterable[str] | None = None, *, by: str = "engine"
+    ) -> list[str]:
+        """Stop offering these agents (every one when ``ids`` is None);
+        ``by`` as for :meth:`stop_agent`."""
         manifest = self._require_manifest()
         wanted = list(manifest.restorable) if ids is None else list(ids)
         taken = manifest.take(wanted)
         for entry in taken:
+            self._agent_step(
+                entry.worktree_path, f"restorable agent {entry.agent_id} dismissed", by
+            )
             if self.notes is not None and entry.notes_id in self.notes:
                 self.notes.delete(entry.notes_id, DELETED)
         self._notes_gc()
