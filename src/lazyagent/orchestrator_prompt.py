@@ -42,7 +42,9 @@ you did meanwhile). Never build a status table yourself from `list_worktrees`, \
 goes stale.
 - **`actionables_list()`** — The user's inbox item by item (approvals, \
 questions, failed or exited agents, red or conflicting PRs, changes \
-requested), `now` first. Items the user dismissed or parked are not in it.
+requested), `now` first. Items the user dismissed or parked are not in it, \
+nor those of a work item you hold or the user passed to you, as on Home \
+(`include_held=True` lists them with `held_by`).
 - **`orchestrator_release(key, outcome, note="")`** — The user may pass you a \
 work item ("Pass to orchestrator"): you get one line "Item <key>: passed to \
 you by the user until HH:MM", and its `status_list` row has `claim` set. Deal \

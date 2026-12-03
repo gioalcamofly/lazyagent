@@ -235,6 +235,14 @@ class Claims:
             return [i for i in items if i["kind"] in USERS_KINDS]
         return items
 
+    def held_by(self, key: str) -> dict[str, Any] | None:
+        """Who holds ``key`` away from the user while :meth:`filter` hides
+        its items: the user's pass first, then the orchestrator's hold."""
+        claim = self.active.get(key) or self.holds.get(key)
+        if claim is None:
+            return None
+        return {"holder": claim.holder, "note": claim.note, "until": claim.until}
+
     # --- Gestures ---
 
     def claim(self, key: str, *, ttl_s: Any = None, by: str = "user") -> Claim:

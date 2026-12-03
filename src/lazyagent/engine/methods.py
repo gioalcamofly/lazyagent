@@ -1157,15 +1157,20 @@ class EngineMethods:
     async def actionables_list(self, params: dict) -> Any:
         """The inbox queue (proposal 0013): what needs the user, Now first,
         then Round. Params: repo (only items of that repo's work items),
-        include_hidden (also the parked ones)."""
+        include_hidden (also the parked ones), include_held (also the ones
+        the orchestrator's pass or hold keeps from the user, held_by set)."""
         repo = params.get("repo")
         if repo is not None and not isinstance(repo, str):
             raise ValueError("repo must be a string")
         include_hidden = params.get("include_hidden", False)
         if type(include_hidden) is not bool:
             raise ValueError("include_hidden must be a boolean")
+        include_held = params.get("include_held", False)
+        if type(include_held) is not bool:
+            raise ValueError("include_held must be a boolean")
         return self._engine.actionables.list(
-            repo=repo or None, include_hidden=include_hidden
+            repo=repo or None, include_hidden=include_hidden,
+            include_held=include_held,
         )
 
     async def actionables_get(self, params: dict) -> Any:

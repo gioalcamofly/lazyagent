@@ -1159,6 +1159,16 @@
             "at": {"type": "number"},
             "by": {"type": "string", "x-known-values": ["user", "orchestrator"]}
           }
+        },
+        "held_by": {
+          "type": "object",
+          "description": "Only with actionables_list include_held, on an item a pass or hold keeps from the user.",
+          "required": ["holder", "note", "until"],
+          "properties": {
+            "holder": {"type": "string", "x-known-values": ["orchestrator"]},
+            "note": {"type": "string", "description": "The hold's note; empty for the user's pass."},
+            "until": {"type": "number", "description": "When it lapses back to the user (Unix time)."}
+          }
         }
       }
     },
@@ -1201,7 +1211,8 @@
       "type": "object",
       "properties": {
         "repo": {"type": ["string", "null"], "description": "Only items of this repo's work items (the repo root's directory name)."},
-        "include_hidden": {"type": "boolean", "default": false, "description": "Also the parked items (with park set)."}
+        "include_hidden": {"type": "boolean", "default": false, "description": "Also the parked items (with park set)."},
+        "include_held": {"type": "boolean", "default": false, "description": "Also the items the orchestrator's hold or the user's pass keeps from the user (with held_by set). Left out by default, as on Home; an item comes back when the hold or pass ends."}
       }
     },
     "actionables_list.result": {

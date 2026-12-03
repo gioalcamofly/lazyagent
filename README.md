@@ -610,6 +610,14 @@ writes), so none of them reaches Round or To sit down with; only a Now item
 until you answer it. `actionables_list {include_hidden: true}` lists the
 hidden ones with the work item's park.
 
+`actionables_list` lists what Home shows you: while the orchestrator holds a
+work item (`orchestrator_hold`, or the engine's hold on its own worker's
+finished work) or you passed the item to it, its items are left out, except
+tool approvals and the questions and briefs left to you. They come back when
+the hold or pass ends (released, returned, or lapsed).
+`actionables_list {include_held: true}` lists them too, each with `held_by
+{holder, note, until}`.
+
 Who else can act on an item: `delegable` (Delegate, `d`, hands it to the
 branch's agent) and `passable` (Pass, `Shift+O`, to the orchestrator). They
 default by the verb: Fix CI, Sync, Address review, Resolve conflict,
