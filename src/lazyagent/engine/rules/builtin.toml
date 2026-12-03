@@ -71,12 +71,12 @@ gesture.waiting ? waiting_text(gesture.source, gesture.text)
 id = "queue"
 num = 2
 locked = true
-says = "The work item's open inbox items, top first."
+says = "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them."
 when = 'items.count > 0'
 [rule.then]
 ball = "you"
 state_expr = 'items.top.state'
-level_expr = 'items.top.level'
+level_expr = 'items.level'
 blocks_agent_expr = 'items.blocks_agent'
 
 [[rule]]

@@ -49,7 +49,8 @@
               "kind": "rule",
               "level": "round",
               "since": 1700000000.0,
-              "state": "merge: approved, CI green"
+              "state": "merge: approved, CI green",
+              "verb": "Merge"
             }
           ],
           "top": "Rule:merge:repo:docs-index"
@@ -57,6 +58,7 @@
         "note": null,
         "pr": {
           "ci": "green",
+          "draft": false,
           "mergeable": "MERGEABLE",
           "number": 14,
           "review": "APPROVED",

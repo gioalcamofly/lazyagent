@@ -431,7 +431,7 @@ def test_pr_facts_feed_the_row():
     assert row["title"] == "A title" and row["urls"] == ["https://example.com/pull/12"]
     assert row["pr"] == {
         "number": 12, "state": "OPEN", "review": "APPROVED", "ci": "green",
-        "mergeable": "MERGEABLE",
+        "mergeable": "MERGEABLE", "draft": False,
     }
 
 

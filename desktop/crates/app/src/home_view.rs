@@ -2241,8 +2241,17 @@ fn orchestrator_strip(
 }
 
 /// What an inbox line says after its verb: "approve: npm test" after
-/// "Approve" is the fact alone.
+/// "Approve" is the fact alone; an agent's report behind the action, as
+/// its context ("draft · your review · agent: \"handoff posted\"").
 fn inbox_text(c: &LineCtx, l: &Line) -> String {
+    let text = inbox_fact(c, l);
+    match l.report_context() {
+        Some(note) => format!("{text} · agent: \"{}\"", home::middle_ellipsis(&note, home::REPORT_CHARS)),
+        None => text,
+    }
+}
+
+fn inbox_fact(c: &LineCtx, l: &Line) -> String {
     if l.looking() && c.first_responder {
         "orchestrator · looking".to_string()
     } else if let Some(top) = l.top.as_ref().filter(|t| t.kind == "decision") {
@@ -2869,21 +2878,25 @@ fn ask_block(ui: &mut Ui, c: &LineCtx, l: &Line, forms: &mut Forms, focus: bool,
     }
 }
 
-/// Every open item, and which one leads the line.
+/// Every open item, the line's first.
 fn items_block(ui: &mut Ui, c: &LineCtx, l: &Line, forms: &mut Forms, acts: &mut Vec<Act>) {
     let t = c.t;
-    // Every open item, and which one leads the line. A brief behind
-    // the top one is answered here too ("Answer here"): never a dead end.
+    // Every open item, the line's first. A brief behind the top one is
+    // answered here too ("Answer here"): never a dead end.
     let sel = l.sel();
     let mine = l.ghost.as_ref().map(|g| g.item.as_str());
     if l.items().len() > 1 {
         ui.label(RichText::new("Its items").small().strong().color(t.muted));
         for (i, item) in l.items().iter().enumerate() {
-            let mut text = format!("{}. {} · {}", i + 1, home::kind_verb(&item.kind), home::item_words(item));
+            // A rule item's own verb; the line's for the top one from an
+            // engine that does not list it.
+            let fallback = (i == 0).then(|| l.verb());
+            let verb = home::item_verb(item, fallback);
+            let mut text = format!("{}. {verb} · {}", i + 1, home::item_words(item));
             if mine == Some(item.id.as_str()) {
                 text.push_str(" · this line");
             } else if i == 0 {
-                text.push_str(" · leads the line");
+                text.push_str(" · first");
             } else if item.level == "deep" && mine.is_none() {
                 text.push_str(" · also in To sit down with");
             }
@@ -2996,14 +3009,7 @@ fn facts_block(ui: &mut Ui, c: &LineCtx, l: &Line) {
                 .color(t.muted),
             );
         }
-        if let Some(pr) = &row.pr {
-            let review = pr.review.replace('_', " ").to_lowercase();
-            let facts: Vec<String> = [format!("PR #{}", pr.number), review, format!("CI {}", pr.ci)]
-                .into_iter()
-                .filter(|x| !x.is_empty())
-                .collect();
-            ui.label(RichText::new(facts.join(" · ")).small().color(t.muted));
-        }
+        // The PR's review and CI: the facts line above says them.
         if let Some(rr) = &row.review_request {
             // The item line names the PR and who asked: when, and through
             // which team, is what it does not say.
@@ -3043,7 +3049,10 @@ fn facts_block(ui: &mut Ui, c: &LineCtx, l: &Line) {
                     .color(t.muted),
             );
         }
-        if let Some(note) = &row.note {
+        // Not an agent's report the line already says (its state, its
+        // context or its ask).
+        let said = l.items().iter().any(|i| i.kind == "report") && l.report().is_some();
+        if let Some(note) = row.note.as_ref().filter(|_| !said) {
             ui.label(
                 RichText::new(format!("notes: \"{}\" ({})", note.text, home::age(c.now - note.at)))
                     .small()
@@ -3201,19 +3210,26 @@ fn timeline_block(ui: &mut Ui, c: &LineCtx, l: &Line) {
 fn detail_buttons(c: &LineCtx, l: &Line) -> Vec<Button> {
     // The actions: the first few as buttons, the rest under "More…".
     let mut buttons: Vec<Button> = vec![];
-    if l.verb() == "Merge"
-        && let Some(url) = &l.url
-    {
-        // Merging is done on the PR, by you: its button comes first.
-        let mut b = button("Open PR to merge  (p)", Act::Pr(url.clone()));
-        b.hover = Some("Merging happens on the PR page");
-        buttons.push(b);
-    }
     let reviewing = l.top.as_ref().is_some_and(|t| t.kind == "review_request");
-    if reviewing && let Some(url) = &l.url {
-        // A teammate's PR: the review is done on the PR page.
-        let mut b = button("Open PR to review  (p)", Act::Pr(url.clone()));
-        b.hover = Some("Approve, request changes or comment there: the line goes once you do");
+    // The leading item's action is on the PR (a Merge, a teammate's
+    // review, a rule's open_pr): its button comes first.
+    let on_pr = l.action() == Some("open_pr") && l.url.is_some();
+    if on_pr && let Some(url) = &l.url {
+        let mut b = if l.verb() == "Merge" {
+            let mut b = button("Open PR to merge  (p)", Act::Pr(url.clone()));
+            b.hover = Some("Merging happens on the PR page");
+            b
+        } else if reviewing {
+            // A teammate's PR: the review is done on the PR page.
+            let mut b = button("Open PR to review  (p)", Act::Pr(url.clone()));
+            b.hover = Some("Approve, request changes or comment there: the line goes once you do");
+            b
+        } else {
+            button("Open PR  (p)", Act::Pr(url.clone()))
+        };
+        if b.hover.is_none() {
+            b.hover = Some("What the line asks is done on the PR page");
+        }
         buttons.push(b);
     }
     if l.verb() == "Review" && l.approvable().is_some_and(|a| !a.approved) {
@@ -3288,8 +3304,7 @@ fn detail_buttons(c: &LineCtx, l: &Line) -> Vec<Button> {
     }
     let task = l.task_url();
     if let Some(url) = &l.url
-        && l.verb() != "Merge"
-        && !reviewing
+        && !on_pr
         && task.as_ref() != Some(url)
     {
         buttons.push(button("PR  (p)", Act::Pr(url.clone())));

@@ -110,6 +110,9 @@ _PARK_TEXT = {
 }
 # The fields of each open inbox item a row lists (``needs_you.items``).
 ITEM_FIELDS = ("id", "kind", "level", "state", "since")
+# A rule item's own verb (a user rule's Review), shown on its line in the
+# item list.
+ITEM_OPTIONAL = ("verb",)
 # What a row shows of a review request (status_row.review_request).
 REQUEST_FIELDS = ("number", "title", "url", "author", "requested_at", "team")
 # The branches an open PR's head may already be in ("already merged").
@@ -493,7 +496,9 @@ def build_row(
             "top": facts.actionables[0]["id"],
             # Every open item, top first: a deep one under a quicker top
             # still counts in To sit down with (has_deep).
-            "items": [{k: i.get(k) for k in ITEM_FIELDS} for i in facts.actionables],
+            "items": [{k: i.get(k) for k in ITEM_FIELDS}
+                      | {k: i[k] for k in ITEM_OPTIONAL if i.get(k)}
+                      for i in facts.actionables],
         }
         if facts.actionables
         else None,
@@ -509,6 +514,7 @@ def build_row(
             "number": pr.number,
             "state": pr.state,
             "review": pr.review_decision,
+            "draft": bool(pr.is_draft),
             "ci": ci_state(pr),
             "mergeable": pr.mergeable,
         },
@@ -1275,6 +1281,8 @@ class StatusProjection:
         return self._facts_by_key.get(key)
 
     def compute(self) -> dict[str, dict[str, Any]]:
+        from lazyagent.engine.actionables import lead_first
+
         now = self.clock()
         config = self._engine.config.status
         claims = self._engine.claims
@@ -1330,7 +1338,8 @@ class StatusProjection:
         held = self._engine.first_responder.held_keys()
         for i, facts in enumerate(base):
             key = facts.key
-            items = delegations.filter(key, claims.filter(key, queue.get(key, ())))
+            items = lead_first(
+                delegations.filter(key, claims.filter(key, queue.get(key, ()))))
             claim, hold, delegation = claims.get(key), claims.get_hold(key), delegations.get(key)
             holder = "orchestrator" if key in held else None
             ctx = contexts[i] if contexts else None

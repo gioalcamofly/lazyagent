@@ -270,6 +270,22 @@ def sort_key(item: dict[str, Any]) -> tuple:
     )
 
 
+# Items that tell the user something rather than ask a step of them: an
+# agent's report says the ball is theirs, the work item's other items say
+# what to do.
+CONTEXT_KINDS = frozenset({"report"})
+
+
+def lead_first(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One work item's open items (sorted by :func:`sort_key`), with what
+    to do ahead of what is only news: a report goes behind every other item,
+    whatever its level, and leads only when it is alone. The line keeps the
+    most urgent level among them (``items.level``)."""
+    items = list(items)
+    return [i for i in items if i["kind"] not in CONTEXT_KINDS] \
+        + [i for i in items if i["kind"] in CONTEXT_KINDS]
+
+
 # ----------------------------------------------------------------------
 # What the detectors see
 # ----------------------------------------------------------------------

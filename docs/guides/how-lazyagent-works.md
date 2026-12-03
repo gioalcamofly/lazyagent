@@ -476,6 +476,7 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `items.top.kind` | the top inbox item's kind | text | ActionableQueue | per pass | free |
 | `items.top.level` | the top inbox item's level | enum level (now, round, deep) | ActionableQueue | per pass | free |
 | `items.top.state` | the top inbox item's state | text | ActionableQueue | per pass | free |
+| `items.level` | the most urgent level among the open inbox items | enum level (now, round, deep) | ActionableQueue | per pass | free |
 | `items.blocks_agent` | an open inbox item blocks an agent | bool | ActionableQueue | per pass | free |
 | `tracker.linked` | a tracker task is linked | bool | tracker hub, else a feeder's facts | poll_s | poll |
 | `tracker.status` | the task's status | text | tracker adapter, else a feeder's facts | poll_s | poll |

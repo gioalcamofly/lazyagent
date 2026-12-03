@@ -12,7 +12,14 @@ state · PR · CI · agent · age*.
 
 - **next**: the verb in the inbox (Approve, Fix CI, Review, Decide…), who
   has it in In flight (working, delegated, orchestrator, waiting, needs
-  you, parked, done).
+  you, parked, done). It is what the user has to *do*, not the channel the
+  news came by: an agent's report (`status_report` with `needs_user`, verb
+  Read) leads only when it is the line's only item. With any other item
+  (a Review from a rule of yours, Merge, Fix CI, Answer…) that item leads
+  and the report is its context on the state: `draft · your review ·
+  agent: "handoff posted"`. The line keeps the most urgent level among its
+  items (`items.level`), so a deep item ahead of a Round report stays in
+  the Round.
 - **state**: one clause, `+N` when items wait behind the top one (their
   words on hover). A running agent's report, a hold's note and time left, a
   delegation's fact, a done line's suggestion.
@@ -45,20 +52,26 @@ In this order:
    first 3 lines (one line each, cut), every job in full with "Show more".
 3. **The answer**: Approve (stressed) / Deny, the answer field, what to
    review. Approve's hover says where the answer goes; that line is gone.
-4. **Facts**: one muted line, wrapped: the PR's number, review and CI. The
-   skip list, when auto-delegation left a red CI alone.
+4. **Facts**: one muted line, wrapped: the PR's number, review and CI
+   (`draft PR #23 · no peer review yet · CI green`: on a draft, GitHub's
+   "review required" is no peer review yet). Said once: Show more does
+   not repeat it, nor the agent's report the line already says. The skip
+   list, when auto-delegation left a red CI alone.
 5. **Why? and who else has it**, never folded: the decision view's answer
    once asked (`y`), a hold, a claim, a delegation (Send anyway), a park,
    the orchestrator's decision (Revert).
 6. **Every action that applies, inline**: the one the verb asks for first
-   and stressed (Delegate on a red CI, Approve on your review), the rest as
+   and stressed (Delegate on a red CI, Open PR when the leading item's
+   action is on the PR: a Merge, a review request, a rule's `open_pr`, then
+   Approve on your own review, then Open terminal), the rest as
    plain buttons, wrapped at narrow widths. **More…** holds only the rare
    ones (Notes, Why?, Label…) and those you cannot use now: Pass to
    orchestrator while it cannot work, its reason on hover (no line of its
    own any more).
 7. **Show more ▸** names what it holds ("2 items · 2 more log lines · 3
    since you looked · agents and facts"): the items with their Answer here,
-   since you looked, the release note and last step, every fact (agents,
+   each by its own verb (a rule's, not its kind's) and the first one
+   marked "first", since you looked, the release note and last step, every fact (agents,
    review request, project, feeder, tracker, notes, your gesture).
 
 Effect on the sample: the Fix CI item opens 8 lines instead of 20 (two
