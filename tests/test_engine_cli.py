@@ -87,6 +87,10 @@ class World:
         claude = bin_dir / "claude"
         claude.write_text(f'#!/bin/sh\nexec {sys.executable} {FAKE_AGENT} "$@"\n')
         claude.chmod(0o755)
+        # Never the real gh: the engine's PR poller runs as it starts.
+        gh = bin_dir / "gh"
+        gh.write_text("#!/bin/sh\necho 'gh: not logged in (test)' >&2\nexit 4\n")
+        gh.chmod(0o755)
         self.env = {
             **os.environ,
             "HOME": str(tmp_path),
@@ -348,6 +352,10 @@ def test_status_lists_every_branch_with_no_ui_open(world):
     assert table.returncode == 0, table.stderr
     lines = table.stdout.splitlines()
     assert lines[0].startswith("NOW 0   ROUND 0   IN FLIGHT 2")
+    # The test's gh is logged out: once the PR poller's first round failed,
+    # a line under the counts says so.
+    if lines[1].startswith("GitHub"):
+        assert lines.pop(1).startswith("GitHub unavailable since ")
     assert lines[1].split() == ["LEVEL", "ITEM", "BALL", "STATE", "AGE"]
     items = {line.split()[1]: line.split() for line in lines[2:]}
     assert set(items) == {"export-csv", "login-ttl"}

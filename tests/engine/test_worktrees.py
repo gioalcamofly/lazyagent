@@ -453,7 +453,9 @@ async def test_interest_changes_take_effect_on_the_next_tick(world):
 
 
 @pytest.mark.asyncio
-async def test_pollers_wait_a_full_interval_before_the_first_tick(world):
+async def test_git_status_waits_an_interval_but_the_pr_poller_ticks_at_once(world):
+    # The first PR data (and the Actions and review requests polls, which
+    # wait for the first PR round) should not wait a minute after start.
     svc = WorktreeService(lambda root: FakeManager(world, root), find_root=lambda: "/repo")
     svc.rescan()
     world.calls.clear()
@@ -461,7 +463,9 @@ async def test_pollers_wait_a_full_interval_before_the_first_tick(world):
     svc.start()
     try:
         await asyncio.sleep(0.05)
-        assert world.calls == []
+        await svc.wait_idle()
+        assert _calls(world, "repo_view") and svc.has_pr_info(FEAT.path)
+        assert _calls(world, "status") == []
     finally:
         svc.stop()
 
@@ -527,6 +531,7 @@ async def test_a_failure_at_start_then_recovery_fills_pr_data_without_a_restart(
 @pytest.mark.asyncio
 async def test_failed_rounds_back_off_1_2_4_8_then_10_minutes_and_recover_at_once(
         service, world, clock):
+    service.github.answered = True  # not at boot: see the next test
     world.gh_down = OFFLINE
     service.set_interest([FEAT.path])
     start = clock.now
@@ -548,6 +553,46 @@ async def test_failed_rounds_back_off_1_2_4_8_then_10_minutes_and_recover_at_onc
     clock.now += 60
     await service.poll_pr_info()
     assert len(world.calls) > calls, "back to every round"
+
+
+@pytest.mark.asyncio
+async def test_at_boot_the_first_retries_come_every_minute_then_double(service, world, clock):
+    # The network often comes up after the engine: a boot outage of two
+    # minutes left the rows without PR data for four (60, 120, then 240 s).
+    world.gh_down = OFFLINE
+    world.prs = {FEAT.path: _pr(1)}
+    service.set_interest([FEAT.path])
+    start = clock.now
+    tried = []
+    for _ in range(40):
+        before = len(_calls(world, "repo_view"))
+        await service.poll_pr_info()
+        if len(_calls(world, "repo_view")) > before:
+            tried.append(int(clock.now - start) // 60)
+        clock.now += 60
+    assert tried == [0, 1, 2, 3, 4, 5, 7, 11, 19, 29, 39]
+
+
+@pytest.mark.asyncio
+async def test_a_boot_outage_of_two_minutes_costs_two_minutes(service, world, clock):
+    world.gh_down = OFFLINE
+    world.prs = {FEAT.path: _pr(1)}
+    service.set_interest([FEAT.path])
+    start = clock.now
+    for _ in range(2):
+        await service.poll_pr_info()
+        clock.now += 60
+    world.gh_down = None
+    await service.poll_pr_info()
+    assert service.pr_info(FEAT.path) == _pr(1)
+    assert service.github.pr_data_at == start + 120
+    # Once it answered, a later outage backs off as before.
+    world.gh_down = OFFLINE
+    clock.now += 60
+    await service.poll_pr_info()
+    clock.now += 60
+    await service.poll_pr_info()
+    assert service.github.retry_at == clock.now + 120
 
 
 @pytest.mark.asyncio
@@ -599,6 +644,7 @@ async def test_an_outage_is_logged_once_and_its_end_once(service, world, clock, 
     world.gh_down = OFFLINE
     service.set_interest([FEAT.path])
     caplog.set_level("INFO", logger="lazyagent.engine.github_health")
+    start = clock.now
     for _ in range(12):
         await service.poll_pr_info()
         clock.now += 60
@@ -606,15 +652,21 @@ async def test_an_outage_is_logged_once_and_its_end_once(service, world, clock, 
     while not service.github.due():
         clock.now += 60
     await service.poll_pr_info()
+    down = int(clock.now - start) // 60
+    for _ in range(3):  # later polls: nothing more
+        clock.now += 60
+        await service.poll_pr_info()
     records = [(r.levelname, r.getMessage()) for r in caplog.records
                if r.name == "lazyagent.engine.github_health"]
-    assert [level for level, _ in records] == ["WARNING", "INFO"]
+    # Both at WARNING: the engine's log keeps no INFO (headless.py).
+    assert [level for level, _ in records] == ["WARNING", "WARNING"]
     assert OFFLINE in records[0][1]
-    assert "available again" in records[1][1]
+    assert records[1][1].startswith(f"GitHub available again after {down} min (")
+    assert "failed attempts" in records[1][1]
 
 
 @pytest.mark.asyncio
-async def test_a_missing_gh_is_found_once_and_logged(service, world, caplog):
+async def test_a_missing_gh_is_found_once_and_logged(service, world, clock, caplog):
     world.gh_available = False
     service.set_interest([FEAT.path])
     caplog.set_level("WARNING", logger="lazyagent.engine.github_health")
@@ -625,6 +677,7 @@ async def test_a_missing_gh_is_found_once_and_logged(service, world, caplog):
     assert [r.getMessage() for r in caplog.records] == [
         "gh is not installed: no PR, CI or review data from GitHub"]
     assert service.github.to_dict() == {
-        "available": False, "installed": False, "error": "gh is not installed"}
+        "available": False, "installed": False, "error": "gh is not installed",
+        "since": clock.now}
     # Not an outage: absent info reads as no PR, as before.
     assert service.pr_known(FEAT.path)

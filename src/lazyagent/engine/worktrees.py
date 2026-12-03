@@ -596,9 +596,13 @@ class WorktreeService:
                 self._git_status_interval,
                 diag.wrap_timer("timer.git_status", lambda: self._spawn(self.poll_git_status())),
             )),
+            # The first PR tick right away, not an interval after start:
+            # the rows (and the Actions and review requests polls, which
+            # wait for it) would show no GitHub data for that long.
             loop.create_task(self._every(
                 self._pr_info_interval,
                 diag.wrap_timer("timer.pr_status", lambda: self._spawn(self.poll_pr_info())),
+                first=0.0,
             )),
         ]
 
@@ -630,10 +634,14 @@ class WorktreeService:
             await self.refresh_pr_info(interest)
 
     @staticmethod
-    async def _every(seconds: float, callback: Callable[[], None]) -> None:
+    async def _every(seconds: float, callback: Callable[[], None],
+                     first: float | None = None) -> None:
+        """``callback`` every ``seconds``; the first time after ``first``
+        (default: ``seconds``)."""
+        await asyncio.sleep(seconds if first is None else first)
         while True:
-            await asyncio.sleep(seconds)
             callback()
+            await asyncio.sleep(seconds)
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         # Ticks run as their own tasks, like timer callbacks that start a
