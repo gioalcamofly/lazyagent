@@ -64,7 +64,7 @@
         },
         {
           "freshness": "per pass",
-          "name": "items.top.level",
+          "name": "items.level",
           "shown": "round",
           "source": "ActionableQueue",
           "unknown": false,
@@ -205,7 +205,7 @@
         "origin": "builtin",
         "passable": true,
         "replaces": null,
-        "says": "The work item's open inbox items, top first.",
+        "says": "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them.",
         "verb": null,
         "when": "items.count > 0"
       },

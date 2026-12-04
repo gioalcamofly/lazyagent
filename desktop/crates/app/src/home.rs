@@ -327,7 +327,9 @@ impl Line {
         if self.more == 0 {
             return None;
         }
-        let rest: Vec<String> = self.items().iter().skip(1).map(item_words).collect();
+        let context = self.report_context().is_some();
+        let rest: Vec<String> =
+            self.items().iter().skip(1).filter(|i| !(context && i.kind == "report")).map(item_words).collect();
         if rest.is_empty() {
             return Some(format!("{} items", self.more + 1));
         }
@@ -469,6 +471,34 @@ impl Line {
         }
     }
 
+    /// The agent's report as context of an action that leads the line
+    /// ("agent: <note>" after the state): the line has a report item, and
+    /// another item leads it. The report's own words, else its item's.
+    pub fn report_context(&self) -> Option<String> {
+        let top = self.top.as_ref().filter(|t| t.kind != "report")?;
+        let item = self.items().iter().find(|i| i.kind == "report" && i.id != top.id)?;
+        let text = match self.report() {
+            Some(text) => text.to_string(),
+            None => item.state.strip_prefix("needs you: ").unwrap_or(&item.state).to_string(),
+        };
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// The primary action of the line: the engine's (`status_list
+    /// {fields}`: the top item's, a user rule's `open_pr`), else what the
+    /// verb implies (a Merge, a review request: on the PR).
+    pub fn action(&self) -> Option<&str> {
+        let engine =
+            self.row.as_ref().and_then(|r| r.action.as_deref()).filter(|a| !a.is_empty() && self.ghost.is_none());
+        if engine.is_some() {
+            return engine;
+        }
+        match (self.top.as_ref().map(|t| t.kind.as_str()), self.verb()) {
+            (Some("review_request"), _) | (_, "Merge") => Some("open_pr"),
+            _ => None,
+        }
+    }
+
     /// What expanding the line shows of its ask, in full: the command an
     /// approval waits on, the question an agent asks.
     pub fn ask_text(&self) -> Option<String> {
@@ -498,6 +528,16 @@ impl Line {
 /// say (feature `item_capabilities` says per item).
 pub const NOT_DELEGABLE: [&str; 6] =
     ["approval", "question", "turn_question", "decision", "delegation", "review_request"];
+
+/// An inbox item's verb, always an imperative: a rule item's own (a user
+/// rule's Review; `fallback` for an engine that does not list it, the
+/// line's), else its kind's.
+pub fn item_verb<'a>(item: &'a NeedsYouItem, fallback: Option<&'a str>) -> &'a str {
+    if item.kind == "rule" {
+        return item.verb.as_deref().filter(|v| !v.is_empty()).or(fallback).unwrap_or("Look");
+    }
+    kind_verb(&item.kind)
+}
 
 /// The verb of an inbox item's kind, always an imperative ("Look" for one
 /// this table does not know).
@@ -603,6 +643,8 @@ pub fn engine_lines(
         };
         let top = row.needs_you.as_ref().and_then(|n| items.get(&n.top)).map(top_of);
         let count = row.needs_you.as_ref().map(|n| n.count).unwrap_or(0);
+        let context = top.as_ref().is_some_and(|t| t.kind != "report")
+            && row.needs_you.as_ref().is_some_and(|n| n.items.iter().any(|i| i.kind == "report" && i.id != n.top));
         let under: Vec<Under> = row
             .needs_you
             .iter()
@@ -664,7 +706,8 @@ pub fn engine_lines(
             priority: row.priority.clone(),
             blocks_agent: row.blocks_agent,
             changed_at: row.changed_at,
-            more: count.saturating_sub(1),
+            // A report behind an action is said on the line ("agent: …").
+            more: count.saturating_sub(1).saturating_sub(u32::from(context)),
             url: row.urls.first().cloned().or_else(|| top.as_ref().and_then(|t| t.pr_url.clone())),
             brief: top.as_ref().and_then(|t| t.decision_id.as_ref()).and_then(|id| decisions.get(id)).cloned(),
             top,

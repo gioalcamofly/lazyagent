@@ -234,8 +234,9 @@ pub fn facts(l: &Line) -> Vec<String> {
     let mut out = vec![];
     let Some(row) = &l.row else { return out };
     if let Some(pr) = &row.pr {
-        let mut text = format!("PR #{}", pr.number);
-        let review = pr.review.replace('_', " ").to_lowercase();
+        let draft = if pr.draft { "draft " } else { "" };
+        let mut text = format!("{draft}PR #{}", pr.number);
+        let review = review_words(pr);
         if !review.is_empty() {
             text.push_str(&format!(" · {review}"));
         }
@@ -246,6 +247,15 @@ pub fn facts(l: &Line) -> Vec<String> {
         out.push(text);
     }
     out
+}
+
+/// GitHub's review decision in words. A draft's "review required" is no
+/// peer review yet: nobody was asked, nothing is missing.
+pub fn review_words(pr: &lazyagent_proto::types::RowPr) -> String {
+    match (pr.draft, pr.review.as_str()) {
+        (true, "REVIEW_REQUIRED") => "no peer review yet".to_string(),
+        (_, review) => review.replace('_', " ").to_lowercase(),
+    }
 }
 
 /// The facts as one muted line, wrapped rather than cut.

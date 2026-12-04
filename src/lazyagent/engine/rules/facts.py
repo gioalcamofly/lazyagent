@@ -322,6 +322,16 @@ def _items_count(c: RowContext) -> Any:
     return UNKNOWN if queue is None else len(queue)
 
 
+def _items_level(c: RowContext) -> Any:
+    from lazyagent.engine.status import LEVELS
+
+    queue = c.facts.actionables
+    if not queue:
+        return UNKNOWN
+    return min((i["level"] for i in queue),
+               key=lambda v: LEVELS.index(v) if v in LEVELS else len(LEVELS))
+
+
 def _items_blocks(c: RowContext) -> Any:
     queue = c.facts.actionables
     return UNKNOWN if queue is None else any(i["blocks_agent"] for i in queue)
@@ -854,6 +864,8 @@ _fact("items.top.level", LEVEL, "the top inbox item's level", "ActionableQueue",
       "per pass", "free", row=_items_top("level"))
 _fact("items.top.state", TEXT, "the top inbox item's state", "ActionableQueue",
       "per pass", "free", row=_items_top("state"))
+_fact("items.level", LEVEL, "the most urgent level among the open inbox items",
+      "ActionableQueue", "per pass", "free", row=_items_level)
 _fact("items.blocks_agent", BOOL, "an open inbox item blocks an agent", "ActionableQueue",
       "per pass", "free", row=_items_blocks)
 

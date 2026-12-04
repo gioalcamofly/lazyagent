@@ -828,6 +828,10 @@ pub struct NeedsYouItem {
     pub level: String,
     pub state: String,
     pub since: f64,
+    /// A `rule` item's own verb (a user rule's Review); absent for the
+    /// other kinds and on older engines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verb: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -844,7 +848,12 @@ pub struct RowAgent {
 pub struct RowPr {
     pub number: u64,
     pub state: String,
+    /// GitHub's review decision: `REVIEW_REQUIRED` · `APPROVED` ·
+    /// `CHANGES_REQUESTED` · empty.
     pub review: String,
+    /// A draft (false on older engines).
+    #[serde(default)]
+    pub draft: bool,
     /// `green` · `red` · `running` · `none`.
     pub ci: String,
     pub mergeable: String,

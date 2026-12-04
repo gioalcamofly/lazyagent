@@ -828,7 +828,7 @@
             "top": {"type": "string", "description": "The first item's id, in the queue's order."},
             "items": {
               "type": "array",
-              "description": "Every open item, top first (I4f): a deep item under a quicker top one still counts in counts.deep.",
+              "description": "Every open item, top first (I4f): a deep item under a quicker top one still counts in counts.deep. An agent's report (kind report) comes after every other item: it leads only when alone; the row's level is the most urgent among them.",
               "items": {
                 "type": "object",
                 "required": ["id", "kind", "level", "state", "since"],
@@ -837,7 +837,8 @@
                   "kind": {"type": "string"},
                   "level": {"enum": ["now", "round", "deep"]},
                   "state": {"type": "string"},
-                  "since": {"type": "number", "description": "When it was first seen (Unix time); a PR item found with the PR info dates from the row's last sign of work."}
+                  "since": {"type": "number", "description": "When it was first seen (Unix time); a PR item found with the PR info dates from the row's last sign of work."},
+                  "verb": {"type": "string", "description": "A rule item's own verb (a user rule's Review); absent for the other kinds, whose verb is their kind's."}
                 }
               }
             }
@@ -862,7 +863,8 @@
           "properties": {
             "number": {"type": "integer"},
             "state": {"type": "string"},
-            "review": {"type": "string"},
+            "review": {"type": "string", "description": "GitHub's review decision (REVIEW_REQUIRED, APPROVED, CHANGES_REQUESTED, or empty)."},
+            "draft": {"type": "boolean", "description": "The PR is a draft (false when not known); a draft's REVIEW_REQUIRED is no peer review yet."},
             "ci": {"enum": ["green", "red", "running", "none"]},
             "mergeable": {"type": "string"}
           }

@@ -1608,6 +1608,22 @@
         {
           "cost": "free",
           "freshness": "per pass",
+          "name": "items.level",
+          "phrase": "the most urgent level among the open inbox items",
+          "scopes": [
+            "row"
+          ],
+          "source": "ActionableQueue",
+          "type": "enum level",
+          "values": [
+            "now",
+            "round",
+            "deep"
+          ]
+        },
+        {
+          "cost": "free",
+          "freshness": "per pass",
           "name": "items.blocks_agent",
           "phrase": "an open inbox item blocks an agent",
           "scopes": [
@@ -2540,13 +2556,13 @@
           "position": 5,
           "queue_off": false,
           "replaces": null,
-          "says": "The work item's open inbox items, top first.",
+          "says": "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them.",
           "sentence": "There are open inbox items on the work item",
           "state_text": "\u2039the top inbox item's state\u203a",
           "then": {
             "ball": "you",
             "blocks_agent_expr": "items.blocks_agent",
-            "level_expr": "items.top.level",
+            "level_expr": "items.level",
             "state_expr": "items.top.state"
           },
           "verb": null,
