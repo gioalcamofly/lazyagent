@@ -92,7 +92,11 @@ def derive(facts: Facts, now: float, last_change: float, *, stalled_hours: float
         # (tool approvals, and questions and briefs not routed: claims.py).
         top = queue[0]
         blocks = any(i["blocks_agent"] for i in queue)
-        return Derived(2, "you", top["state"], top["level"], blocks)
+        # The most urgent level among them: a report behind an action keeps
+        # the line where it would have put it.
+        order = ("now", "round", "deep")
+        level = min((i["level"] for i in queue), key=order.index)
+        return Derived(2, "you", top["state"], level, blocks)
     if facts.claim is not None:
         return Derived(CLAIM_RULE, "agent", CLAIM_STATE)
     hold = facts.hold

@@ -79,7 +79,7 @@ fn a_deep_item_under_a_round_line_shows_in_to_sit_down_with_and_names_itself() {
     assert_eq!(h.state().state.home.expanded.as_deref(), Some("repo:tax\nR:/r/repo-tax:7"));
     show_more(&mut h);
     h.get_by_label("Its items");
-    h.get_by_label_contains("1. Fix CI · CI red: e2e-suite · leads the line");
+    h.get_by_label_contains("1. Fix CI · CI red: e2e-suite · first");
     h.get_by_label_contains("2. Address review · changes requested · this line");
     assert_eq!(calls_of(&calls, "status_timeline").len(), 1);
 }

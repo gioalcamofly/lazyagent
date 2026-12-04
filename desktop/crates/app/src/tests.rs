@@ -5817,3 +5817,7 @@ mod h1;
 
 // H2: Home item layout proposals, one sample in every style.
 mod h2;
+
+// A line shows what to do: a rule item leads with its own verb, the
+// agent's report is context, the primary button follows the action.
+mod action_leads;

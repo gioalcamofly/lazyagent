@@ -48,6 +48,7 @@
         "note": null,
         "pr": {
           "ci": "green",
+          "draft": false,
           "mergeable": "MERGEABLE",
           "number": 14,
           "review": "APPROVED",
