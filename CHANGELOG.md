@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names a mode other than "cli"
 
 ### Changed
+- Workers spawned by an agent (a project agent calling `spawn_agent` from its
+  worktree) count as that agent's: `spawned_by` reads `agent:<id>`, their
+  finished work ("agent finished", "changes requested") is held for that agent
+  and it is woken with the same line the orchestrator gets, instead of landing
+  in your Round. The row reads "agent <id> · <note>". The agent releases (or
+  renews) only its own holds. If it is gone, the orchestrator holds it; with
+  no orchestrator either, it is yours, as before
 - The desktop's quick spawn and Delegate → Spawn no longer force "not bypass":
   the configured `[agents] permission_mode` applies (else the CLI's default,
   as before)

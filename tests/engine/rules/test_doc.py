@@ -99,7 +99,7 @@ def test_sentences_read_the_facts_phrases(when, said):
     ('gesture.how == "dropped" ? "dropped by you" : "closed by you"', "dropped by you / closed by you"),
     ('(pr.review == "none" ? "PR open" : "review requested") + (ci.state == "green" ? ", CI green" : "")',
      "(PR open / review requested)(, CI green)"),
-    ('clip("orchestrator · " + hold.note, 8)', "orchestrator · ‹the orchestrator's hold note›"),
+    ('clip("orchestrator · " + hold.note, 8)', "orchestrator · ‹the hold's note›"),
 ])
 def test_templates_show_the_holes(expr, shown):
     assert doc.template(expr) == shown

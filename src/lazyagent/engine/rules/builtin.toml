@@ -97,7 +97,7 @@ locked = true
 when = 'hold.active and not ("running" in agents.statuses or "starting" in agents.statuses)'
 [rule.then]
 ball = "agent"
-state_expr = 'clip("orchestrator · " + (hold.note == "" ? "holding" : hold.note), 8)'
+state_expr = 'clip(hold.holder + " · " + (hold.note == "" ? "holding" : hold.note), 8)'
 
 [[rule]]
 id = "held"
