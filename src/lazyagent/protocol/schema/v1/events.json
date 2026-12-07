@@ -240,6 +240,9 @@
               "session_name": {"type": "string"},
               "kind": {"type": "string", "x-known-values": ["agent", "orchestrator"]},
               "permission_mode": {"$ref": "methods.json#/$defs/permission_mode"},
+              "model": {"type": ["string", "null"], "description": "The model alias it was restored on; absent: the CLI's default."},
+              "clamped_from": {"type": ["string", "null"], "description": "The recorded alias, when clamped to the ceiling."},
+              "model_note": {"type": ["string", "null"], "description": "Why the model differs from the recorded one: an alias no longer in [agents.models] (restored on the CLI's default), or an unresolved ceiling."},
               "resumed": {"type": "string", "x-known-values": ["conversation", "last"], "description": "conversation: the exact one its provider reported; last: the provider's last conversation in that directory."}
             }
           }

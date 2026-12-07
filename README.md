@@ -414,7 +414,8 @@ never picks a model: the caller does, and the engine checks it.
 - **Unknown alias**: an error listing the valid ones. Codex and Gemini take
   only `"default"` for now.
 - **Recorded**: the manifest keeps each agent's model, so a restore starts it
-  on the same one; `list_agents`, `list_worktrees`, `list_restorable` and
+  on the same one (an alias no longer in `[agents.models]` is restored on
+  the CLI's default, with a `model_note` and a warning, never a failure); `list_agents`, `list_worktrees`, `list_restorable` and
   `status_list` rows show it as `model` (absent: the CLI's default).
 
 ### Settings page (desktop)

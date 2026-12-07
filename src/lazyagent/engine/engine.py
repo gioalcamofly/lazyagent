@@ -1226,6 +1226,24 @@ class Engine:
             default = cli_default_model(provider_name, env=env)
         return choose_model(model, tiers, agent.model_ceiling, default)
 
+    def _restore_model(self, entry: Entry) -> tuple[str | None, str | None]:
+        """The model a restore asks for: the recorded one, or None (the
+        CLI's default) with a note when the config no longer knows it. A
+        restore never fails over a model alias removed from the config."""
+        model = entry.model
+        if model is None or model == MODEL_DEFAULT:
+            return None, None
+        provider = self._provider(entry.provider)
+        tiers = self.config.agent.models.get(entry.provider, [])
+        if provider.model_flag is not None and model in tiers:
+            return model, None
+        note = (
+            f"recorded model {model!r} is not in [agents.models] "
+            f"{entry.provider}: restored on the CLI's default"
+        )
+        log.warning("restore %s %s: %s", entry.worktree_path, entry.agent_id, note)
+        return None, note
+
     def recorded_permission_mode(self, path: str) -> str | None:
         """The permission mode of the worktree's most recent agent the
         manifest records (running or restorable); None with none."""
@@ -2214,6 +2232,7 @@ class Engine:
                     }
                 )
                 continue
+            model, model_note = self._restore_model(entry)
             try:
                 info = await self.spawn_agent(
                     entry.worktree_path,
@@ -2226,7 +2245,7 @@ class Engine:
                     resume_conversation=entry.conversation_id,
                     agent_id=entry.agent_id or None,
                     notes_id=entry.notes_id,
-                    model=entry.model,
+                    model=model,
                 )
             except (ValueError, KeyError, OSError, WorktreeManagerError) as e:
                 manifest.restorable[entry.id] = entry
@@ -2252,6 +2271,7 @@ class Engine:
                     **info.to_dict(),
                     "resumed": "conversation" if entry.conversation_id else "last",
                 }
+                | ({"model_note": model_note} if model_note else {})
             )
         return {"restored": restored, "failed": failed}
 

@@ -257,3 +257,23 @@ async def test_a_restore_keeps_the_model(engine):  # noqa: F811
     assert _model_flag(engine, feat, agent.agent_id) == "haiku"
     assert _model_flag(engine, feat, plain.agent_id) is None
     assert engine.get_agent(feat, agent.agent_id).model == "haiku"
+
+
+@pytestmark_asyncio
+async def test_a_restore_with_a_removed_alias_uses_the_cli_default(engine, caplog):  # noqa: F811
+    _with_model_flag(engine)
+    feat = engine.feat
+    agent = await engine.spawn_agent(feat, model="haiku")
+    entry = engine.manifest.get(feat, agent.agent_id)
+    engine.stop_agent(feat, agent.agent_id)
+    entry.conversation_id = "conv-x"
+    engine.manifest.restorable[entry.id] = entry
+    engine.config.agent.models = {"claude": ["sonnet", "opus"]}
+    result = await engine.restore_agents(env=None)
+    assert result["failed"] == []
+    (restored,) = result["restored"]
+    assert "model" not in restored
+    assert "'haiku' is not in [agents.models]" in restored["model_note"]
+    assert _model_flag(engine, feat, agent.agent_id) is None
+    assert engine.manifest.get(feat, agent.agent_id).model is None
+    assert "restored on the CLI's default" in caplog.text
