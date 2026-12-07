@@ -1,0 +1,409 @@
+# 0015. Orchestrator hierarchy: main, project and part-of-project orchestrators
+
+- **Status:** Proposed (2026-12-07). Design only: no product code in this round. The owner picks between architecture A and B (or the hybrid recommended here) before phase H1 starts.
+- **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
+
+## Problem
+
+- **One orchestrator does not scale to several projects at once.** The user runs several projects in parallel (a feature project with its own base branch, a stream of unrelated bug fixes, small chores). Today there is one orchestrator session (`__orchestrator__`, in the repo root). Its context mixes every project; it compacts often; a question about project X is answered by an agent that has just read about project Y.
+- **The user ends up talking to workers.** A worker's brief goes to the single orchestrator first, and from there to the user. With 10-20 workers across projects, the orchestrator's 10-minute window and daily caps run out and the user reads briefs from workers whose project context they must rebuild themselves.
+- **Projects already exist, half-way.** Work items carry `project {id, title, policy}` and `depends_on` (I6), In flight groups by project, and an agent may spawn workers whose finished work is held for it (`spawned_by: agent:<id>`, holder `agent:<id>`). But a "project agent" is an ordinary agent: no mandate of its own, no ownership of worktrees, no place in the routing of briefs, nothing in the sidebar that says which worktrees are its, and nothing that survives a restart except its conversation.
+- **The sidebar is flat.** Orchestrator row, then every worktree. With 6 projects and 20 worktrees, which worktree belongs to which project is in the user's head.
+
+## Today's workaround
+
+- A project skill runs in an ordinary agent session started "for project X", reads a dependency DAG, creates worktrees and spawns workers through MCP; the user remembers which session is the project's and talks to it directly.
+- Bugs and chores are passed to the main orchestrator one by one (Pass to orchestrator, 2 h).
+- Model choice per worker is the CLI default; the user sometimes restarts a worker by hand with a cheaper model.
+
+## Goals
+
+1. **Three levels at most**, counting the main: **main** → **project** → **part-of-project** ("part"). Workers are leaves under any of them.
+2. **Only an orchestrator creates an orchestrator, one level down**: main → project; project → part; a part creates none (only worktrees and workers). The user can create any of them from the app.
+3. **Limits**, all configurable in `.lazyagent.toml`: up to **6** projects; **2** parts per project by default; per-project shares of the spawn caps.
+4. **Real and pseudo projects** in one model: a real project has a tracker epic, a brief and a base branch (some changes, e.g. database migrations, still go to the default branch); a pseudo project ("bugs", "misc") has none and its PRs target the default branch.
+5. **Ownership and moving**: every worktree and agent has one owner orchestrator. The user can move any item or re-parent an orchestrator; an orchestrator moves only items it owns down its own subtree.
+6. **Routing and escalation**: a worker's brief or question goes to its owner orchestrator first; what it cannot resolve goes up one level at a time, then to the user. Mandates narrow, never widen, going down.
+7. **Model choice per spawn**, capped at the model in use at that moment (the ceiling). Claude first; Codex and Gemini follow.
+8. **Lifetime**: a project orchestrator lives for days and survives engine restarts and reboots (restore), tied to its epic when there is one.
+9. **The user talks to orchestrators**, not workers, except when they choose to.
+10. **Desktop first**: the sidebar shows the tree, and Home groups and routes by orchestrator.
+
+## Non-goals
+
+- A fourth level, or orchestrators created by workers.
+- Orchestrators that write code. They plan, spawn, answer, verify and hold; workers write code (a project orchestrator spawns a worker in its integration worktree for a base merge).
+- Merging alone. `NEVER_ALONE` (merge to the default branch, publish, force-push shared, delete unpushed work, close/reopen a PR) stays the user's at every level.
+- Cross-repo projects (one engine per repo, as today).
+- The TUI in the first phases (see "UI").
+- A visible cost dashboard (0006 covers cost; this proposal only records the model per agent).
+
+## Concepts
+
+### Levels and identity
+
+| Level | Name | Created by | Creates | Lives | Runs in (A) |
+|---|---|---|---|---|---|
+| 0 | **Main** | the user (as today) | projects | always while lazyagent runs | repo root (as today) |
+| 1 | **Project** | the user or main | parts, worktrees, workers | days to weeks; ends when its epic closes or the user retires it | its project folder |
+| 2 | **Part** | the user or its project | worktrees, workers | hours to days | its part folder (A) / inside the project session (B) |
+| — | Worker | any orchestrator, or the user | nothing (may spawn helpers as today, held for it) | one task | its worktree |
+
+An orchestrator is a record `orch:<id>`: `{id, level, parent, title, kind: project | pseudo, epic?, base_branch?, folder, mandate, limits, model?, created_by, created_at, state: active | paused | retired}`. The main is `orch:main` and is the root. Ids are short slugs (`billing`, `bugs`, `billing.api`).
+
+### Ownership
+
+- Every **work item** (`repo:branch`, and `ext:<url>` records) has one **owner** orchestrator. Default: the creator's (the orchestrator whose token created the worktree or spawned its first agent), else main. A feeder record with `project.id` equal to a project orchestrator's id is owned by it.
+- Every **agent** is owned through its worktree; `spawned_by` keeps who spawned it (unchanged), so a worker's finished work is held for its spawner as today.
+- The **subtree** of an orchestrator is itself, its descendants, and every item any of them owns. All scope checks below are "is X in the caller's subtree".
+- Ownership is stored (it is not derivable) and survives restarts.
+
+### Real vs pseudo projects
+
+| | Real project | Pseudo project |
+|---|---|---|
+| Examples | "billing rework" (tracker epic) | "bugs", "misc", "docs" |
+| Epic / brief | `epic` (tracker URL or key); `BRIEF.md` in the folder | none |
+| Base branch | `base_branch`, named after the epic, created from the default branch | none: PRs target the default branch |
+| Integration worktree | yes: a worktree on `base_branch`, owned by the project (sync with default, base merges, final PR to default) | none |
+| Exceptions | `policy.to_default`: kinds of change that go to the default branch anyway (e.g. "database migrations"); the orchestrator picks the base per task | n/a |
+| Ends | when the base branch is merged to the default branch and the epic is closed (proposed to the user, never alone) | when the user retires it |
+
+The engine stores `base_branch` and uses it only for defaults (a worktree created by the project bases on it unless told otherwise) and for one warning (an item moved between projects whose PR targets the other base). Which change goes where is in the project's mandate file, read by its orchestrator.
+
+### Project folder (both architectures)
+
+Every project and part has a **folder**: the file system as its context, read by progressive disclosure.
+
+```
+<projects_dir>/<repo>/<project-id>/
+  MANDATE.md     what this orchestrator may decide, what it escalates, its limits (rendered from config + user edits)
+  BRIEF.md       real projects: the project brief (goal, scope, acceptance)
+  PLAN.md        the task DAG: tasks, dependencies, owner part, base branch, state
+  NOTES.md       decisions and doubts (session notes, kept across restarts)
+  CLAUDE.md      → AGENTS.md (one file, the CLI-specific name is a symlink)
+  AGENTS.md      how to orchestrate this project: conventions, where things go
+  parts/<part-id>/ the same files for each part (MANDATE, PLAN, NOTES)
+```
+
+- Default `projects_dir`: the engine's state dir (`$XDG_STATE_HOME/lazyagent/projects/`), so private briefs never land in the repo. `[hierarchy] projects_dir` can point to a private notes repo the user versions.
+- The orchestrator's session runs with the folder as its working directory and the repo as an extra readable directory (Claude Code `--add-dir`), so the nearest `AGENTS.md`/`CLAUDE.md` is the project's and the repo's own files are still found.
+- The engine writes only `MANDATE.md` (rendered, with a "do not edit: from config" header above a user section) and reads `PLAN.md` only if a later phase decides to (it does not parse it in this proposal).
+
+### Mandate per level
+
+The table stays code (`AWAY_ACTIONS`, `PRESENT_ACTIONS`, `NEVER_ALONE`); each level gets a **scope** and a **subset**:
+
+| Action | Main | Project | Part |
+|---|---|---|---|
+| answer quick / reversible / partly (briefs of its subtree) | ✓ (as today) | ✓ | quick only by default |
+| relay, restore owner, CI re-run, rebase via owner, attest CI | ✓ | ✓ | ✓ |
+| spawn worker, create worktree | ✓ | ✓ (its share of the caps) | ✓ (its project's share) |
+| next project task (`continue_while_review`) | ✓ | ✓ | ✓ (its part's tasks) |
+| create orchestrator one level down | projects | parts | — |
+| move items | anywhere | within its subtree | within its subtree (between its own worktrees: rarely useful) |
+| retire orchestrator | projects (propose) | its parts | — |
+| merge a task PR into its **own** project base branch | — | **propose** (config may allow) | **propose** |
+| `NEVER_ALONE` | never | never | never |
+
+- A child's allow-list is always a subset of its parent's (`[hierarchy.mandate.project] away_allow`, `[hierarchy.mandate.part] away_allow` only shorten). The engine checks the caller's level and scope on every method it owns (answers, spawns, worktree create/remove, holds, moves).
+- Presence (present / away) is the user's and applies at every level, as today.
+- A pass (Pass to orchestrator ⇧O) can target any orchestrator: the menu lists the item's owner chain.
+
+### Routing and escalation
+
+```
+worker brief / question
+   → owner orchestrator (part or project)     window: escalate_after_min[level]
+   → its parent (project, then main)          one hop at a time; each hop adds a one-line note
+   → the user (Home, tagged with the path "billing › api › a3")
+```
+
+- **First responder = owner.** `route()` sends a new brief to the nearest **alive** orchestrator on the owner chain (owner, else its parent, …), not to main. A dead or paused one is skipped (and the timeline says so).
+- **Escalate one hop.** `decision_escalate` hands the brief to the holder's parent with a note and an optional suggestion; main's escalation goes to the user as today. Each hop's window is per level (`escalate_after_min = {part = 5, project = 10, main = 10}`), so the worst case is bounded (25 min) and shown on the row ("billing · looking · 3 min left, then main").
+- **Skip rules** (straight to the user, tagged with the owner path): `reversible: no` (as today), tool-permission approvals (never routed, as today), and anything whose item the user keeps (`kept for you`).
+- **Optional: skip main for project content.** Main has no project context; a project's escalation can go to the user directly with `[hierarchy] escalate_via_main = false`. Default **true** (the owner's chain); see open questions.
+- **Caps per level**: `max_decisions_per_item_day` and `max_decisions_day` apply per orchestrator; past one, that orchestrator escalates at once.
+- **Upward questions from an orchestrator** (a project orchestrator asks something itself) follow the same chain from its parent. The user can always talk to any orchestrator's terminal.
+- **Holds** generalize: holder `orch:<id>` (and `agent:<id>` as today). Fallback when the holder is gone: its parent orchestrator with the same `until`, up to main, then the user (today: agent → orchestrator → user).
+
+### Moving
+
+| Who | May move | Where |
+|---|---|---|
+| User | any item, any orchestrator except main | anywhere valid (an item to any orchestrator; a part to another project; a project never under another project) |
+| Main | items and orchestrators | anywhere in the tree |
+| Project | items it (or its parts) owns | to itself or one of its parts |
+| Part | items it owns | to itself only (no-op): parts cannot move |
+
+Effects of a move (one engine method, atomic, logged on both timelines and both NOTES.md):
+
+1. `owner` changes; routed open briefs of the item re-route to the new owner (the old holder's open decision is released with "moved to <new>").
+2. Holds by the old owner chain end with "moved"; `spawned_by` is kept (history), and the worker's next finished turn is held for the new owner.
+3. A **base mismatch** (the item's PR targets the default branch and the new project has a base branch, or the reverse) is never fixed automatically: the move dialog says so and offers "tell the worker to retarget", a brief to the worker's owner.
+4. Re-parenting a part moves its whole subtree; its folder moves under the new project's folder.
+5. Limits are checked first (a project at its part limit refuses a new part; a move that would put a project over its spawn share is allowed, the share applies to new spawns only).
+
+### Model choice
+
+- `spawn_agent` (and `orchestrator_create`) gain `model`: an alias in the provider's ordered tier list, lowest first (`[agents.models] claude = ["haiku", "sonnet", "opus"]`; the config owns the order, so a newer alias is added there, not in code), or `"default"`.
+- **Ceiling**: the default model in use at that moment. `[agents] model_ceiling = "default"` means the CLI's own default (for Claude Code: `--model` in `[agents]` args, else `ANTHROPIC_MODEL`, else the user's settings `model`); an explicit alias pins it. A spawn above the ceiling is clamped down (never refused), and the result says so. The engine never picks a model: orchestrators do, the engine only checks.
+- The orchestrator prompt gets a short rubric: mechanical work (rename, lint fixes, a small migration, CI log triage) → the lowest tier; normal tasks → the middle; design-heavy or cross-cutting → the ceiling. Orchestrators themselves default to the ceiling.
+- The manifest and `status_list` record each agent's model, so restore relaunches it with the same one and Home can show it.
+- **Claude Code**: `claude --model <alias>`; subagent files carry `model:` too (relevant to architecture B).
+- **Codex** (what it needs): `codex -m <model>` (also `-c model_reasoning_effort=…`) per invocation and a tier list in config; it now documents hooks with a `Stop` event, so the engine's status signal could match Claude's (today lazyagent reads Codex from the screen and its notify hook). Codex also has its own subagents (`.codex/agents/*.toml`, `model` per subagent), so a B-style part would be possible there too.
+- **Gemini**: `gemini -m <model>`; hooks (`AfterAgent`) exist; its subagents cannot call other subagents, and its docs say the CLI was replaced by a successor CLI in 2026 (see Prior art): support it last, behind the same thin provider adapter.
+
+### Limits
+
+```toml
+[hierarchy]
+enabled = false              # off: today's single orchestrator, byte-identical
+max_projects = 6
+max_parts_per_project = 2
+projects_dir = ""            # default: the engine's state dir
+escalate_via_main = true
+escalate_after_min = { part = 5, project = 10, main = 10 }
+part_mode = "session"        # "session" (A) | "subagent" (B); see the recommendation
+
+[hierarchy.shares]           # per project, out of [orchestrator] caps
+max_concurrent_agents = 4    # global max_concurrent_agents (8) still binds
+max_spawns_per_day = 15
+
+[agents]
+model_ceiling = "default"
+[agents.models]
+claude = ["haiku", "sonnet", "opus"]
+```
+
+The global caps (`max_concurrent_agents`, `max_spawns_per_day`) stay absolute; shares stop one project starving the others. Parts draw from their project's share.
+
+### Lifetime and restore
+
+- The hierarchy (orchestrator records, ownership, moves) is persisted in `state_dir/hierarchy/<repo-digest>.json`, written at once on every change (like `claims/`), and loaded at engine start: ownership survives restarts. Holds and passes still end on restart (as today, with their notes).
+- Each orchestrator session is a manifest entry with its `orch_id`; restore brings it back with its conversation and its notes, in its folder. A project orchestrator that is not running keeps its items: they route to the nearest alive ancestor until it is restored, and its sidebar group shows "not running · Restore".
+- A real project's **integration worktree** is `<repo>-<project-id>` on `base_branch`, owned by the project and created with it. It is where base merges and the final PR to the default branch happen (by a worker). The orchestrator does not run in it (it runs in its folder), so it never edits code by accident. Pseudo projects have no integration worktree.
+- Retire: the user (or main, proposed) retires a project; its open items move to main (or to another project, chosen in the dialog); its folder is kept, its session stopped with notes kept.
+
+## Architecture A vs B
+
+### A. Every orchestrator is a lazyagent session
+
+Each project and part orchestrator is an agent of kind `orchestrator` with its own registry key (`__orchestrator__` generalizes to `__orch__:<id>`), its own token role (`orchestrator` + `orch_id`), its own row and its own terminal, running in its folder.
+
+- **Engine**: generalizes the single first responder to a set keyed by orch id: routing, mandate, caps, holds and wakes take the orch id. The token says who calls; scope checks use the hierarchy.
+- **Pros**: every boundary is enforced by the engine (scope, caps, limits, moves); each orchestrator is visible, addressable, restorable and movable; long waits (CI, review, a day) cost nothing (an idle session); the existing machinery (routing, holds, wakes through notices, timelines, revert) is reused with an id instead of a constant; works for any provider that can be an orchestrator today.
+- **Cons**: up to 1 + 6 + 12 = 19 long-lived sessions (memory, restore time, prompt-cache warmups when woken); more engine change; more rows in the sidebar (mitigated by collapse).
+
+### B. Lightweight: a project is a folder, parts are subagents
+
+A project is a folder (as above); its orchestrator is a **regular agent** started there (role `agent`, as a "project agent" is today); parts are Claude Code subagents (`.claude/agents/<part>.md` in the project folder) or skills (`context: fork`) run inside the project agent's session.
+
+- **Engine**: almost nothing new for level 1: an agent already spawns workers, holds their work (`agent:<id>`) and is woken; add ownership, the sidebar grouping and the routing to "the project agent" (an agent can already hold, not yet answer briefs). Level 2 is invisible to the engine.
+- **Pros**: smallest change; follows the "file system as context, progressive disclosure, subagents for context isolation" advice; parts cost nothing when unused; the project folder is portable.
+- **Cons**: parts are invisible and unaddressable in lazyagent (no row, no terminal, no move, no restore; their transcript is a side file under the parent's session); a subagent can run in the background and be resumed by its parent, but its life is the parent session's, so a part cannot sit idle for a day waiting on CI or a review and come back after a restart; the engine cannot enforce a part's scope or caps (spawns appear as the project agent's); the user cannot talk to a part; Claude-only; nesting depth and context returned by subagents are CLI limits outside lazyagent's control; an "agent" answering briefs means teaching the engine a second kind of first responder anyway.
+
+### Recommendation: A for main and projects, B's folder and an opt-in subagent mode for parts
+
+- **Levels 0-1 as sessions (A)**: the user's stated needs (days-long life, restore, talk to it, move things, a visible group in the sidebar, engine-enforced limits) are exactly what a session gives and a subagent does not.
+- **The project folder from B, in both**: MANDATE/BRIEF/PLAN/NOTES/AGENTS.md, the orchestrator's cwd. This is what keeps each orchestrator's context small and lets a restored one pick up from files, not from a long transcript.
+- **Parts as sessions by default, subagent mode opt-in** (`part_mode`): a part that only plans and splits a piece of work for a while is a good subagent; a part that owns worktrees and waits on CI must be a session. Start with sessions (one model, one code path); add `subagent` once the project level has run for a while and if part sessions prove idle and wasteful.
+
+## Engine, MCP and schema changes
+
+### Option A (recommended path)
+
+| Kind | Name | Shape / notes |
+|---|---|---|
+| store | `hierarchy` (new `engine/hierarchy.py`) | orchestrator records, `owner[key]`, moves log; persisted at once; `subtree(id)`, `chain(key)`, `can_move(by, what, to)`, limits |
+| method / MCP | `orchestrator_create` | `{title, level: project \| part, parent?, kind: project \| pseudo, epic?, base_branch?, model?, mandate?}` → record; user any; orchestrator token: one level down, its own children only; checks `max_projects` / `max_parts_per_project`; creates the folder, renders MANDATE.md, creates the integration worktree for real projects, spawns the session |
+| method / MCP | `orchestrator_list` | the tree with per-node counts (worktrees, running agents, open briefs, ball) |
+| method / MCP | `orchestrator_retire` | `{id, items_to?}`; user, or the parent as a proposal |
+| method / MCP | `hierarchy_move` | `{key \| orch_id, to}`; scope rules above; returns the effects (re-routed briefs, ended holds, base mismatch) |
+| method / MCP | `spawn_agent` | + `model?`, + `owner?` (default: the caller's orch; must be in its subtree) |
+| method / MCP | `create_worktree` | + `owner?`; base defaults to the owner project's `base_branch` |
+| method / MCP | `decision_escalate` | goes to the holder's parent (user at main, or with `escalate_via_main = false`); `to: "user"` allowed only for skip rules |
+| method / MCP | `decision_answer`, `orchestrator_hold/release`, `ci_attest` | scope check: the key must be in the caller's subtree |
+| role | `_caller` | `orchestrator` role carries `orch_id`; `ORCHESTRATOR_KEY` becomes `orch:main`'s key; others `__orch__:<id>` |
+| fact | `owner` | `{id, level, title, path: ["billing", "api"]}` on every row |
+| fact | `routed` | + `holder_id`, `hops`, `escalates_at` |
+| fact | `agent.model` | per agent |
+| rule | `route` | first responder = nearest alive orchestrator on the owner chain |
+| rule | queue | Home groups by `owner` (In flight already groups by `project`: same mechanism, new key) |
+| event | `hierarchy.changed` | node created/retired/moved, item moved |
+| config | `[hierarchy]`, `[hierarchy.shares]`, `[hierarchy.mandate.*]`, `[agents] model_ceiling`, `[agents.models]` | see Limits |
+| persistence | `state_dir/hierarchy/<digest>.json`; manifest entries + `orch_id`, `model` | restore per orchestrator |
+| prompt | orchestrator prompt per level | level, parent, scope, mandate subset, the folder files, the model rubric |
+
+### Option B
+
+| Kind | Name | Shape / notes |
+|---|---|---|
+| store | `hierarchy` (smaller) | projects only: `{id, title, kind, epic?, base_branch?, folder, agent}` + `owner[key]` |
+| method / MCP | `project_create` | creates the folder (with `.claude/agents/` part templates) and spawns a regular agent there with a project instruction |
+| routing | first responder may be an **agent** | the brief's owner chain is project agent → main → user; `decision_answer`/`decision_escalate` accept the project agent's token for keys it owns |
+| moving | `hierarchy_move` | items between projects only; parts are not engine objects |
+| model | `spawn_agent` + `model` | same as A; part subagents set `model:` in their file |
+| UI | sidebar groups by project | parts appear only as the project agent's notes |
+
+## UI
+
+### Sidebar (desktop)
+
+```
+┌ Orchestrators ───────────────────────── ⚑3 ┐
+│ ◆ main                    ● idle         ▾  │
+│ ┃ ▾ ■ billing  epic · base billing   ●2 ⚑1 │  ← project: colour bar, epic, base, running, needs-you
+│ ┃ ┃   ↳ billing  (integration)   ✔ CI      │
+│ ┃ ┃   ▾ ▪ billing.api   part      ●1       │  ← part: lighter bar, indented
+│ ┃ ┃   ┃   api-invoices   #41  ✔  a2 ●      │
+│ ┃ ┃   ┃   api-refunds         …  a3 ?      │  ← ? = question routed to billing.api
+│ ┃ ┃   ▸ ▪ billing.ui    part   2 wt  ●0     │  ← collapsed: counts
+│ ┃ ┃   billing-docs        #44  ✖  —         │  ← owned by the project directly
+│ ┃ ▾ ■ bugs     pseudo · → main    ●1       │
+│ ┃ ┃   fix-login-ttl      #45  ✔  a1 ●      │
+│ ┃ ┃   fix-csv-export          …  —          │
+│ ┃ ▸ ■ misc     pseudo           3 wt ⚑0   │
+│ ┃   (main) chore-deps          #46  ✔  —    │  ← items owned by main
+│ + New project…                               │
+└──────────────────────────────────────────────┘
+```
+
+- Order: main, then projects (pinned order, then most recent activity), each followed by its integration worktree, its parts, then its own worktrees; items owned by main last.
+- **Visual distinction**: glyph per level (◆ main, ■ project, ▪ part), a 3 px colour bar per project (a stable hue from its id; parts a lighter tint), indent 12 px per level, the orchestrator row in medium weight.
+- **Collapse/expand** per node (persisted); a collapsed node shows `N wt · ●running · ⚑needs-you` and its ball dot (the most urgent of its subtree).
+- **Ball per group**: the node's dot is the most urgent ball in its subtree; `⚑n` counts items in the user's inbox from that subtree.
+- An orchestrator row selects its terminal, as main's does today.
+- Keys: `←/→` collapse/expand, `m` move, `N` new project (or part when a project is selected).
+
+### Create an orchestrator
+
+```
+┌ New project orchestrator ─────────────────────────────┐
+│ Kind     (•) Project with epic   ( ) Pseudo-project    │
+│ Title    [ billing rework                 ]            │
+│ Epic     [ https://tracker/…/EPIC-12      ]  optional  │
+│ Base     [ billing-rework ] from [ main ▾ ]            │
+│          ☑ create integration worktree                 │
+│ Changes to default branch: [ database migrations   ]   │
+│ Model    [ default (opus) ▾ ]  workers: orchestrator picks, ≤ ceiling │
+│ Limits   parts ≤ [2]   agents ≤ [4]   spawns/day ≤ [15] │
+│ Mandate  [ standard ▾ ]  (edit MANDATE.md after)       │
+│                                   [Cancel]  [Create]   │
+└────────────────────────────────────────────────────────┘
+ 4 of 6 projects used
+```
+
+A pseudo project hides Epic, Base and the integration worktree and says "PRs go to main". A part dialog has Title, Scope (one line), Model and its share.
+
+### Move an item
+
+```
+ fix-csv-export  (owned by bugs)          m
+┌ Move to… ──────────────────────────────────────────┐
+│   ◆ main                                            │
+│   ■ billing          base billing-rework   ⚠        │
+│     ▪ billing.api                          ⚠        │
+│     ▪ billing.ui                           ⚠        │
+│ • ■ bugs            (current)                       │
+│   ■ misc                                            │
+├─────────────────────────────────────────────────────┤
+│ ⚠ Its PR #47 targets main; billing's base is        │
+│   billing-rework. ☐ ask the worker to retarget      │
+│ The open question of a1 moves to the new owner.     │
+│                                     [Cancel] [Move] │
+└─────────────────────────────────────────────────────┘
+```
+
+Drag-and-drop in the sidebar opens the same confirmation. Targets outside the caller's rights are not listed (for an orchestrator, the MCP refuses with the rule).
+
+### Home grouped and routed by orchestrator
+
+```
+NOW
+ ▸ Approve   fix-login-ttl · wants to run `make migrate`          bugs › a1
+ROUND
+   Decide    api-refunds · refund rounding: banker's or half-up?  billing › api ⇡ escalated by billing
+   Merge     chore-deps #46 · approved, green                     main
+IN FLIGHT
+ ■ billing (5) · ●2 · base 2 behind main
+     api-invoices #41   agent     tests 3/5                       billing › api · a2
+     api-refunds        billing.api looking · 4 min, then billing
+     billing-docs #44   stalled   CI red, no agent
+ ■ bugs (2) · ●1
+     fix-csv-export     bugs      holding · verifying the fix
+ ◆ main (1)
+```
+
+- Now and Round stay flat (urgency first), with the owner path as a right-hand column and `⇡ escalated by <orch>` when it climbed.
+- In flight groups by owner (top-level project; parts as path), replacing today's group by feeder project when the hierarchy is on.
+- A filter chip per project ("only billing") narrows every zone.
+- The orchestrator strip on top of Home becomes one strip per running orchestrator, collapsed to a line each (what it does, what it holds, its count today).
+
+### TUI
+
+Easy part: the Textual sidebar can indent by owner and prefix the level glyph. Not planned: collapse, move and create dialogs. Phase H6 at most.
+
+## Prior art
+
+Survey done 2026-12-07 from public docs; items not confirmed on a fetched page are marked *unverified*.
+
+| System | Hierarchy | What we take | What we avoid |
+|---|---|---|---|
+| Claude Code subagents ([docs](https://code.claude.com/docs/en/sub-agents)) | Isolated-context subagents; may nest up to 3 layers below the main conversation (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; at the limit the `Agent` tool is withheld); `model` per subagent, or passed at spawn (spawn > definition > `CLAUDE_CODE_SUBAGENT_MODEL` > parent) | Depth as a hard limit enforced by withholding the tool (our engine refuses `orchestrator_create` at level 2); model precedence spawn > definition > default | Treating subagents as durable nodes: they belong to the parent session |
+| Claude Code agent teams ([docs](https://code.claude.com/docs/en/agent-teams), experimental) | One lead + teammates (full sessions), file-backed task list with dependencies and lock claiming, per-agent mailbox; "no nested teams", "lead is fixed", `/resume` does not restore in-process teammates; permission prompts bubble to the lead | Two levels only, so not a substrate for three; but its task list, `TaskCompleted`/`TeammateIdle` gate hooks and "user can message any teammate" are the right shape | Lost teammates on resume: we persist the hierarchy outside the agents |
+| Agent Skills ([docs](https://code.claude.com/docs/en/skills)) | Progressive disclosure (description → SKILL.md → files); `context: fork` + `agent:` run a skill in a forked subagent | Folder-as-procedure: MANDATE/PLAN/AGENTS.md read on demand; B's part as a forked skill | — |
+| Anthropic, [multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system) | Lead + parallel subagents; ~15× chat tokens for multi-agent (~4× for one agent); lead saves its plan to memory; subagents write to storage and return references | Effort-scaling rules in the orchestrator prompt; briefs with objective, output format, boundaries; references not transcripts | Over-spawning ("50 subagents for simple queries") |
+| Anthropic, [context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents), [Agent SDK](https://claude.com/blog/building-agents-with-the-claude-agent-sdk) | Context is finite (context rot); just-in-time retrieval by reference; compaction; structured notes (NOTES.md); "the folder and file structure of an agent becomes a form of context engineering" | The project folder as the orchestrator's cwd; NOTES.md; 1-2 k-token summaries up the tree | — |
+| "Don't build agents, build skills instead" (AI Engineer 2025 talk) | One general agent + a library of skills | Same direction as B's parts | *Unverified*: read from secondary coverage, not a transcript |
+| [AGENTS.md](https://agents.md/) | Nearest file in the directory tree wins | Per-project and per-part AGENTS.md in the folder tree | — |
+| [Manus](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus) | File system as memory; recite a `todo.md`; keep errors in context; KV-cache hit rate first | PLAN.md recited on wake; wake lines fixed and short (stable prefixes) | — |
+| LangGraph supervisor ([repo](https://github.com/langchain-ai/langgraph-supervisor-py)) | Supervisors of supervisors through handoff tools; the library is now archived in favour of "the supervisor pattern directly via tools" | Hierarchy as plain tools (our MCP), not a framework | — |
+| CrewAI [hierarchical process](https://docs.crewai.com/en/learn/hierarchical-process) | A manager LLM/agent assigns by role and validates outcomes | Orchestrator verifies before it releases (holds) | — |
+| AutoGen / AG2 ([nested chats](https://docs.ag2.ai/latest/docs/user-guide/advanced-concepts/orchestration/nested-chat/), [Magentic-One](https://microsoft.github.io/autogen/stable/user-guide/agentchat-user-guide/magentic-one.html)) | Nested chats wrap a team inside one agent (summary back); Magentic-One keeps a task ledger and a progress ledger and replans when stuck | PLAN.md ≈ task ledger, NOTES.md ≈ progress ledger | — |
+| OpenAI Agents SDK ([multi-agent](https://openai.github.io/openai-agents-python/multi_agent/)) | Agents-as-tools (manager keeps control) vs handoffs; orchestration in code is "more deterministic" | The engine (code) owns routing; LLMs only answer within a mandate | — |
+| Codex CLI ([subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [hooks](https://learn.chatgpt.com/docs/hooks)) | TOML subagents with `model`; spawn value > `[agents]` default > parent; approvals from inactive threads show their thread | Provenance on escalations (the owner path) | — |
+| Devin ([managed Devins](https://cognition.com/blog/devin-can-now-manage-devins), [CLI subagents](https://docs.devin.ai/cli/subagents)) | A coordinator Devin scopes, assigns, monitors and resolves conflicts between child Devins (own VM, own link, compute tracked per child); CLI nesting off by default ("can increase cost significantly") | Every node directly addressable by the human; cost per child (0006) | — |
+| Conductor ([docs](https://www.conductor.build/docs/concepts/workspaces-and-branches)), claude-squad, uzi, Sculptor, Vibe Kanban, Crystal | Repo → workspaces (worktree per branch), flat lists or boards with status and diff stats; several of these are now deprecated or sunset (Vibe Kanban, Crystal) | Two-level grouping is the norm; nobody documents a three-level agent tree in a sidebar, so the tree here is new ground; keep provider adapters thin | Building on any one of them |
+| Pitfalls: [MAST](https://arxiv.org/abs/2503.13657), Cognition "[Don't build multi-agents](https://cognition.com/blog/dont-build-multi-agents)" | 14 failure modes from 1,600+ traces (step repetition, termination, verification); conflicting implicit decisions between parallel agents | One owner per area (PLAN.md), verification before reporting up, the original brief travels unchanged | Parallel siblings deciding the same thing |
+
+## Phases (small, mergeable; each off by default behind `[hierarchy] enabled`)
+
+| Phase | Branch | What | Visible test |
+|---|---|---|---|
+| H0 | `hierarchy-h0-model` | `spawn_agent` + `model` (Claude, tier list, ceiling, clamp), model in manifest and `status_list` | a worker spawned with `haiku` runs `claude --model haiku`; `opus` with ceiling `sonnet` is clamped and says so |
+| H1 | `hierarchy-h1-store` | `engine/hierarchy.py`: records, ownership, persistence, `orchestrator_list`, `owner` fact; ownership defaulted from creator; no new sessions yet | `status_list` rows carry `owner`; ownership survives an engine restart |
+| H2 | `hierarchy-h2-projects` | project orchestrators as sessions: `orchestrator_create` (user, main), folders, MANDATE.md, integration worktree, registry keys, roles, restore; routing to the owner chain; per-level mandate and caps; holds by `orch:<id>` | a worker's brief in project X reaches X's orchestrator, not main; escalation climbs one hop; a restart restores X |
+| H3 | `hierarchy-h3-sidebar` | desktop sidebar tree, collapse, counts, ball; create dialog | screenshot tests per level, light/dark |
+| H4 | `hierarchy-h4-move` | `hierarchy_move` + dialog + drag; re-route, holds, base mismatch | moving an item moves its open brief; a project cannot move into another project |
+| H5 | `hierarchy-h5-home` | Home: owner column, In flight groups, filter chip, one strip per orchestrator | grouped Home screenshots |
+| H6 | `hierarchy-h6-parts` | part orchestrators (sessions); `part_mode = subagent` as an experiment; TUI indent | a part owns worktrees; a part cannot create an orchestrator |
+| H7 | `hierarchy-h7-providers` | Codex/Gemini model flags and tier lists; Codex as a project orchestrator if its status signal is good enough | — |
+
+H0 is independent and useful alone. H1 changes nothing visible but a field. H2 is the big one; it can split into H2a (store + create + sessions) and H2b (routing + mandate).
+
+## Value / Effort
+
+| Value | Effort |
+|---|---|
+| ★★★ | L (H0 S, H1 S, H2 L, H3 M, H4 M, H5 M, H6 M) |
+
+## Risks
+
+- **Cost.** Multi-agent setups spend several times the tokens of one agent (Anthropic reports ~15× chat for its research system). Mitigations: orchestrators are woken only by events (no timers), workers get cheaper models, parts are optional, caps per project.
+- **Escalation latency.** Three hops × a window each. Mitigations: per-level windows, skip rules, the row says who has it and until when.
+- **Lost context on hops** (the "telephone game"). Each hop adds a one-line note; the brief's evidence travels unchanged; the user sees the original brief, not a paraphrase.
+- **Conflicting decisions** between siblings (two parts change the same module). Mitigation: parts are scoped by PLAN.md; the project orchestrator owns merges into its base; cross-project conflicts surface as base conflicts, as today.
+- **Too many sessions**: memory and restore time with 19 orchestrators. Mitigations: limits, collapse, `paused` orchestrators (not running, items route upward), restore on demand.
+- **State drift** between PLAN.md (the orchestrator's) and the engine's ownership. The engine is the truth for ownership; PLAN.md is advice; `orchestrator_list` is cheap to re-read.
+- **Engine scope checks vs direct tool use.** As today, the engine enforces only its own methods; a project orchestrator calling `gh` directly bypasses scope. Same mitigation as today: prompts, outward logging, never-alone in code for engine actions.
+
+## Open questions
+
+1. Does main sit in the escalation chain for project content (`escalate_via_main`, default true), or do projects escalate to the user directly?
+2. A or B, or the recommended hybrid (A for levels 0-1, parts as sessions with an opt-in subagent mode)?
+3. May a project orchestrator merge a task PR into its **own** base branch alone (never the default branch)? Default proposed: propose only.
+4. Where do project folders live: the engine's state dir (default, private) or a user-chosen notes repo?
+5. Default part limit (2) and per-project shares (4 agents, 15 spawns/day): right numbers?
+6. Model ceiling: the CLI default at spawn time (proposed), or the orchestrator's own model?
+7. Does a pseudo project need its own orchestrator session, or can "bugs" and "misc" be owned by main with only a sidebar group (cheaper)? Proposed: a session, since the user wants to talk to them, but `kind: group` (no session) is a cheap variant.
