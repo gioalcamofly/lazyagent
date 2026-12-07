@@ -269,6 +269,7 @@ async def spawn_agent(
     label: str | None = None,
     notes_mode: str | None = None,
     permission_mode: str | None = None,
+    model: str | None = None,
 ) -> dict:
     """Spawn a NEW coding agent in a worktree.
 
@@ -300,6 +301,14 @@ async def spawn_agent(
             CLI's own default), "bypass", or Claude's ``--permission-mode``
             values "acceptEdits", "plan", "dontAsk", "auto", "default"
             (Codex and Gemini: anything but "bypass" is their default).
+        model: The model tier the agent runs on (Claude only for now): an
+            alias of the repo's ``[agents.models]`` list, lowest first
+            (default ``["haiku", "sonnet", "opus"]``), or "default" /
+            omitted for the CLI's own default. Capped at ``[agents]
+            model_ceiling`` (default: the CLI's default model at spawn
+            time): a higher alias is clamped down, never refused, and the
+            result says so. An unknown alias is an error listing the valid
+            ones. Mechanical work suits the lowest tier.
 
     The engine caps the spawns an agent (you included) asks for: at most
     ``max_concurrent_agents`` running and ``max_spawns_per_day`` in 24 h
@@ -309,7 +318,10 @@ async def spawn_agent(
     Returns:
         Object with worktree_path, agent_id, status, and ``cursor`` (event
         cursor taken before the spawn; pass it as ``since`` to list_events
-        to see every status change of the new agent).
+        to see every status change of the new agent), and ``model`` (the
+        alias it runs on, "default" for the CLI's), plus ``clamped_from``
+        (the alias asked for) when it was clamped to the ceiling and
+        ``model_note`` when the ceiling could not be resolved (not clamped).
     """
     params: dict[str, Any] = {
         "worktree_path": worktree_path,
@@ -325,6 +337,8 @@ async def spawn_agent(
         params["label"] = label
     if notes_mode is not None:
         params["notes_mode"] = notes_mode
+    if model is not None:
+        params["model"] = model
     _add_caller(params)
     return await _get_client().call("spawn_agent", params)
 

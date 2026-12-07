@@ -34,6 +34,12 @@ class AgentInfo:
     kind: str
     # The mode it was spawned in (agent_providers.PERMISSION_MODES).
     permission_mode: str = "cli"
+    # The model alias it was started with (None: the CLI's default), the
+    # alias asked for when it was clamped to the ceiling, and a note when
+    # the ceiling could not be resolved (agent_models.ModelChoice).
+    model: str | None = None
+    clamped_from: str | None = None
+    model_note: str | None = None
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)

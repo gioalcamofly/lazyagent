@@ -127,6 +127,8 @@ class AgentFact:
     since: float = 0.0
     # Whether it has had a turn since it started (AgentState.turned).
     turned: bool = True
+    # The model alias it was started with; None: the CLI's default.
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -508,7 +510,8 @@ def build_row(
         if facts.actionables
         else None,
         "agents": [
-            {"id": a.agent_id, "status": a.status, "since": a.since}
+            {"id": a.agent_id, "status": a.status, "since": a.since,
+             "model": a.model or "default"}
             | ({"spawned_by": facts.spawned_by[a.agent_id]}
                if a.agent_id in facts.spawned_by else {})
             for a in facts.agents
@@ -1872,9 +1875,11 @@ class StatusProjection:
                     # Seen happen, not found running when the engine started.
                     self._saw[path] = now
                 known = since[agent_id] = (status, now)
+            info = engine.get_agent(path, agent_id)
             facts.append(
                 AgentFact(agent_id, status, state.detail if state else "", known[1],
-                          state.turned if state else True)
+                          state.turned if state else True,
+                          info.model if info is not None else None)
             )
         if any(a not in ids for a in since):
             # An agent went: something happened there.
