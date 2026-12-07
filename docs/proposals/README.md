@@ -17,3 +17,4 @@ Improvement ideas for lazyagent, one file each. Ranked and motivated in [engine-
 | 0012 | Actionables (auto-triage + prioritised human queue) | Superseded by 0013 | ★★★ | PR 3, PR 6, 0011 N2 | [0012](0012-actionables.md) |
 | 0013 | Inbox and status: one home screen (inbox + in-flight list) | Accepted | ★★★ | PR 3, PR 6, 0011 N2 | [0013](0013-inbox-and-status.md) |
 | 0014 | Rules catalog: states, actions and the facts behind them | Accepted | ★★★ | I4e; I7, I8a/I8b, I6 | [0014](0014-rules-catalog.md) |
+| 0015 | Orchestrator hierarchy (main, project, part-of-project) | Accepted | ★★★ | 0013 orchestrator, I6 projects, 0009 restore | [0015](0015-orchestrator-hierarchy.md) |
