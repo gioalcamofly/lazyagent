@@ -1,6 +1,6 @@
 # 0015. Orchestrator hierarchy: main, project and part-of-project orchestrators
 
-- **Status:** Proposed (2026-12-07; revised the same day to weigh other ways of dividing the orchestrators). Design only: no product code in this round. Two independent choices for the owner before phase H1: the **division axis** (by project, by role, a mix…; recommended: projects + up to two service orchestrators) and the **architecture** (A sessions, B folder + subagents, or the recommended hybrid).
+- **Status:** Proposed (2026-12-07; revised the same day to weigh other ways of dividing the orchestrators, and again to record the owner's decision that orchestrators never edit the repo: see "Orchestrators never edit the repo" and "Decided by the owner"). Design only: no product code in this round. Two independent choices for the owner before phase H1: the **division axis** (by project, by role, a mix…; recommended: projects + up to two service orchestrators) and the **architecture** (A sessions, B folder + subagents, or the recommended hybrid).
 - **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
 
 ## Problem
@@ -32,7 +32,8 @@
 ## Non-goals
 
 - A fourth level, or orchestrators created by workers.
-- Orchestrators that write code. They plan, spawn, answer, verify and hold; workers write code (a project orchestrator spawns a worker in its integration worktree for a base merge).
+- Orchestrators that edit the repo, at any level, even for a one-line doc or config change (decided by the owner; see "Orchestrators never edit the repo"). They plan, spawn, answer, verify and hold; workers make every code change in a worktree.
+- An Edit/Write deny on the repo for orchestrator sessions. The owner chose not to add one: the rule rests on the prompt and the mandate.
 - Merging alone. `NEVER_ALONE` (merge to the default branch, publish, force-push shared, delete unpushed work, close/reopen a PR) stays the user's at every level.
 - Cross-repo projects (one engine per repo, as today).
 - The TUI in the first phases (see "UI").
@@ -87,7 +88,7 @@ Every project and part has a **folder**: the file system as its context, read by
 ```
 
 - Default `projects_dir`: the engine's state dir (`$XDG_STATE_HOME/lazyagent/projects/`), so private briefs never land in the repo. `[hierarchy] projects_dir` can point to a private notes repo the user versions.
-- The orchestrator's session runs with the folder as its working directory and the repo as an extra readable directory (Claude Code `--add-dir`), so the nearest `AGENTS.md`/`CLAUDE.md` is the project's and the repo's own files are still found.
+- The orchestrator's session runs with the folder as its working directory and the repo as an extra directory (Claude Code `--add-dir`), so the nearest `AGENTS.md`/`CLAUDE.md` is the project's and the repo's own files are still found. `--add-dir` gives the session access to the repo; it does **not** make the repo read-only. The rule that orchestrators do not edit it rests on the prompt and the mandate (next sections).
 - The engine writes only `MANDATE.md` (rendered, with a "do not edit: from config" header above a user section) and reads `PLAN.md` only if a later phase decides to (it does not parse it in this proposal).
 
 ### Mandate per level
@@ -104,11 +105,39 @@ The table stays code (`AWAY_ACTIONS`, `PRESENT_ACTIONS`, `NEVER_ALONE`); each le
 | move items | anywhere | within its subtree | within its subtree (between its own worktrees: rarely useful) |
 | retire orchestrator | projects (propose) | its parts | — |
 | merge a task PR into its **own** project base branch | — | **propose** (config may allow) | **propose** |
+| edit files in the repo (any worktree, any branch, docs and config included) | never | never | never (services too) |
+| write its own folder files (`PLAN.md`, `NOTES.md`, the user section of `MANDATE.md`) | ✓ | ✓ | ✓ |
 | `NEVER_ALONE` | never | never | never |
 
 - A child's allow-list is always a subset of its parent's (`[hierarchy.mandate.project] away_allow`, `[hierarchy.mandate.part] away_allow` only shorten). The engine checks the caller's level and scope on every method it owns (answers, spawns, worktree create/remove, holds, moves).
 - Presence (present / away) is the user's and applies at every level, as today.
 - A pass (Pass to orchestrator ⇧O) can target any orchestrator: the menu lists the item's owner chain.
+
+### Orchestrators never edit the repo (decided by the owner, 2026-12-07)
+
+- **No orchestrator at any level (main, project, part, service) edits the repo.** Every code change, including docs and config, is made by a worker in a worktree. Orchestrators write only their own folder files (`PLAN.md`, `NOTES.md`, the user section of `MANDATE.md`) and act within their mandate: answers, holds, worktrees, spawns, moves.
+- **What enforces it.** The prompt per level and `MANDATE.md` state it; the engine's own methods never edit files for an orchestrator. `--add-dir` gives the session access to the repo but does not make it read-only, and the owner chose **not** to add an Edit/Write deny on the repo: the rule rests on the prompt and the mandate, like the rule against calling `gh` to merge directly (see Risks).
+- **Rejected: a "trivial edits" exception** (an orchestrator may fix a typo in a doc or a config value itself). It breaks the separation exactly in the cases that only seemed trivial: a "small" config change that needs a test, a doc edit on the wrong branch, an uncommitted change in a worktree a worker is using.
+- **What keeps small changes cheap** (both adopted): a **long-lived project worker** for small tasks (next section), and **mechanical fixes to the ci-keeper service** (D3), never to a worker the orchestrator spawns for the purpose.
+
+### Small changes: the long-lived project worker (decided by the owner)
+
+Each project orchestrator may keep **one long-lived worker** for small changes, so it does not spawn a fresh worker for each one.
+
+| | Real project | Pseudo project |
+|---|---|---|
+| Worktree | the **integration worktree** (`<repo>-<project-id>` on `base_branch`) | a **dedicated worktree** (`<repo>-<project-id>-worker`) created with the project |
+| A small change lands | as a commit on the base branch, reviewed later in the project's final PR | on a short branch cut from the default branch in that worktree, one at a time, with its own PR |
+| Also does | base syncs and base merges that need judgement (mechanical ones go to ci-keeper) | — |
+
+- **How it gets work**: the project orchestrator sends it a small task with `SendMessage` (or `send_agent_input` for providers without it). Its finished turn is held for the orchestrator, as any spawned worker's is today (`spawned_by`, holder `orch:<id>`).
+- **Caps**: it counts as **one running agent** in the project's share (`[hierarchy.shares] max_concurrent_agents`) and one spawn when it starts, not one per task. The orchestrator may stop it when it has been idle for a long time; the next small task restores it.
+- **Notes**: it keeps its session notes like any worker, with one line per task (what, commit or PR, state), so a restored worker and its orchestrator both see what it did; the orchestrator mirrors task state in `PLAN.md`.
+- **Restore**: it is a manifest entry like any agent, with its worktree, `orch_id` and `model`; restore brings it back with its conversation, next to its orchestrator.
+- **Sidebar**: it sits on the project's integration row (real) or first in the project group (pseudo), marked `worker`; it is not a separate group and is never an orchestrator.
+- **When the orchestrator still spawns a separate worker**: tasks that can run in parallel with the project worker's, large tasks (more than a short session's work, or anything that needs a plan), and anything that needs its own branch or PR in a real project (a task PR into the base branch, a change that goes to the default branch under `policy.to_default`, e.g. a database migration).
+- **Model**: the orchestrator picks it per start (`spawn_agent` + `model`, within the ceiling); a cheaper tier suits most small changes, and the orchestrator can restart it on a higher tier for a harder one.
+- **Parts** do not get their own; they send small changes to their project's worker through the project orchestrator, or spawn a worker when the change is theirs alone.
 
 ### Routing and escalation
 
@@ -167,6 +196,7 @@ projects_dir = ""            # default: the engine's state dir
 escalate_via_main = true
 escalate_after_min = { part = 5, project = 10, main = 10 }
 part_mode = "session"        # "session" (A) | "subagent" (B); see the recommendation
+project_worker = true        # one long-lived worker per project for small changes (counts as one running agent in the share)
 
 [hierarchy.shares]           # per project, out of [orchestrator] caps
 max_concurrent_agents = 4    # global max_concurrent_agents (8) still binds
@@ -184,7 +214,7 @@ The global caps (`max_concurrent_agents`, `max_spawns_per_day`) stay absolute; s
 
 - The hierarchy (orchestrator records, ownership, moves) is persisted in `state_dir/hierarchy/<repo-digest>.json`, written at once on every change (like `claims/`), and loaded at engine start: ownership survives restarts. Holds and passes still end on restart (as today, with their notes).
 - Each orchestrator session is a manifest entry with its `orch_id`; restore brings it back with its conversation and its notes, in its folder. A project orchestrator that is not running keeps its items: they route to the nearest alive ancestor until it is restored, and its sidebar group shows "not running · Restore".
-- A real project's **integration worktree** is `<repo>-<project-id>` on `base_branch`, owned by the project and created with it. It is where base merges and the final PR to the default branch happen (by a worker). The orchestrator does not run in it (it runs in its folder), so it never edits code by accident. Pseudo projects have no integration worktree.
+- A real project's **integration worktree** is `<repo>-<project-id>` on `base_branch`, owned by the project and created with it. It is where the long-lived project worker makes small changes and where base merges and the final PR to the default branch happen (always by a worker). The orchestrator does not run in it (it runs in its folder) and never edits it. Pseudo projects have no integration worktree; their project worker has a dedicated worktree.
 - Retire: the user (or main, proposed) retires a project; its open items move to main (or to another project, chosen in the dialog); its folder is kept, its session stopped with notes kept.
 
 ## How to divide the orchestrators
@@ -253,6 +283,7 @@ D1 for ownership (projects own items, the user talks to projects), plus **at mos
 ```
 
 - **What services take**: the mechanical, repeatable items that today go to the user or to auto-delegation: red CI (with the skip list), conflict with base, base sync of an integration branch, "agent finished: verify" holds, flaky-check attestations. Never briefs about scope, never merges.
+- **Decided by the owner**: mechanical fixes (red CI, conflicts, base sync) go to `ci-keeper`, **not** to a worker the project orchestrator spawns for them. Like every orchestrator, a service never edits the repo: `ci-keeper` sends the fix to the worker on the item (or spawns one in the item's worktree, under the item owner's share and mandate) and checks the result.
 - **Routing**: by kind first, then ownership: a mechanical item goes to the service (a claim with a TTL, as `Pass to orchestrator` works today; auto-delegation's `target` gains `service:<id>`); the service fixes it or returns it **to the owner orchestrator** (not to the user) with a note. Questions and briefs follow the owner chain as in D1.
 - **Variant D3b, roles inside a project**: a project's parts are roles (a planner part, a verifier part) instead of areas. Same mechanism one level down; useful only for big projects, so it is a per-project choice, not the default.
 - **Fit**: G1 ✓ (the user still talks to projects; services report to owners, not to the user), G2 ✓ (services are level 1, create nothing), G3 ✓ (`max_services = 2`, their own spawn share), G4 ✓ (services own nothing, so nothing to move), G5 ✓✓ (services on the lowest tier that works), G6 ✓.
@@ -339,7 +370,8 @@ An orchestrator and its team are formed for one goal and dissolved when it is do
 **D3: divide by project, plus up to two cross-cutting service orchestrators; split projects into parts by area or sub-goal; parts are dynamic.**
 
 - Level 1 holds **project** orchestrators (real and pseudo, ≤ 6) and **service** orchestrators (≤ 2, default none until enabled: start with `ci-keeper`, then `verifier`).
-- Services own nothing, take mechanical items by kind through time-boxed claims, act under the **item owner's** mandate, and return what they cannot fix to the owner orchestrator.
+- Services own nothing, take mechanical items by kind through time-boxed claims, act under the **item owner's** mandate, and return what they cannot fix to the owner orchestrator. Mechanical fixes go to `ci-keeper`, not to workers the project orchestrator spawns (decided).
+- Each project keeps one long-lived worker for small changes (decided); no orchestrator edits the repo (decided).
 - Parts are created per sub-goal or area and retired when their items merge (D5 + D8 inside D1).
 - The architecture axis is unchanged: A for main, projects and services; the project folder for all; parts as sessions with an opt-in subagent mode.
 
@@ -404,6 +436,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 |---|---|---|
 | store | `hierarchy` (new `engine/hierarchy.py`) | orchestrator records, `owner[key]`, moves log; persisted at once; `subtree(id)`, `chain(key)`, `can_move(by, what, to)`, limits |
 | method / MCP | `orchestrator_create` | `{title, level: project \| part, parent?, kind: project \| pseudo, epic?, base_branch?, model?, mandate?}` → record; user any; orchestrator token: one level down, its own children only; checks `max_projects` / `max_parts_per_project`; creates the folder, renders MANDATE.md, creates the integration worktree for real projects, spawns the session |
+| method / prompt | project worker | `orchestrator_create` starts the long-lived worker (`project_worker = true`): in the integration worktree (real) or a dedicated `<repo>-<id>-worker` worktree (pseudo); manifest marks it `role: project_worker` for the sidebar; counts in the project share |
 | store / config | service orchestrators (D3) | record `kind: service`, level 1, owns nothing, `takes: [ci_red, conflict_with_base, base_sync, verify, attest]`; `[inbox] auto_delegate` target `service:<id>` makes a claim for it; it acts under the **item owner's** mandate and `orchestrator_release {outcome: "returned"}` hands the item to the owner orchestrator, not the user |
 | method / MCP | `orchestrator_list` | the tree with per-node counts (worktrees, running agents, open briefs, ball) |
 | method / MCP | `orchestrator_retire` | `{id, items_to?}`; user, or the parent as a proposal |
@@ -443,12 +476,14 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 │ ◆ main                    ● idle         ▾  │
 │ ┃ ▾ ■ billing  epic · base billing   ●2 ⚑1 │  ← project: colour bar, epic, base, running, needs-you
 │ ┃ ┃   ↳ billing  (integration)   ✔ CI      │
+│ ┃ ┃     ⚒ worker  small changes   w1 ●     │  ← long-lived project worker
 │ ┃ ┃   ▾ ▪ billing.api   part      ●1       │  ← part: lighter bar, indented
 │ ┃ ┃   ┃   api-invoices   #41  ✔  a2 ●      │
 │ ┃ ┃   ┃   api-refunds         …  a3 ?      │  ← ? = question routed to billing.api
 │ ┃ ┃   ▸ ▪ billing.ui    part   2 wt  ●0     │  ← collapsed: counts
 │ ┃ ┃   billing-docs        #44  ✖  —         │  ← owned by the project directly
 │ ┃ ▾ ■ bugs     pseudo · → main    ●1       │
+│ ┃ ┃   ⚒ bugs-worker  small changes  w2 ●   │  ← dedicated worktree
 │ ┃ ┃   fix-login-ttl      #45  ✔  a1 ●      │
 │ ┃ ┃   fix-csv-export          …  —          │
 │ ┃ ▸ ■ misc     pseudo           3 wt ⚑0   │
@@ -563,11 +598,11 @@ Survey done 2026-12-07 from public docs; items not confirmed on a fetched page a
 |---|---|---|---|
 | H0 | `hierarchy-h0-model` | `spawn_agent` + `model` (Claude, tier list, ceiling, clamp), model in manifest and `status_list` | a worker spawned with `haiku` runs `claude --model haiku`; `opus` with ceiling `sonnet` is clamped and says so |
 | H1 | `hierarchy-h1-store` | `engine/hierarchy.py`: records, ownership, persistence, `orchestrator_list`, `owner` fact; ownership defaulted from creator; no new sessions yet | `status_list` rows carry `owner`; ownership survives an engine restart |
-| H2 | `hierarchy-h2-projects` | project orchestrators as sessions: `orchestrator_create` (user, main), folders, MANDATE.md, integration worktree, registry keys, roles, restore; routing to the owner chain; per-level mandate and caps; holds by `orch:<id>` | a worker's brief in project X reaches X's orchestrator, not main; escalation climbs one hop; a restart restores X |
+| H2 | `hierarchy-h2-projects` | project orchestrators as sessions: `orchestrator_create` (user, main), folders, MANDATE.md (with the no-repo-edits rule), integration worktree, the long-lived project worker, registry keys, roles, restore; routing to the owner chain; per-level mandate and caps; holds by `orch:<id>` | a worker's brief in project X reaches X's orchestrator, not main; escalation climbs one hop; a restart restores X and its project worker; a small change sent to the project worker lands without a new spawn |
 | H3 | `hierarchy-h3-sidebar` | desktop sidebar tree, collapse, counts, ball; create dialog | screenshot tests per level, light/dark |
 | H4 | `hierarchy-h4-move` | `hierarchy_move` + dialog + drag; re-route, holds, base mismatch | moving an item moves its open brief; a project cannot move into another project |
 | H5 | `hierarchy-h5-home` | Home: owner column, In flight groups, filter chip, one strip per orchestrator | grouped Home screenshots |
-| H5b | `hierarchy-h5b-services` | service orchestrators (D3): `kind: service`, auto-delegation target `service:<id>`, return to the owner orchestrator; `ci-keeper` first, `verifier` second; sidebar ⚙ rows | a red CI on a project's branch reaches ci-keeper, and what it cannot fix reaches the project orchestrator, not the user |
+| H5b | `hierarchy-h5b-services` | service orchestrators (D3): `kind: service`, auto-delegation target `service:<id>`, return to the owner orchestrator; `ci-keeper` first (takes red CI, conflicts and base sync instead of orchestrator-spawned workers), `verifier` second; sidebar ⚙ rows | a red CI on a project's branch reaches ci-keeper, and what it cannot fix reaches the project orchestrator, not the user |
 | H6 | `hierarchy-h6-parts` | part orchestrators (sessions); `part_mode = subagent` as an experiment; TUI indent | a part owns worktrees; a part cannot create an orchestrator |
 | H7 | `hierarchy-h7-providers` | Codex/Gemini model flags and tier lists; Codex as a project orchestrator if its status signal is good enough | — |
 
@@ -588,6 +623,17 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 - **Too many sessions**: memory and restore time with 19 orchestrators. Mitigations: limits, collapse, `paused` orchestrators (not running, items route upward), restore on demand.
 - **State drift** between PLAN.md (the orchestrator's) and the engine's ownership. The engine is the truth for ownership; PLAN.md is advice; `orchestrator_list` is cheap to re-read.
 - **Engine scope checks vs direct tool use.** As today, the engine enforces only its own methods; a project orchestrator calling `gh` directly bypasses scope. Same mitigation as today: prompts, outward logging, never-alone in code for engine actions.
+- **An orchestrator edits the repo anyway.** `--add-dir` does not make the repo read-only and, by the owner's choice, there is no Edit/Write deny. Mitigations: the prompt and `MANDATE.md` per level, a project worker that makes asking cheaper than editing, and the worktree scan that already shows uncommitted changes (an orchestrator's edit shows up as a dirty worktree no worker touched).
+- **The project worker becomes a bottleneck** (several small tasks queue behind one long one). The orchestrator spawns a separate worker for anything parallel or large; the project worker takes small tasks only.
+
+## Decided by the owner
+
+| Date | Decision |
+|---|---|
+| 2026-12-07 | No orchestrator at any level (main, project, part, service) edits the repo. Every code change is made by a worker in a worktree; orchestrators write only their folder files and act within their mandate. No Edit/Write deny on the repo: the rule rests on the prompt and the mandate. |
+| 2026-12-07 | One long-lived worker per project for small changes, in the integration worktree (real) or a dedicated worktree (pseudo), sent tasks by `SendMessage`; one running agent in the project's share. |
+| 2026-12-07 | Mechanical fixes (red CI, conflicts, base sync) go to the `ci-keeper` service (D3), not to a worker the project orchestrator spawns. |
+| 2026-12-07 | Rejected: a "trivial edits" exception for orchestrators (docs, config). |
 
 ## Open questions
 
@@ -598,5 +644,6 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 5. Default part limit (2) and per-project shares (4 agents, 15 spawns/day): right numbers?
 6. Model ceiling: the CLI default at spawn time (proposed), or the orchestrator's own model?
 7. Does a pseudo project need its own orchestrator session, or can "bugs" and "misc" be owned by main with only a sidebar group (cheaper)? Proposed: a session, since the user wants to talk to them, but `kind: group` (no session) is a cheap variant.
-8. Division axis: projects + services (D3, recommended), projects only (D1), or roles (D2)? Which services first (`ci-keeper`, `verifier`)?
+8. Division axis: projects + services (D3, recommended), projects only (D1), or roles (D2)? `ci-keeper` is decided for mechanical fixes; `verifier` second?
 9. Do services return what they cannot fix to the owner orchestrator (proposed) or straight to the user?
+10. Pseudo projects: does the project worker's dedicated worktree switch to a short branch per small change (proposed), or keep one worktree per open small PR? Needs a check that an open PR whose branch is no longer checked out still shows on Home.
