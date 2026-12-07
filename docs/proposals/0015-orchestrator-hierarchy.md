@@ -1,6 +1,6 @@
 # 0015. Orchestrator hierarchy: main, project and part-of-project orchestrators
 
-- **Status:** Proposed (2026-12-07; revised the same day to weigh other ways of dividing the orchestrators, and again to record the owner's decision that orchestrators never edit the repo: see "Orchestrators never edit the repo" and "Decided by the owner"). Design only: no product code in this round. Two independent choices for the owner before phase H1: the **division axis** (by project, by role, a mix…; recommended: projects + up to two service orchestrators) and the **architecture** (A sessions, B folder + subagents, or the recommended hybrid).
+- **Status:** Proposed (2026-12-07; revised the same day to weigh other ways of dividing the orchestrators, again to record the owner's decision that orchestrators never edit the repo: see "Orchestrators never edit the repo" and "Decided by the owner", and once more for the owner's per-project choice between direct commits and PRs for small changes: see "Commit or PR: the owner's mode per project"). Design only: no product code in this round. Two independent choices for the owner before phase H1: the **division axis** (by project, by role, a mix…; recommended: projects + up to two service orchestrators) and the **architecture** (A sessions, B folder + subagents, or the recommended hybrid).
 - **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
 
 ## Problem
@@ -127,7 +127,7 @@ Each project orchestrator may keep **one long-lived worker** for small changes, 
 | | Real project | Pseudo project |
 |---|---|---|
 | Worktree | the **integration worktree** (`<repo>-<project-id>` on `base_branch`) | a **dedicated worktree** (`<repo>-<project-id>-worker`) created with the project |
-| A small change lands | as a commit on the base branch, reviewed later in the project's final PR | on a short branch cut from the default branch in that worktree, one at a time, with its own PR |
+| A small change lands | per the project's `small_changes` mode (decided by the owner): `commit` = a commit on the base branch, reviewed in the project's final PR; `pr` = a short branch off base and a PR into base (see below) | on a short branch cut from the default branch in that worktree, one at a time, with its own PR (unchanged) |
 | Also does | base syncs and base merges that need judgement (mechanical ones go to ci-keeper) | — |
 
 - **How it gets work**: the project orchestrator sends it a small task with `SendMessage` (or `send_agent_input` for providers without it). Its finished turn is held for the orchestrator, as any spawned worker's is today (`spawned_by`, holder `orch:<id>`).
@@ -135,7 +135,22 @@ Each project orchestrator may keep **one long-lived worker** for small changes, 
 - **Notes**: it keeps its session notes like any worker, with one line per task (what, commit or PR, state), so a restored worker and its orchestrator both see what it did; the orchestrator mirrors task state in `PLAN.md`.
 - **Restore**: it is a manifest entry like any agent, with its worktree, `orch_id` and `model`; restore brings it back with its conversation, next to its orchestrator.
 - **Sidebar**: it sits on the project's integration row (real) or first in the project group (pseudo), marked `worker`; it is not a separate group and is never an orchestrator.
-- **When the orchestrator still spawns a separate worker**: tasks that can run in parallel with the project worker's, large tasks (more than a short session's work, or anything that needs a plan), and anything that needs its own branch or PR in a real project (a task PR into the base branch, a change that goes to the default branch under `policy.to_default`, e.g. a database migration).
+
+#### Commit or PR: the owner's mode per project (decided by the owner, 2026-12-07)
+
+In a real project the long-lived worker stays on the project base branch, in the integration worktree. Whether a small change is a direct commit to base or goes through a PR is **the owner's choice, per project, and it can change over time**: some projects, or some periods of a project, accept direct commits; others need a PR for every change.
+
+- **The mode** lives in the project's `MANDATE.md`, in the owner's section: `small_changes: commit | pr`. The owner sets it in the create dialog and switches it at any time, from the project's dialog or by editing that section. The engine renders the dialog's value into MANDATE.md; the file is the truth the orchestrator reads.
+- **Per-task override**: the owner, or the orchestrator relaying the owner's instruction for that task ("this one as a PR"), can override the mode for a single task. The orchestrator writes the override and who asked for it in the task's line in `PLAN.md`.
+- **Never the orchestrator's call**: the orchestrator never switches the mode or overrides it on its own. If it thinks a change deserves a PR in `commit` mode, it asks the owner (a brief), and it may hold the task meanwhile.
+- **`pr` mode, without clashing with base merges**: the integration worktree has one worker, and that worker does one thing at a time, so base merges and small changes are serialized by construction:
+  1. From an up-to-date base, the worker cuts a short branch (`<base>--<slug>`), commits and pushes it, opens a PR into the base branch, and checks base out again before it takes anything else (a base merge, ci-keeper's fix, the next small task).
+  2. Review fixes: the worker checks the short branch out again, pushes the fix, and goes back to base.
+  3. Merging the PR into base follows the mandate (propose by default, open question 3); after the merge the worker pulls base and deletes the short branch.
+  4. A small change that must not wait on review is a reason for the owner to override to `commit`, never for the worker to decide.
+- **Home item lifecycle (kept light)**: work items are keyed by branch. While the worker is on the short branch, that branch is the integration worktree's row; once it returns to base, the row is base again and the short branch's PR is followed as a PR without a worktree (as review requests no worktree holds are today), until it merges or closes. H2 must check that such a PR row keeps its CI, review and the project's ownership; if not, the fallback is one short-lived worktree per open small PR, removed on merge.
+- **Pseudo projects**: unchanged (a short branch off the default branch, one at a time, with its own PR).
+- **When the orchestrator still spawns a separate worker**: tasks that can run in parallel with the project worker's, large tasks (more than a short session's work, or anything that needs a plan), and anything that is not a small change but needs its own branch or PR in a real project (a task PR into the base branch, a change that goes to the default branch under `policy.to_default`, e.g. a database migration).
 - **Model**: the orchestrator picks it per start (`spawn_agent` + `model`, within the ceiling); a cheaper tier suits most small changes, and the orchestrator can restart it on a higher tier for a harder one.
 - **Parts** do not get their own; they send small changes to their project's worker through the project orchestrator, or spawn a worker when the change is theirs alone.
 
@@ -197,6 +212,7 @@ escalate_via_main = true
 escalate_after_min = { part = 5, project = 10, main = 10 }
 part_mode = "session"        # "session" (A) | "subagent" (B); see the recommendation
 project_worker = true        # one long-lived worker per project for small changes (counts as one running agent in the share)
+# per project, in MANDATE.md (owner's section): small_changes = commit | pr   (the owner's choice; the orchestrator never changes it)
 
 [hierarchy.shares]           # per project, out of [orchestrator] caps
 max_concurrent_agents = 4    # global max_concurrent_agents (8) still binds
@@ -510,6 +526,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 │ Epic     [ https://tracker/…/EPIC-12      ]  optional  │
 │ Base     [ billing-rework ] from [ main ▾ ]            │
 │          ☑ create integration worktree                 │
+│ Small changes  (•) commit to base  ( ) PR into base    │
 │ Changes to default branch: [ database migrations   ]   │
 │ Model    [ default (opus) ▾ ]  workers: orchestrator picks, ≤ ceiling │
 │ Limits   parts ≤ [2]   agents ≤ [4]   spawns/day ≤ [15] │
@@ -634,6 +651,7 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 | 2026-12-07 | One long-lived worker per project for small changes, in the integration worktree (real) or a dedicated worktree (pseudo), sent tasks by `SendMessage`; one running agent in the project's share. |
 | 2026-12-07 | Mechanical fixes (red CI, conflicts, base sync) go to the `ci-keeper` service (D3), not to a worker the project orchestrator spawns. |
 | 2026-12-07 | Rejected: a "trivial edits" exception for orchestrators (docs, config). |
+| 2026-12-07 | Real projects: the long-lived worker stays on the base branch in the integration worktree. Direct commit or PR for small changes is a per-project mode in MANDATE.md (`small_changes: commit \| pr`), the owner's to set and switch at any time; the owner (or the orchestrator relaying the owner) can override it per task; the orchestrator never changes it on its own. In `pr` mode: a short branch off base, a PR into base, back to base before anything else. Pseudo projects unchanged. |
 
 ## Open questions
 
@@ -646,4 +664,4 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 7. Does a pseudo project need its own orchestrator session, or can "bugs" and "misc" be owned by main with only a sidebar group (cheaper)? Proposed: a session, since the user wants to talk to them, but `kind: group` (no session) is a cheap variant.
 8. Division axis: projects + services (D3, recommended), projects only (D1), or roles (D2)? `ci-keeper` is decided for mechanical fixes; `verifier` second?
 9. Do services return what they cannot fix to the owner orchestrator (proposed) or straight to the user?
-10. Pseudo projects: does the project worker's dedicated worktree switch to a short branch per small change (proposed), or keep one worktree per open small PR? Needs a check that an open PR whose branch is no longer checked out still shows on Home.
+10. ~~Short branch per small change in the worker's worktree, or one worktree per open small PR?~~ **Decided** (2026-12-07): a short branch per change, one at a time, in the worker's worktree (`pr` mode in real projects, and pseudo projects as before). Left for H2: check that a PR whose branch is no longer checked out keeps its row; the fallback is a short-lived worktree per open small PR.
