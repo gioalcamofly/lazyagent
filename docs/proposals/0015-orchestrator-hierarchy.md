@@ -1,6 +1,6 @@
 # 0015. Orchestrator hierarchy: main, project and part-of-project orchestrators
 
-- **Status:** Proposed (2026-12-07; revised the same day to weigh other ways of dividing the orchestrators, again to record the owner's decision that orchestrators never edit the repo: see "Orchestrators never edit the repo" and "Decided by the owner", and once more for the owner's per-project choice between direct commits and PRs for small changes: see "Commit or PR: the owner's mode per project"). Design only: no product code in this round. Two independent choices for the owner before phase H1: the **division axis** (by project, by role, a mix…; recommended: projects + up to two service orchestrators) and the **architecture** (A sessions, B folder + subagents, or the recommended hybrid).
+- **Status:** Proposed (2026-12-07), revised five times the same day. The owner has decided the whole design (see "Decided by the owner"): divide by project (D1) with a smarter engine auto-delegation for mechanical fixes and no service orchestrators; the hybrid architecture; orchestrators never edit the repo; one long-lived worker per project. Open: which sidebar layout (see "Sidebar layout: six alternatives") and two checks for phase H2. Design only: no product code in this round.
 - **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
 
 ## Problem
@@ -105,7 +105,7 @@ The table stays code (`AWAY_ACTIONS`, `PRESENT_ACTIONS`, `NEVER_ALONE`); each le
 | move items | anywhere | within its subtree | within its subtree (between its own worktrees: rarely useful) |
 | retire orchestrator | projects (propose) | its parts | — |
 | merge a task PR into its **own** project base branch | — | **propose** (config may allow) | **propose** |
-| edit files in the repo (any worktree, any branch, docs and config included) | never | never | never (services too) |
+| edit files in the repo (any worktree, any branch, docs and config included) | never | never | never |
 | write its own folder files (`PLAN.md`, `NOTES.md`, the user section of `MANDATE.md`) | ✓ | ✓ | ✓ |
 | `NEVER_ALONE` | never | never | never |
 
@@ -115,10 +115,10 @@ The table stays code (`AWAY_ACTIONS`, `PRESENT_ACTIONS`, `NEVER_ALONE`); each le
 
 ### Orchestrators never edit the repo (decided by the owner, 2026-12-07)
 
-- **No orchestrator at any level (main, project, part, service) edits the repo.** Every code change, including docs and config, is made by a worker in a worktree. Orchestrators write only their own folder files (`PLAN.md`, `NOTES.md`, the user section of `MANDATE.md`) and act within their mandate: answers, holds, worktrees, spawns, moves.
+- **No orchestrator at any level (main, project, part) edits the repo.** Every code change, including docs and config, is made by a worker in a worktree. Orchestrators write only their own folder files (`PLAN.md`, `NOTES.md`, the user section of `MANDATE.md`) and act within their mandate: answers, holds, worktrees, spawns, moves.
 - **What enforces it.** The prompt per level and `MANDATE.md` state it; the engine's own methods never edit files for an orchestrator. `--add-dir` gives the session access to the repo but does not make it read-only, and the owner chose **not** to add an Edit/Write deny on the repo: the rule rests on the prompt and the mandate, like the rule against calling `gh` to merge directly (see Risks).
 - **Rejected: a "trivial edits" exception** (an orchestrator may fix a typo in a doc or a config value itself). It breaks the separation exactly in the cases that only seemed trivial: a "small" config change that needs a test, a doc edit on the wrong branch, an uncommitted change in a worktree a worker is using.
-- **What keeps small changes cheap** (both adopted): a **long-lived project worker** for small tasks (next section), and **mechanical fixes to the ci-keeper service** (D3), never to a worker the orchestrator spawns for the purpose.
+- **What keeps small changes cheap** (both adopted): a **long-lived project worker** for small tasks (next section), and **mechanical fixes to the engine's auto-delegation** (see "Mechanical fixes: auto-delegation, not an orchestrator"), never to a worker the orchestrator spawns for the purpose.
 
 ### Small changes: the long-lived project worker (decided by the owner)
 
@@ -128,7 +128,7 @@ Each project orchestrator may keep **one long-lived worker** for small changes, 
 |---|---|---|
 | Worktree | the **integration worktree** (`<repo>-<project-id>` on `base_branch`) | a **dedicated worktree** (`<repo>-<project-id>-worker`) created with the project |
 | A small change lands | per the project's `small_changes` mode (decided by the owner): `commit` = a commit on the base branch, reviewed in the project's final PR; `pr` = a short branch off base and a PR into base (see below) | on a short branch cut from the default branch in that worktree, one at a time, with its own PR (unchanged) |
-| Also does | base syncs and base merges that need judgement (mechanical ones go to ci-keeper) | — |
+| Also does | base syncs and base merges (auto-delegation sends the mechanical ones to it, as the integration worktree's owner agent) | — |
 
 - **How it gets work**: the project orchestrator sends it a small task with `SendMessage` (or `send_agent_input` for providers without it). Its finished turn is held for the orchestrator, as any spawned worker's is today (`spawned_by`, holder `orch:<id>`).
 - **Caps**: it counts as **one running agent** in the project's share (`[hierarchy.shares] max_concurrent_agents`) and one spawn when it starts, not one per task. The orchestrator may stop it when it has been idle for a long time; the next small task restores it.
@@ -144,7 +144,7 @@ In a real project the long-lived worker stays on the project base branch, in the
 - **Per-task override**: the owner, or the orchestrator relaying the owner's instruction for that task ("this one as a PR"), can override the mode for a single task. The orchestrator writes the override and who asked for it in the task's line in `PLAN.md`.
 - **Never the orchestrator's call**: the orchestrator never switches the mode or overrides it on its own. If it thinks a change deserves a PR in `commit` mode, it asks the owner (a brief), and it may hold the task meanwhile.
 - **`pr` mode, without clashing with base merges**: the integration worktree has one worker, and that worker does one thing at a time, so base merges and small changes are serialized by construction:
-  1. From an up-to-date base, the worker cuts a short branch (`<base>--<slug>`), commits and pushes it, opens a PR into the base branch, and checks base out again before it takes anything else (a base merge, ci-keeper's fix, the next small task).
+  1. From an up-to-date base, the worker cuts a short branch (`<base>--<slug>`), commits and pushes it, opens a PR into the base branch, and checks base out again before it takes anything else (a base merge, an auto-delegated fix, the next small task).
   2. Review fixes: the worker checks the short branch out again, pushes the fix, and goes back to base.
   3. Merging the PR into base follows the mandate (propose by default, open question 3); after the merge the worker pulls base and deletes the short branch.
   4. A small change that must not wait on review is a reason for the owner to override to `commit`, never for the worker to decide.
@@ -205,8 +205,6 @@ Effects of a move (one engine method, atomic, logged on both timelines and both 
 enabled = false              # off: today's single orchestrator, byte-identical
 max_projects = 6
 max_parts_per_project = 2
-max_services = 2             # cross-cutting service orchestrators (D3); 0 turns them off
-services = []                # e.g. ["ci-keeper", "verifier"]
 projects_dir = ""            # default: the engine's state dir
 escalate_via_main = true
 escalate_after_min = { part = 5, project = 10, main = 10 }
@@ -285,27 +283,14 @@ Variant **D2b, by inbox type** (one orchestrator per Home item kind: briefs, CI,
 - **Cons**: no orchestrator knows a project end to end; context per role grows with the number of projects; hand-offs between roles are where multi-agent systems lose information; the user still talks to many agents about one project.
 - **Cost in lazyagent**: M. Routing by item kind already exists (auto-delegation by kind, `[inbox] auto_delegate`); ownership per item would be replaced by a stage.
 
-### D3. Mix: projects + a few cross-cutting service orchestrators
+### D3. Mix: projects + cross-cutting service orchestrators (weighed, then dropped)
 
-D1 for ownership (projects own items, the user talks to projects), plus **at most two service orchestrators** at level 1, beside the projects, that **own nothing**: they take time-boxed jobs on any item and hand the item back to its owner.
+D1 for ownership plus up to two **service orchestrators** at level 1 that own nothing and take mechanical jobs on any item (`ci-keeper` for red CI, conflicts and base sync; `verifier` for finished work), returning what they cannot fix to the owner orchestrator. Rev 2 recommended it and the owner first accepted it.
 
-```
-◆ main
-  ■ billing (epic)        ▪ billing.api
-  ■ bugs  (pseudo)
-  ■ misc  (pseudo)
-  ⚙ ci-keeper    serving billing › api-refunds (red CI) · 1 queued
-  ⚙ verifier     verifying bugs › fix-login-ttl
-```
+**Owner change (rev 5): no service orchestrators for now.** Everything `ci-keeper` would do is deterministic engine logic that auto-delegation already does or can do; a standing LLM session would add only a context, a sidebar row and one more hand-off hop. Verifying finished branches stays with the project orchestrator, which holds its workers' finished turns already. D3 therefore collapses to **D1 plus a smarter auto-delegation** (see "Mechanical fixes: auto-delegation, not an orchestrator"); services stay a future extension behind the bar in "Do service orchestrators make sense?".
 
-- **What services take**: the mechanical, repeatable items that today go to the user or to auto-delegation: red CI (with the skip list), conflict with base, base sync of an integration branch, "agent finished: verify" holds, flaky-check attestations. Never briefs about scope, never merges.
-- **Decided by the owner**: mechanical fixes (red CI, conflicts, base sync) go to `ci-keeper`, **not** to a worker the project orchestrator spawns for them. Like every orchestrator, a service never edits the repo: `ci-keeper` sends the fix to the worker on the item (or spawns one in the item's worktree, under the item owner's share and mandate) and checks the result.
-- **Routing**: by kind first, then ownership: a mechanical item goes to the service (a claim with a TTL, as `Pass to orchestrator` works today; auto-delegation's `target` gains `service:<id>`); the service fixes it or returns it **to the owner orchestrator** (not to the user) with a note. Questions and briefs follow the owner chain as in D1.
-- **Variant D3b, roles inside a project**: a project's parts are roles (a planner part, a verifier part) instead of areas. Same mechanism one level down; useful only for big projects, so it is a per-project choice, not the default.
-- **Fit**: G1 ✓ (the user still talks to projects; services report to owners, not to the user), G2 ✓ (services are level 1, create nothing), G3 ✓ (`max_services = 2`, their own spawn share), G4 ✓ (services own nothing, so nothing to move), G5 ✓✓ (services on the lowest tier that works), G6 ✓.
-- **Pros**: keeps D1's project context and adds D2's consistency and cheap models exactly where the work is mechanical; builds on what the engine already does (claims, auto-delegation by kind, holds for verification); removes repeated mechanical prompts from every project orchestrator.
-- **Cons**: a second routing dimension (kind before owner) to explain on Why?; a service acting on a project's branch must respect that project's mandate (the engine checks the item owner's mandate, not the service's); one more thing in the sidebar.
-- **Cost in lazyagent**: D1 + S/M (a service is an orchestrator record with `kind: service`, no ownership, a kind filter; claims and auto-delegation already carry the rest).
+- **What survives from D3**: the routing idea (mechanical items by kind first, then the owner) and "return to the owner orchestrator, not the user", both now inside auto-delegation. **Variant D3b** (roles inside one big project: a planner part, a verifier part) stays possible as a per-project choice of parts.
+- **Cost in lazyagent**: D1 + S (auto-delegation changes only; no new record kind).
 
 ### D4. By lifecycle stage (a pipeline)
 
@@ -372,26 +357,57 @@ An orchestrator and its team are formed for one goal and dissolved when it is do
 
 | | G1 few to talk to | G2 ≤3 levels | G3 limits | G4 moving | G5 model choice | G6 real + pseudo | Engine cost | Verdict |
 |---|---|---|---|---|---|---|---|---|
-| D1 project | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | L | base |
+| D1 project | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | L | base of the decision |
 | D2 role / D2b inbox type | ~ | ✓ | ~ | ✗ | ✓✓ | ✗ | M | no, as the main axis |
-| **D3 projects + services** | ✓ | ✓ | ✓ | ✓ | ✓✓ | ✓ | L + S/M | **recommended** |
+| D1 + smarter auto-delegation (D3 collapsed) | ✓ | ✓ | ✓ | ✓ | ✓✓ | ✓ | L + S | **decided** |
+| D3 projects + service orchestrators | ✓ | ✓ | ✓ | ✓ | ✓✓ | ✓ | L + S/M | dropped (rev 5): no service clears the bar |
 | D4 lifecycle | ~ | ✓ | ~ | ✗ | ✓ | ✗ | M | no |
 | D5 codebase area | ✗ top / ✓ parts | ✓ | ✓ | ~ | ~ | ✗ top | M / none | as the part split |
 | D6 pool + dispatcher | ✓✓ | ✓ | ✓ | ~ | ✓ | ✗ | S | today; does not solve the problem |
 | D7 market | ✗ | ✓ | ~ | ✗ | ~ | ✗ | L | rejected |
 | D8 dynamic teams | — | ✓ | ✓ | ✓ | ✓ | ✓ | none | as the lifetime of parts |
 
-### Recommendation on the division axis
+### Recommendation on the division axis (decided by the owner)
 
-**D3: divide by project, plus up to two cross-cutting service orchestrators; split projects into parts by area or sub-goal; parts are dynamic.**
+**D1 + a smarter auto-delegation: divide by project; split projects into parts by area or sub-goal; parts are dynamic; no service orchestrators.**
 
-- Level 1 holds **project** orchestrators (real and pseudo, ≤ 6) and **service** orchestrators (≤ 2, default none until enabled: start with `ci-keeper`, then `verifier`).
-- Services own nothing, take mechanical items by kind through time-boxed claims, act under the **item owner's** mandate, and return what they cannot fix to the owner orchestrator. Mechanical fixes go to `ci-keeper`, not to workers the project orchestrator spawns (decided).
-- Each project keeps one long-lived worker for small changes (decided); no orchestrator edits the repo (decided).
+- Level 1 holds **project** orchestrators only (real and pseudo, ≤ 6).
+- Mechanical fixes (red CI, conflicts, base sync) go to the engine's **auto-delegation**, upgraded so that it serves the hierarchy (next section). What it cannot fix goes to the item's owner orchestrator, not to the user.
+- Each project keeps one long-lived worker for small changes; no orchestrator edits the repo.
 - Parts are created per sub-goal or area and retired when their items merge (D5 + D8 inside D1).
-- The architecture axis is unchanged: A for main, projects and services; the project folder for all; parts as sessions with an opt-in subagent mode.
+- The architecture axis is unchanged: A for main and projects; the project folder for all; parts as sessions with an opt-in subagent mode.
 
-This changes the earlier recommendation only by adding services and the part policy; phases gain one step (H5b services) after Home grouping, because services are only worth it once several projects run.
+### Mechanical fixes: auto-delegation, not an orchestrator (decided by the owner)
+
+Auto-delegation (`engine/autodelegate.py`, `[inbox] auto_delegate`) already sends a fixed brief to a branch's owner agent for `conflict_with_base`, `agent_dead` and `ci_red`, with a skip list, at most two attempts per condition, a daily cap, and a final engine brief when it gives up. With no model deciding. The upgrade:
+
+| Change | Today | With the hierarchy |
+|---|---|---|
+| Skip what is not the agent's to touch (usage finding U1) | acts on any stalled item of a listed kind | also skips parked items, approved PRs and non-draft PRs the owner approved |
+| A refused spawn is not a failure (U2) | a spawn refused by the caps can use up an attempt | not counted; retried when the cap frees |
+| Who gets what it cannot fix | the user (an engine brief in To sit down with) | the item's **owner orchestrator** (a claim with the attempts and the agent's last lines); the user only through that orchestrator's escalation |
+| Spawns | global caps | the owner project's share and its mandate (model tier, base branch) |
+| Base sync of an integration branch | not a kind | a new kind; its owner agent is the project worker |
+
+### Do service orchestrators make sense? (rev 5 verdict: not now)
+
+A service orchestrator earns a standing session only if it clears **all three**:
+
+1. it needs **LLM judgement**, not rules;
+2. it needs **state or coordination across projects** that no single project orchestrator sees;
+3. it does something **main should not** (main would be too loaded or too slow).
+
+| Candidate | 1 judgement | 2 cross-project | 3 not main | Who does it equally well | Verdict |
+|---|---|---|---|---|---|
+| Mechanical fixes (`ci-keeper`) | ✗ fixed briefs | ✗ per item | — | engine auto-delegation (above) | no |
+| Verifying finished work (`verifier`) | ✓ | ✗ per project | — | the project orchestrator (it holds the finished turns) | no |
+| Shared-resource coordinator (serialize eval suites on a shared DB, a dev stack) | ✗ a queue with priorities | ✓ | — | an **engine slot queue**: named resources in config, `slot_request`/`slot_release`, FIFO with owner priority, TTL, shown on the row | no: a lock, not an agent |
+| Merge / integration coordinator (order merges to the default branch, retarget stacked PRs, a merge train) | partly: the order when projects conflict | ✓ | ✗ rare events | retargeting on merge is a rule (engine); merging to the default branch is `NEVER_ALONE` (the owner); main proposes an order when two projects' PRs collide | no |
+| Intake / triage (route new tracker cards or bugs to a project) | ✓ | ✓ | ✗ a few cards a day | main, which sees every project's brief; plain bugs go to the `bugs` pseudo project | no, while volume is low |
+| Cross-project conflict watch (two projects touch the same files) | ✗ detection is a diff overlap | ✓ | — | an engine fact on both rows, routed to both owners; main decides who yields | no |
+| Cost / usage budgeting across projects | ✗ | ✓ | — | caps and shares (engine) | no |
+
+**None clears the bar today**, so the hierarchy is D1 and service orchestrators stay a future extension: the record kind `service` is not built. The first candidate to revisit is **intake/triage**, if card volume ever makes main slow; it would come back as an optional, off-by-default service with its own row.
 
 ### Prior art (division axes)
 
@@ -416,7 +432,7 @@ Survey 2, 2026-12-07; *unverified* = seen only in search results, not on a fetch
 | Org design | [Team Topologies](https://teamtopologies.com/key-concepts), [Conway's law](https://martinfowler.com/bliki/ConwaysLaw.html) | Stream-aligned teams own a stream end to end; platform teams serve them "as a service"; cognitive load is the limit. D3 is this shape: projects are stream-aligned, services are the platform |
 | Single vs multi | Cognition [Don't build multi-agents](https://cognition.com/blog/dont-build-multi-agents), Anthropic [research system](https://www.anthropic.com/engineering/multi-agent-research-system) | Implicit decisions conflict between parallel builders; "most coding tasks involve fewer truly parallelizable tasks than research" |
 
-Lessons that decide the axis: divide where state is owned (a project, a branch, a file set), not by persona; keep verification a separate gate (the role split with the best support, hence the `verifier` service); pull from a queue rather than auction; keep the standing structure shallow and stable and make only parts dynamic.
+Lessons that decide the axis: divide where state is owned (a project, a branch, a file set), not by persona; keep verification a separate gate (the role split with the best support; here the project orchestrator verifies its workers' finished turns); pull from a queue rather than auction; keep the standing structure shallow and stable and make only parts dynamic.
 
 ## Architecture A vs B
 
@@ -438,7 +454,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 
 ### Recommendation: A for main and projects, B's folder and an opt-in subagent mode for parts
 
-(This is the architecture axis. On the division axis see "How to divide the orchestrators": projects plus up to two service orchestrators, which run as sessions too.)
+(This is the architecture axis. On the division axis see "How to divide the orchestrators": projects, with mechanical fixes in the engine's auto-delegation.)
 
 - **Levels 0-1 as sessions (A)**: the user's stated needs (days-long life, restore, talk to it, move things, a visible group in the sidebar, engine-enforced limits) are exactly what a session gives and a subagent does not.
 - **The project folder from B, in both**: MANDATE/BRIEF/PLAN/NOTES/AGENTS.md, the orchestrator's cwd. This is what keeps each orchestrator's context small and lets a restored one pick up from files, not from a long transcript.
@@ -453,7 +469,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 | store | `hierarchy` (new `engine/hierarchy.py`) | orchestrator records, `owner[key]`, moves log; persisted at once; `subtree(id)`, `chain(key)`, `can_move(by, what, to)`, limits |
 | method / MCP | `orchestrator_create` | `{title, level: project \| part, parent?, kind: project \| pseudo, epic?, base_branch?, model?, mandate?}` → record; user any; orchestrator token: one level down, its own children only; checks `max_projects` / `max_parts_per_project`; creates the folder, renders MANDATE.md, creates the integration worktree for real projects, spawns the session |
 | method / prompt | project worker | `orchestrator_create` starts the long-lived worker (`project_worker = true`): in the integration worktree (real) or a dedicated `<repo>-<id>-worker` worktree (pseudo); manifest marks it `role: project_worker` for the sidebar; counts in the project share |
-| store / config | service orchestrators (D3) | record `kind: service`, level 1, owns nothing, `takes: [ci_red, conflict_with_base, base_sync, verify, attest]`; `[inbox] auto_delegate` target `service:<id>` makes a claim for it; it acts under the **item owner's** mandate and `orchestrator_release {outcome: "returned"}` hands the item to the owner orchestrator, not the user |
+| engine | auto-delegation upgrade | skip parked, approved and owner-approved non-draft PRs (U1); a cap-refused spawn is not an attempt (U2); give-up goes to the owner orchestrator as a claim; spawns use the owner project's share and mandate; new kind: base sync of an integration branch |
 | method / MCP | `orchestrator_list` | the tree with per-node counts (worktrees, running agents, open briefs, ball) |
 | method / MCP | `orchestrator_retire` | `{id, items_to?}`; user, or the parent as a proposal |
 | method / MCP | `hierarchy_move` | `{key \| orch_id, to}`; scope rules above; returns the effects (re-routed briefs, ended holds, base mismatch) |
@@ -504,8 +520,6 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 │ ┃ ┃   fix-csv-export          …  —          │
 │ ┃ ▸ ■ misc     pseudo           3 wt ⚑0   │
 │ ┃   (main) chore-deps          #46  ✔  —    │  ← items owned by main
-│ ┃ ⚙ ci-keeper  service   serving 1 · 1 queued│  ← D3 service: owns nothing
-│ ┃ ⚙ verifier   service   idle               │
 │ + New project…                               │
 └──────────────────────────────────────────────┘
 ```
@@ -516,6 +530,21 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 - **Ball per group**: the node's dot is the most urgent ball in its subtree; `⚑n` counts items in the user's inbox from that subtree.
 - An orchestrator row selects its terminal, as main's does today.
 - Keys: `←/→` collapse/expand, `m` move, `N` new project (or part when a project is selected).
+
+### Sidebar layout: six alternatives (open)
+
+The Spanish page has six working HTML mocks of the sidebar on one dataset (main; two real projects, one with a part; the `bugs` and `misc` pseudo projects; workers running, waiting for the user, red CI and done; one long-lived project worker; an auto-delegated fix), with shared switches for density (compact / comfortable) and status style (text / icons / mixed).
+
+| Mock | Idea | egui 0.37 | TUI (Textual) |
+|---|---|---|---|
+| 1. Tree with guide lines | indented tree, collapsible groups, counts when collapsed, keyboard (↑ ↓ ← →) | direct: `CollapsingState::show_header`, guide lines with `painter().line_segment`, the sidebar's existing `key_pressed` navigation | direct: `Tree` has guides, folding, keys |
+| 2. Sticky sections | sections by level with headers that stay on top while scrolling | partly: `ScrollArea` has no sticky headers (CSS `position: sticky`); draw the current header in a strip above the scroll area | partly: `Collapsible`, no sticky headers |
+| 3. Colour band per project | a stable hue per project: accent bar on its block, tint carried into its rows, parts lighter | direct: `painter().rect_filled` bars, `Frame` fill mixed with `Color32::lerp` (CSS `color-mix()` does not carry over) | direct: `border-left` and a faint background in Textual CSS |
+| 4. Cards per orchestrator | one card per orchestrator, actions revealed on hover or focus | direct: `Frame` with corner radius, stroke, shadow; `hovered()`/`has_focus()` with `animate_bool` | possible but costly in lines; actions by key |
+| 5. Project switcher + breadcrumb | a segmented control picks the project, a breadcrumb shows the level, the list shows one project | direct: `selectable_label` segments, a `ComboBox` when they do not fit | direct: `TabbedContent` |
+| 6. Two panes + drag | orchestrators left, the selected one's items right; drag a worktree to move it (the user and main anywhere, a project within its subtree) | direct: nested `Panel::left`, `dnd_drag_source`/`dnd_drop_zone` | two panes yes, drag no (the `m` dialog) |
+
+Recommended: **1 + 3** (tree with guides and the per-project colour band), with mixed status badges (text where the user must act, icons with a tooltip otherwise), row actions on hover or focus (from 4), drag to move with the `m` dialog as the keyboard path (from 6), and optionally a sticky current-project header (from 2). Compact density by default. Switcher (5) and two panes (6) fit Home or a "this project only" view better than the sidebar.
 
 ### Create an orchestrator
 
@@ -619,7 +648,7 @@ Survey done 2026-12-07 from public docs; items not confirmed on a fetched page a
 | H3 | `hierarchy-h3-sidebar` | desktop sidebar tree, collapse, counts, ball; create dialog | screenshot tests per level, light/dark |
 | H4 | `hierarchy-h4-move` | `hierarchy_move` + dialog + drag; re-route, holds, base mismatch | moving an item moves its open brief; a project cannot move into another project |
 | H5 | `hierarchy-h5-home` | Home: owner column, In flight groups, filter chip, one strip per orchestrator | grouped Home screenshots |
-| H5b | `hierarchy-h5b-services` | service orchestrators (D3): `kind: service`, auto-delegation target `service:<id>`, return to the owner orchestrator; `ci-keeper` first (takes red CI, conflicts and base sync instead of orchestrator-spawned workers), `verifier` second; sidebar ⚙ rows | a red CI on a project's branch reaches ci-keeper, and what it cannot fix reaches the project orchestrator, not the user |
+| H5b | `hierarchy-h5b-autodelegate` | auto-delegation upgrade: U1 skips, U2 (a refused spawn is not an attempt), give-up to the owner orchestrator, the owner's share and mandate, base sync kind | a red CI on a project's branch is fixed by its owner agent; what fails twice reaches the project orchestrator, not the user |
 | H6 | `hierarchy-h6-parts` | part orchestrators (sessions); `part_mode = subagent` as an experiment; TUI indent | a part owns worktrees; a part cannot create an orchestrator |
 | H7 | `hierarchy-h7-providers` | Codex/Gemini model flags and tier lists; Codex as a project orchestrator if its status signal is good enough | — |
 
@@ -647,21 +676,25 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 
 | Date | Decision |
 |---|---|
-| 2026-12-07 | No orchestrator at any level (main, project, part, service) edits the repo. Every code change is made by a worker in a worktree; orchestrators write only their folder files and act within their mandate. No Edit/Write deny on the repo: the rule rests on the prompt and the mandate. |
+| 2026-12-07 | No orchestrator at any level (main, project, part) edits the repo. Every code change is made by a worker in a worktree; orchestrators write only their folder files and act within their mandate. No Edit/Write deny on the repo: the rule rests on the prompt and the mandate. |
 | 2026-12-07 | One long-lived worker per project for small changes, in the integration worktree (real) or a dedicated worktree (pseudo), sent tasks by `SendMessage`; one running agent in the project's share. |
-| 2026-12-07 | Mechanical fixes (red CI, conflicts, base sync) go to the `ci-keeper` service (D3), not to a worker the project orchestrator spawns. |
+| 2026-12-07 | ~~Mechanical fixes go to the `ci-keeper` service.~~ Replaced (rev 5): mechanical fixes (red CI, conflicts, base sync) go to the engine's upgraded auto-delegation, never to a worker the project orchestrator spawns for them; what it cannot fix goes to the owner orchestrator. |
 | 2026-12-07 | Rejected: a "trivial edits" exception for orchestrators (docs, config). |
 | 2026-12-07 | Real projects: the long-lived worker stays on the base branch in the integration worktree. Direct commit or PR for small changes is a per-project mode in MANDATE.md (`small_changes: commit \| pr`), the owner's to set and switch at any time; the owner (or the orchestrator relaying the owner) can override it per task; the orchestrator never changes it on its own. In `pr` mode: a short branch off base, a PR into base, back to base before anything else. Pseudo projects unchanged. |
+| 2026-12-07 | Division axis: D1 (by project) + the auto-delegation upgrade; no service orchestrators (no candidate clears the bar; services stay a future extension). Verifying finished work stays with the project orchestrator. |
+| 2026-12-07 | Architecture: the hybrid (A for main and projects, the project folder for all, parts as sessions with an opt-in subagent mode). |
+| 2026-12-07 | Main stays in the escalation chain (`escalate_via_main = true`), with the switch to skip it. |
+| 2026-12-07 | A project orchestrator never merges into its own base branch alone: it proposes, the owner approves. |
+| 2026-12-07 | Pseudo projects get their own session; `kind: group` (no session) stays a cheap variant. |
+| 2026-12-07 | Project folders live in the engine's state dir; `projects_dir` may point to a private notes repo. |
+| 2026-12-07 | Limits: 6 projects, 2 parts per project; per project 4 agents and 15 spawns a day (global caps still bind). Model ceiling: the CLI default at spawn time; above it is clamped, never refused. |
+| 2026-12-07 | A short branch per small change in the worker's worktree (`pr` mode in real projects; pseudo projects). |
 
 ## Open questions
 
-1. Does main sit in the escalation chain for project content (`escalate_via_main`, default true), or do projects escalate to the user directly?
-2. A or B, or the recommended hybrid (A for levels 0-1, parts as sessions with an opt-in subagent mode)?
-3. May a project orchestrator merge a task PR into its **own** base branch alone (never the default branch)? Default proposed: propose only.
-4. Where do project folders live: the engine's state dir (default, private) or a user-chosen notes repo?
-5. Default part limit (2) and per-project shares (4 agents, 15 spawns/day): right numbers?
-6. Model ceiling: the CLI default at spawn time (proposed), or the orchestrator's own model?
-7. Does a pseudo project need its own orchestrator session, or can "bugs" and "misc" be owned by main with only a sidebar group (cheaper)? Proposed: a session, since the user wants to talk to them, but `kind: group` (no session) is a cheap variant.
-8. Division axis: projects + services (D3, recommended), projects only (D1), or roles (D2)? `ci-keeper` is decided for mechanical fixes; `verifier` second?
-9. Do services return what they cannot fix to the owner orchestrator (proposed) or straight to the user?
-10. ~~Short branch per small change in the worker's worktree, or one worktree per open small PR?~~ **Decided** (2026-12-07): a short branch per change, one at a time, in the worker's worktree (`pr` mode in real projects, and pseudo projects as before). Left for H2: check that a PR whose branch is no longer checked out keeps its row; the fallback is a short-lived worktree per open small PR.
+1. Which sidebar layout (see "Sidebar layout: six alternatives")? Recommended: the tree with guide lines plus the per-project colour band, with text-first badges where the user must act, hover actions and drag to move.
+
+Checks for phase H2 (technical, not owner decisions):
+
+- A PR whose branch is no longer checked out in any worktree keeps its Home row (CI, review, owner). If not, the fallback is a short-lived worktree per open small PR.
+- The per-project shares (4 agents, 15 spawns a day) hold up in real use.
