@@ -47,6 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- An engine restart no longer ends passes and holds silently. A pass to the
+  orchestrator and the orchestrator's, the engine's and a project agent's
+  holds still end with the engine (they are not kept), but the engine now
+  records them on every change, so a crash counts too, and at its next start
+  puts on each item's timeline and note "orchestrator's hold ended: engine
+  restarted" ("agent <id>'s hold …", "pass to orchestrator …"), or "…
+  lapsed while the engine was stopped" when its time had passed. The item
+  falls back to its own line, usually your Round; nothing is held again and
+  nobody is woken. An item whose worktree is gone is dropped quietly
 - Losing and regaining GitHub is visible. The engine logs the recovery at
   warning level too, once, with how long GitHub was down ("GitHub available
   again after 3 min 12 s (N failed attempts)"); before, only the outage was

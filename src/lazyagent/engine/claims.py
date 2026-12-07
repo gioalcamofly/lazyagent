@@ -53,21 +53,35 @@ While a pass or a hold lasts, only what is still the user's stays in the
 user's inbox: tool approvals, and questions and briefs the routing left to
 the user (an automatic hold hides only the items it holds).
 
-Claims and holds live in the engine's memory only: an engine restart ends
-them, and the rows fall back to their own derivation.
+Claims and holds live in the engine's memory: an engine restart ends them,
+and the rows fall back to their own derivation (usually the user's Round).
+The engine does not keep them across a restart, but says that it ended
+them: on every change it records which items are passed or held, by whom,
+the note and ``until`` (:func:`claims_path`, written at once, so a crash
+counts too). At the next start, each recorded pass or hold gets a timeline
+step (actor ``engine``) and the row's note, as a release's note shows:
+"orchestrator's hold ended: engine restarted" ("orchestrator: hold ended:
+engine restarted" on the row), "agent <id>'s hold …", "pass to orchestrator
+…"; or "… lapsed while the engine was stopped" when its ``until`` had
+passed. One whose worktree is gone is dropped quietly. Nothing is held
+again and nobody is woken; then the record is cleared.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine.actionables import Item, Kind, Snapshot, register_kind
+from lazyagent.engine.notes import _atomic_write
 from lazyagent.engine.orchestrator import AWAY_ACTIONS, NEVER_ALONE  # noqa: F401
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
+from lazyagent.engine.runtime import repo_digest, state_dir
 from lazyagent.engine.status import _IDLE, clip_words
 
 if TYPE_CHECKING:
@@ -104,6 +118,11 @@ NOTHING_TO_RELEASE = "nothing_to_release"
 # The never-alone list stays out (engine/orchestrator.py).
 ALLOWED = (*AWAY_ACTIONS, "mark")
 NOTE_CHARS = 200
+
+# The record of passes and holds an engine restart reports (version).
+RECORD_VERSION = 1
+# The release outcome a restart leaves on the row (overlay.released).
+RESTART_OUTCOME = "ended"
 
 DELEGATION = register_kind(Kind("delegation", "round", "Back from the orchestrator", 5))
 
@@ -244,6 +263,22 @@ def wake_text(claim: Claim) -> str:
     )
 
 
+def claims_path(repo_root: str) -> Path:
+    return state_dir() / "claims" / f"{repo_digest(repo_root)}.json"
+
+
+def restart_texts(record: dict[str, Any], lapsed: bool) -> tuple[str, str]:
+    """``(timeline step, row note)`` for a recorded pass or hold an engine
+    restart ended."""
+    what = "pass" if record.get("kind") == "pass" else "hold"
+    if what == "pass":
+        subject = "pass to orchestrator"
+    else:
+        subject = f"{holder_name(record.get('holder') or HOLDER)}'s hold"
+    how = "lapsed while the engine was stopped" if lapsed else "ended: engine restarted"
+    return f"{subject} {how}", f"{what} {how}"
+
+
 class Claims:
     """The engine's claims; see the module docstring."""
 
@@ -259,6 +294,9 @@ class Claims:
         self._wakes: list[_Wake] = []
         # Whom a wake is being typed to now (None: the orchestrator).
         self._waking: set[tuple[str, str] | None] = set()
+        # The record an engine restart reports (claims_path); None: none.
+        self._path: Path | None = None
+        self._recorded: str | None = None
         engine.actionables.add_detector(self.items)
         engine.actionables.on_dismiss.append(self._dismissed)
 
@@ -568,6 +606,79 @@ class Claims:
 
     def _changed(self) -> None:
         self._engine.status.mark_dirty()
+        self.record()
+
+    # --- Across a restart ---
+
+    def _records(self) -> list[dict[str, Any]]:
+        out = []
+        for claim in (*self.active.values(), *self.holds.values()):
+            entry: dict[str, Any] = {
+                "key": claim.key, "kind": claim.kind, "holder": claim.holder,
+                "note": claim.note, "until": claim.until,
+                "worktree_path": claim.worktree_path,
+            }
+            if claim.holder_path:
+                entry["holder_path"] = claim.holder_path
+            out.append(entry)
+        return sorted(out, key=lambda e: (e["key"], e["kind"]))
+
+    def record(self) -> None:
+        """Write which items are passed or held now (only when it changed),
+        at once: an engine that crashes still reports them at its next
+        start."""
+        if self._path is None:
+            return
+        text = json.dumps({"version": RECORD_VERSION, "claims": self._records()},
+                          indent=1, sort_keys=True)
+        if text == self._recorded:
+            return
+        try:
+            self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _atomic_write(self._path, text.encode())
+            self._recorded = text
+        except OSError as e:
+            log.warning("could not record passes and holds in %s: %s", self._path, e)
+
+    def open(self, path: Path | str) -> None:
+        """Keep the record in ``path``: report what the last engine passed
+        or held and this one does not (it ended with that engine), then
+        record what this one holds. Open it after the overlay."""
+        self._path = Path(path)
+        try:
+            data = json.loads(self._path.read_text())
+        except FileNotFoundError:
+            data = None
+        except (OSError, ValueError) as e:
+            log.warning("could not read passes and holds from %s: %s", self._path, e)
+            data = None
+        records = data.get("claims") if isinstance(data, dict) \
+            and data.get("version") == RECORD_VERSION else None
+        if isinstance(records, list):
+            self._report_restart([r for r in records if isinstance(r, dict)])
+        self.record()
+
+    def _report_restart(self, records: list[dict[str, Any]]) -> None:
+        now = self.clock()
+        paths = self._paths()
+        overlay = self._engine.overlay
+        for record in records:
+            key = record.get("key")
+            if not isinstance(key, str) or key in self.active or key in self.holds:
+                continue
+            path = record.get("worktree_path")
+            if path is not None and path not in paths:
+                # Its worktree went: nothing to say, as while it ran.
+                continue
+            until = record.get("until")
+            lapsed = isinstance(until, (int, float)) and until <= now
+            step, note = restart_texts(record, lapsed)
+            holder = record.get("holder") if isinstance(record.get("holder"), str) \
+                else HOLDER
+            overlay.add(key, "delegate", "engine", step)
+            overlay.release(key, RESTART_OUTCOME, note, now, by=holder)
+            log.info("%s: %s", key, step)
+        self._engine.status.mark_dirty()
 
     # --- On each status pass ---
 
@@ -613,7 +724,7 @@ class Claims:
         text = hold_wake_text(claim, f"{gone}, which held it ({claim.note}), is gone")
         self._wakes.append(_Wake(claim.key, text, now))
         self._engine.events.emit(HOLD_CREATED, {"hold": claim.to_dict()})
-        self._engine.status.mark_dirty()
+        self._changed()
 
     def _paths(self) -> set[str]:
         """The worktrees there now (the main checkout among them)."""
@@ -622,7 +733,7 @@ class Claims:
     def _drop(self, key: str, table: dict[str, Claim]) -> None:
         del table[key]
         self._wakes = [w for w in self._wakes if w.key != key]
-        self._engine.status.mark_dirty()
+        self._changed()
 
     def _lapse(self, key: str, reason: str, now: float,
                table: dict[str, Claim] | None = None) -> None:
@@ -634,7 +745,7 @@ class Claims:
         self._engine.events.emit(
             CLAIM_LAPSED, {"key": key, "reason": reason, "claim": claim.to_dict()}
         )
-        self._engine.status.mark_dirty()
+        self._changed()
 
     def _idle(self, target: tuple[str, str] | None) -> bool:
         """Whether the orchestrator (None) or the agent ``target`` is between
