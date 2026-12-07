@@ -2205,13 +2205,13 @@ class EngineMethods:
 
 
 def _model_result(info: Any) -> dict[str, Any]:
-    """What a spawned agent runs on: ``model``, and ``clamped_from`` /
-    ``model_note`` when set (agent_models.ModelChoice)."""
-    out: dict[str, Any] = {"model": info.model or "default"}
-    if info.clamped_from:
-        out["clamped_from"] = info.clamped_from
-    if info.model_note:
-        out["model_note"] = info.model_note
+    """What a spawned agent runs on: ``model`` (absent: the CLI's
+    default), and ``clamped_from`` / ``model_note`` when set (agent_models.ModelChoice)."""
+    out: dict[str, Any] = {}
+    for name in ("model", "clamped_from", "model_note"):
+        value = getattr(info, name, None)
+        if value:
+            out[name] = value
     return out
 
 

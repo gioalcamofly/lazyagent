@@ -930,7 +930,8 @@ class Engine:
             info = self.get_agent(key, aid)
             if info is not None:
                 entry["permission_mode"] = info.permission_mode
-                entry["model"] = info.model or MODEL_DEFAULT
+                if info.model:
+                    entry["model"] = info.model
             if v1 and info is not None:
                 entry["session_id"] = info.session_id
                 entry["kind"] = info.kind
@@ -949,8 +950,8 @@ class Engine:
                             "session_id": info.session_id,
                             "kind": info.kind,
                             "permission_mode": info.permission_mode,
-                            "model": info.model or MODEL_DEFAULT,
                         }
+                        | ({"model": info.model} if info.model else {})
                     )
         return result
 

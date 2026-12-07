@@ -42,7 +42,15 @@ class AgentInfo:
     model_note: str | None = None
 
     def to_dict(self) -> dict[str, str]:
-        return asdict(self)
+        # The model fields only when set: absent is the CLI's default.
+        return {
+            k: v
+            for k, v in asdict(self).items()
+            if v is not None or k not in _OPTIONAL_MODEL_FIELDS
+        }
+
+
+_OPTIONAL_MODEL_FIELDS = frozenset({"model", "clamped_from", "model_note"})
 
 
 @dataclass(frozen=True)

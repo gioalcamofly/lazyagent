@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Model per agent: `spawn_agent` takes a `model`, an alias of the
+  provider's ordered `[agents.models]` tier list (Claude: `haiku`, `sonnet`,
+  `opus`), started as `claude --model <alias>`. Capped at `[agents]
+  model_ceiling` ("default": the CLI's own default at spawn time): above it
+  the model is clamped down and the result says so (`clamped_from`); an
+  unknown alias is an error. The model is recorded in the restore manifest
+  and shown in `list_agents` and `status_list` rows
 - `lazyagent prompts install|status|uninstall|diff`: lazyagent's guidance in
   your agent CLIs' prompts (a generated `lazyagent` skill and a short pointer
   in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md`;

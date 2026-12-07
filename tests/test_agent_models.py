@@ -172,7 +172,7 @@ async def test_no_model_leaves_the_command_unchanged(engine):  # noqa: F811
     feat = engine.feat
     plain = await mcp_server.spawn_agent(feat)
     named = await mcp_server.spawn_agent(feat, model="default")
-    assert plain["model"] == named["model"] == "default"
+    assert "model" not in plain and "model" not in named
     for agent_id in (plain["agent_id"], named["agent_id"]):
         assert _model_flag(engine, feat, agent_id) is None
 

@@ -38,7 +38,7 @@
         "session_id": {"type": "string", "description": "v1"},
         "kind": {"enum": ["agent", "orchestrator"], "description": "v1"},
         "permission_mode": {"$ref": "#/$defs/permission_mode", "description": "The mode it was spawned in."},
-        "model": {"type": "string", "description": "The model alias it was started with ([agents.models]); default: the CLI's own default."},
+        "model": {"type": "string", "description": "The model alias it was started with ([agents.models]); absent: the CLI's own default."},
         "size": {
           "type": "object",
           "description": "v1: current PTY size",
@@ -144,7 +144,7 @@
         "status": {"const": "spawned"},
         "cursor": {"type": "integer", "minimum": 0, "description": "list_events cursor taken before the spawn."},
         "session_id": {"type": "string", "description": "v1"},
-        "model": {"type": "string", "description": "The alias it runs on; default: the CLI's own default."},
+        "model": {"type": "string", "description": "The alias it runs on; absent: the CLI's own default."},
         "clamped_from": {"type": "string", "description": "The alias asked for, when it was above [agents] model_ceiling and was clamped down to model."},
         "model_note": {"type": "string", "description": "Set when the ceiling could not be resolved to a tier: the model was not clamped."}
       }
@@ -858,7 +858,7 @@
             "properties": {
               "id": {"type": "string"},
               "status": {"type": "string", "description": "An agent status, or starting."},
-              "model": {"type": "string", "description": "The model alias it was started with; default: the CLI's own default."},
+              "model": {"type": "string", "description": "The model alias it was started with; absent: the CLI's own default."},
               "since": {"type": "number", "description": "When it took this status (Unix time)."},
               "spawned_by": {"type": "string", "description": "orchestrator for the orchestrator's workers (its token at spawn_agent), agent:<id> for an agent's (its token; that agent's worktree is kept with it); absent when not recorded."}
             }

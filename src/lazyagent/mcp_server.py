@@ -319,7 +319,7 @@ async def spawn_agent(
         Object with worktree_path, agent_id, status, and ``cursor`` (event
         cursor taken before the spawn; pass it as ``since`` to list_events
         to see every status change of the new agent), and ``model`` (the
-        alias it runs on, "default" for the CLI's), plus ``clamped_from``
+        alias it runs on; absent: the CLI's default), plus ``clamped_from``
         (the alias asked for) when it was clamped to the ceiling and
         ``model_note`` when the ceiling could not be resolved (not clamped).
     """

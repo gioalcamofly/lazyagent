@@ -510,8 +510,8 @@ def build_row(
         if facts.actionables
         else None,
         "agents": [
-            {"id": a.agent_id, "status": a.status, "since": a.since,
-             "model": a.model or "default"}
+            {"id": a.agent_id, "status": a.status, "since": a.since}
+            | ({"model": a.model} if a.model else {})
             | ({"spawned_by": facts.spawned_by[a.agent_id]}
                if a.agent_id in facts.spawned_by else {})
             for a in facts.agents
