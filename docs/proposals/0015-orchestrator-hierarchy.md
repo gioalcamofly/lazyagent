@@ -1,6 +1,6 @@
 # 0015. Orchestrator hierarchy: main, project and part-of-project orchestrators
 
-- **Status:** Proposed (2026-12-07), revised five times the same day. The owner has decided the whole design (see "Decided by the owner"): divide by project (D1) with a smarter engine auto-delegation for mechanical fixes and no service orchestrators; the hybrid architecture; orchestrators never edit the repo; one long-lived worker per project. Open: which sidebar layout (see "Sidebar layout: six alternatives") and two checks for phase H2. Design only: no product code in this round.
+- **Status:** Proposed (2026-12-07), revised five times the same day. The owner has decided the whole design (see "Decided by the owner"): divide by project (D1) with a smarter engine auto-delegation for mechanical fixes and no service orchestrators; the hybrid architecture; orchestrators never edit the repo; one long-lived worker per project. The sidebar layout is decided too (cards, compact, icons). Open: the Home layout (see "Home layout: six alternatives") and two checks for phase H2. Design only: no product code in this round.
 - **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
 
 ## Problem
@@ -531,7 +531,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 - An orchestrator row selects its terminal, as main's does today.
 - Keys: `←/→` collapse/expand, `m` move, `N` new project (or part when a project is selected).
 
-### Sidebar layout: six alternatives (open)
+### Sidebar layout: six alternatives (decided: cards)
 
 The Spanish page has six working HTML mocks of the sidebar on one dataset (main; two real projects, one with a part; the `bugs` and `misc` pseudo projects; workers running, waiting for the user, red CI and done; one long-lived project worker; an auto-delegated fix), with shared switches for density (compact / comfortable) and status style (text / icons / mixed).
 
@@ -544,7 +544,45 @@ The Spanish page has six working HTML mocks of the sidebar on one dataset (main;
 | 5. Project switcher + breadcrumb | a segmented control picks the project, a breadcrumb shows the level, the list shows one project | direct: `selectable_label` segments, a `ComboBox` when they do not fit | direct: `TabbedContent` |
 | 6. Two panes + drag | orchestrators left, the selected one's items right; drag a worktree to move it (the user and main anywhere, a project within its subtree) | direct: nested `Panel::left`, `dnd_drag_source`/`dnd_drop_zone` | two panes yes, drag no (the `m` dialog) |
 
-Recommended: **1 + 3** (tree with guides and the per-project colour band), with mixed status badges (text where the user must act, icons with a tooltip otherwise), row actions on hover or focus (from 4), drag to move with the `m` dialog as the keyboard path (from 6), and optionally a sticky current-project header (from 2). Compact density by default. Switcher (5) and two panes (6) fit Home or a "this project only" view better than the sidebar.
+Earlier recommendation: 1 + 3 (tree with guides and the per-project colour band), with mixed badges, hover actions, drag to move and an optional sticky header.
+
+**Decided by the owner (2026-12-07): mock 4, cards, compact density, icon badges.** Kept from the earlier recommendation on top of cards:
+- the stable per-project colour (the card's top band, and its rows on Home);
+- row and card actions on hover or focus, plus the context menu;
+- drag a worktree onto another card to move it (the user and main anywhere, a project within its subtree), with the `m` dialog as the keyboard path;
+- keyboard navigation (Tab between cards, ↑ ↓ between rows).
+
+Dropped: the tree's guide lines and indentation, the mixed text-and-icon badges (icons only, with the text in the tooltip), the sticky header, the switcher and the two panes. To keep the height in check, each card folds to its header with its counts.
+
+### Home layout: six alternatives (open)
+
+The Spanish page has six working mocks of Home in the sidebar's language (compact cards, icons), on one dataset:
+- a brief waiting for the owner and a tool approval;
+- a red CI escalated by its project, and a conflict;
+- an item held by an orchestrator, and a parked item;
+- a draft PR waiting for the owner's review, and a QA-pending item;
+- the project worker and other in-flight work.
+
+Every mock keeps what Home shows today (grounded in `home.rs` and `home_view/grid.rs`):
+- the line leads with the action (the verb) for inbox items, and with who has it for items in flight;
+- the Now / Round / To sit down with levels;
+- the ball and the fact with its age;
+- briefs with their options and the recommendation, and approvals;
+- red CI and conflicts;
+- holds ("orchestrator · note · N left");
+- parked and done groups, folded;
+- In flight grouped by project.
+
+| Mock | Idea | egui 0.37 | TUI |
+|---|---|---|---|
+| 1. Cards by zone | today's zones as compact cards: project colour, verb first, PR/CI/agent icons, actions on hover, opens in place | direct: `Frame` per line, `painter().rect_filled` band, `item_details` reused | yes, 2-3 rows per card |
+| 2. Cards by project | one card per project as in the sidebar, needs-you first, with a strip of urgent items on top | direct: the sidebar card, `group_by_project` | yes |
+| 3. Kanban by ball | columns you / agent / others / stalled-parked / done | direct: `ui.columns(5, …)`; no drag (the engine derives the ball) | hard: too narrow |
+| 4. Focus mode | one inbox card at a time with keyboard triage (← → a d z 1 2) | direct: `CentralPanel` + `key_pressed` | very good |
+| 5. Table + card on open | today's grid with icons; a row opens as a card | what exists (`grid::row`, `item_details`) | yes, `DataTable` |
+| 6. List + detail | compact card list on the left; the selected card's brief, CI, timeline and actions on the right | direct: resizable `Panel::right` | yes, two panes |
+
+Recommended: **1** as Home, with **4** as a shortcut (`f`) to empty the inbox from the keyboard, and **6**'s detail pane only when the window is wide (otherwise the card opens in place). The sidebar already gives the per-project view (2), and kanban (3) needs width Home does not have.
 
 ### Create an orchestrator
 
@@ -689,10 +727,11 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 | 2026-12-07 | Project folders live in the engine's state dir; `projects_dir` may point to a private notes repo. |
 | 2026-12-07 | Limits: 6 projects, 2 parts per project; per project 4 agents and 15 spawns a day (global caps still bind). Model ceiling: the CLI default at spawn time; above it is clamped, never refused. |
 | 2026-12-07 | A short branch per small change in the worker's worktree (`pr` mode in real projects; pseudo projects). |
+| 2026-12-07 | Sidebar: cards (mock 4), compact density, icon badges; kept on top: project colour, hover/focus actions, drag to move with `m` as the keyboard path, keyboard navigation. |
 
 ## Open questions
 
-1. Which sidebar layout (see "Sidebar layout: six alternatives")? Recommended: the tree with guide lines plus the per-project colour band, with text-first badges where the user must act, hover actions and drag to move.
+1. Which Home layout (see "Home layout: six alternatives")? Recommended: cards by zone (1), with focus mode (4) as a shortcut and a detail pane (6) on wide windows.
 
 Checks for phase H2 (technical, not owner decisions):
 
