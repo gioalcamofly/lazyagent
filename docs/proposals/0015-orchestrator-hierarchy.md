@@ -1,6 +1,13 @@
 # 0015. Orchestrator hierarchy: main, project and part-of-project orchestrators
 
-- **Status:** Proposed (2026-12-07), revised five times the same day. The owner has decided the whole design (see "Decided by the owner"): divide by project (D1) with a smarter engine auto-delegation for mechanical fixes and no service orchestrators; the hybrid architecture; orchestrators never edit the repo; one long-lived worker per project. The sidebar layout is decided too (cards, compact, icons). Open: the Home layout (see "Home layout: six alternatives") and two checks for phase H2. Design only: no product code in this round.
+- **Status:** Accepted (owner, 2026-12-07). Every design question is decided (see "Decided by the owner"):
+  - divide by project (D1), with an upgraded engine auto-delegation for mechanical fixes and no service orchestrators;
+  - the hybrid architecture;
+  - orchestrators never edit the repo, and each project keeps one long-lived worker;
+  - a card sidebar;
+  - Home as cards by zone, with focus mode and a detail pane.
+
+  Two technical checks remain for phase H2. Design only: no product code in this round.
 - **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
 
 ## Problem
@@ -27,7 +34,7 @@
 7. **Model choice per spawn**, capped at the model in use at that moment (the ceiling). Claude first; Codex and Gemini follow.
 8. **Lifetime**: a project orchestrator lives for days and survives engine restarts and reboots (restore), tied to its epic when there is one.
 9. **The user talks to orchestrators**, not workers, except when they choose to.
-10. **Desktop first**: the sidebar shows the tree, and Home groups and routes by orchestrator.
+10. **Desktop first**: the sidebar shows the hierarchy (a card per orchestrator), and Home groups and routes by orchestrator.
 
 ## Non-goals
 
@@ -146,7 +153,7 @@ In a real project the long-lived worker stays on the project base branch, in the
 - **`pr` mode, without clashing with base merges**: the integration worktree has one worker, and that worker does one thing at a time, so base merges and small changes are serialized by construction:
   1. From an up-to-date base, the worker cuts a short branch (`<base>--<slug>`), commits and pushes it, opens a PR into the base branch, and checks base out again before it takes anything else (a base merge, an auto-delegated fix, the next small task).
   2. Review fixes: the worker checks the short branch out again, pushes the fix, and goes back to base.
-  3. Merging the PR into base follows the mandate (propose by default, open question 3); after the merge the worker pulls base and deletes the short branch.
+  3. Merging the PR into base follows the mandate (the project orchestrator proposes, the owner approves: decided); after the merge the worker pulls base and deletes the short branch.
   4. A small change that must not wait on review is a reason for the owner to override to `commit`, never for the worker to decide.
 - **Home item lifecycle (kept light)**: work items are keyed by branch. While the worker is on the short branch, that branch is the integration worktree's row; once it returns to base, the row is base again and the short branch's PR is followed as a PR without a worktree (as review requests no worktree holds are today), until it merges or closes. H2 must check that such a PR row keeps its CI, review and the project's ownership; if not, the fallback is one short-lived worktree per open small PR, removed on merge.
 - **Pseudo projects**: unchanged (a short branch off the default branch, one at a time, with its own PR).
@@ -166,7 +173,7 @@ worker brief / question
 - **First responder = owner.** `route()` sends a new brief to the nearest **alive** orchestrator on the owner chain (owner, else its parent, …), not to main. A dead or paused one is skipped (and the timeline says so).
 - **Escalate one hop.** `decision_escalate` hands the brief to the holder's parent with a note and an optional suggestion; main's escalation goes to the user as today. Each hop's window is per level (`escalate_after_min = {part = 5, project = 10, main = 10}`), so the worst case is bounded (25 min) and shown on the row ("billing · looking · 3 min left, then main").
 - **Skip rules** (straight to the user, tagged with the owner path): `reversible: no` (as today), tool-permission approvals (never routed, as today), and anything whose item the user keeps (`kept for you`).
-- **Optional: skip main for project content.** Main has no project context; a project's escalation can go to the user directly with `[hierarchy] escalate_via_main = false`. Default **true** (the owner's chain); see open questions.
+- **Optional: skip main for project content.** Main has no project context; a project's escalation can go to the user directly with `[hierarchy] escalate_via_main = false`. Default **true** (the owner's chain; decided by the owner, with this switch to skip main).
 - **Caps per level**: `max_decisions_per_item_day` and `max_decisions_day` apply per orchestrator; past one, that orchestrator escalates at once.
 - **Upward questions from an orchestrator** (a project orchestrator asks something itself) follow the same chain from its parent. The user can always talk to any orchestrator's terminal.
 - **Holds** generalize: holder `orch:<id>` (and `agent:<id>` as today). Fallback when the holder is gone: its parent orchestrator with the same `until`, up to main, then the user (today: agent → orchestrator → user).
@@ -208,7 +215,7 @@ max_parts_per_project = 2
 projects_dir = ""            # default: the engine's state dir
 escalate_via_main = true
 escalate_after_min = { part = 5, project = 10, main = 10 }
-part_mode = "session"        # "session" (A) | "subagent" (B); see the recommendation
+part_mode = "session"        # "session" (A) | "subagent" (B); see the architecture decision
 project_worker = true        # one long-lived worker per project for small changes (counts as one running agent in the share)
 # per project, in MANDATE.md (owner's section): small_changes = commit | pr   (the owner's choice; the orchestrator never changes it)
 
@@ -227,7 +234,7 @@ The global caps (`max_concurrent_agents`, `max_spawns_per_day`) stay absolute; s
 ### Lifetime and restore
 
 - The hierarchy (orchestrator records, ownership, moves) is persisted in `state_dir/hierarchy/<repo-digest>.json`, written at once on every change (like `claims/`), and loaded at engine start: ownership survives restarts. Holds and passes still end on restart (as today, with their notes).
-- Each orchestrator session is a manifest entry with its `orch_id`; restore brings it back with its conversation and its notes, in its folder. A project orchestrator that is not running keeps its items: they route to the nearest alive ancestor until it is restored, and its sidebar group shows "not running · Restore".
+- Each orchestrator session is a manifest entry with its `orch_id`; restore brings it back with its conversation and its notes, in its folder. A project orchestrator that is not running keeps its items: they route to the nearest alive ancestor until it is restored, and its sidebar card shows "not running · Restore".
 - A real project's **integration worktree** is `<repo>-<project-id>` on `base_branch`, owned by the project and created with it. It is where the long-lived project worker makes small changes and where base merges and the final PR to the default branch happen (always by a worker). The orchestrator does not run in it (it runs in its folder) and never edits it. Pseudo projects have no integration worktree; their project worker has a dedicated worktree.
 - Retire: the user (or main, proposed) retires a project; its open items move to main (or to another project, chosen in the dialog); its folder is kept, its session stopped with notes kept.
 
@@ -367,7 +374,7 @@ An orchestrator and its team are formed for one goal and dissolved when it is do
 | D7 market | ✗ | ✓ | ~ | ✗ | ~ | ✗ | L | rejected |
 | D8 dynamic teams | — | ✓ | ✓ | ✓ | ✓ | ✓ | none | as the lifetime of parts |
 
-### Recommendation on the division axis (decided by the owner)
+### Division axis (decided by the owner)
 
 **D1 + a smarter auto-delegation: divide by project; split projects into parts by area or sub-goal; parts are dynamic; no service orchestrators.**
 
@@ -429,7 +436,7 @@ Survey 2, 2026-12-07; *unverified* = seen only in search results, not on a fetch
 | Dynamic | AgentVerse ([arXiv 2308.10848](https://arxiv.org/html/2308.10848)) | Recruit → decide → execute → evaluate, team re-formed; HumanEval 87.2 → 89.0 with GPT-4; with a weaker model the group did worse than one agent (correct agents swayed by wrong feedback) |
 | Dynamic | DyLAN ([arXiv 2310.02170](https://arxiv.org/html/2310.02170)) | Agent importance scores prune the team (12 → 8 agents: pass@1 76.2 → 82.9, fewer calls) |
 | Dynamic | AutoAgents ([arXiv 2309.17288](https://arxiv.org/abs/2309.17288)) | Agents generated per task with an observer role |
-| Org design | [Team Topologies](https://teamtopologies.com/key-concepts), [Conway's law](https://martinfowler.com/bliki/ConwaysLaw.html) | Stream-aligned teams own a stream end to end; platform teams serve them "as a service"; cognitive load is the limit. D3 is this shape: projects are stream-aligned, services are the platform |
+| Org design | [Team Topologies](https://teamtopologies.com/key-concepts), [Conway's law](https://martinfowler.com/bliki/ConwaysLaw.html) | Stream-aligned teams own a stream end to end; platform teams serve them "as a service"; cognitive load is the limit. Projects are stream-aligned; the engine (auto-delegation, caps, shares) plays the platform, so no service orchestrator is needed |
 | Single vs multi | Cognition [Don't build multi-agents](https://cognition.com/blog/dont-build-multi-agents), Anthropic [research system](https://www.anthropic.com/engineering/multi-agent-research-system) | Implicit decisions conflict between parallel builders; "most coding tasks involve fewer truly parallelizable tasks than research" |
 
 Lessons that decide the axis: divide where state is owned (a project, a branch, a file set), not by persona; keep verification a separate gate (the role split with the best support; here the project orchestrator verifies its workers' finished turns); pull from a queue rather than auction; keep the standing structure shallow and stable and make only parts dynamic.
@@ -452,7 +459,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 - **Pros**: smallest change; follows the "file system as context, progressive disclosure, subagents for context isolation" advice; parts cost nothing when unused; the project folder is portable.
 - **Cons**: parts are invisible and unaddressable in lazyagent (no row, no terminal, no move, no restore; their transcript is a side file under the parent's session); a subagent can run in the background and be resumed by its parent, but its life is the parent session's, so a part cannot sit idle for a day waiting on CI or a review and come back after a restart; the engine cannot enforce a part's scope or caps (spawns appear as the project agent's); the user cannot talk to a part; Claude-only; nesting depth and context returned by subagents are CLI limits outside lazyagent's control; an "agent" answering briefs means teaching the engine a second kind of first responder anyway.
 
-### Recommendation: A for main and projects, B's folder and an opt-in subagent mode for parts
+### Decided: A for main and projects, B's folder and an opt-in subagent mode for parts
 
 (This is the architecture axis. On the division axis see "How to divide the orchestrators": projects, with mechanical fixes in the engine's auto-delegation.)
 
@@ -462,7 +469,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 
 ## Engine, MCP and schema changes
 
-### Option A (recommended path)
+### Option A (decided)
 
 | Kind | Name | Shape / notes |
 |---|---|---|
@@ -488,7 +495,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 | persistence | `state_dir/hierarchy/<digest>.json`; manifest entries + `orch_id`, `model` | restore per orchestrator |
 | prompt | orchestrator prompt per level | level, parent, scope, mandate subset, the folder files, the model rubric |
 
-### Option B
+### Option B (not chosen; kept for reference)
 
 | Kind | Name | Shape / notes |
 |---|---|---|
@@ -501,39 +508,41 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 
 ## UI
 
-### Sidebar (desktop)
+### Sidebar (desktop): cards (decided by the owner)
 
 ```
-┌ Orchestrators ───────────────────────── ⚑3 ┐
-│ ◆ main                    ● idle         ▾  │
-│ ┃ ▾ ■ billing  epic · base billing   ●2 ⚑1 │  ← project: colour bar, epic, base, running, needs-you
-│ ┃ ┃   ↳ billing  (integration)   ✔ CI      │
-│ ┃ ┃     ⚒ worker  small changes   w1 ●     │  ← long-lived project worker
-│ ┃ ┃   ▾ ▪ billing.api   part      ●1       │  ← part: lighter bar, indented
-│ ┃ ┃   ┃   api-invoices   #41  ✔  a2 ●      │
-│ ┃ ┃   ┃   api-refunds         …  a3 ?      │  ← ? = question routed to billing.api
-│ ┃ ┃   ▸ ▪ billing.ui    part   2 wt  ●0     │  ← collapsed: counts
-│ ┃ ┃   billing-docs        #44  ✖  —         │  ← owned by the project directly
-│ ┃ ▾ ■ bugs     pseudo · → main    ●1       │
-│ ┃ ┃   ⚒ bugs-worker  small changes  w2 ●   │  ← dedicated worktree
-│ ┃ ┃   fix-login-ttl      #45  ✔  a1 ●      │
-│ ┃ ┃   fix-csv-export          …  —          │
-│ ┃ ▸ ■ misc     pseudo           3 wt ⚑0   │
-│ ┃   (main) chore-deps          #46  ✔  —    │  ← items owned by main
+┌ Orchestrators ──────────────────── ⚑3 ✖1 ●4 ┐
+│ ┌──────────────────────────────────────────┐ │
+│ │ ◆ main                               ○   │ │
+│ │ 4 projects · 9 worktrees                 │ │
+│ └──────────────────────────────────────────┘ │
+│ ┌▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀┐ │  ← top band: the project's colour
+│ │ ■ billing  epic · base billing   ⚑1 ●1   │ │
+│ │ [Talk] [Pass] [Move…] [New part]         │ │  ← actions on hover or focus
+│ │ ⚒ billing   integration · worker w1   ●  │ │  ← long-lived project worker
+│ │ billing-docs   a5 · asks              ⚑  │ │
+│ │ ▪ billing.api  ✖1                        │ │  ← part, inside its project's card
+│ │    api-invoices  #41 · a2             ✔  │ │
+│ │    api-refunds   #43 · a3 · auto      ✖  │ │  ← auto-delegated fix
+│ └──────────────────────────────────────────┘ │
+│ ┌▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀┐ │
+│ │ ■ bugs  pseudo · PR → main       ⚑1 ●1 ▸ │ │  ← folded: header and counts only
+│ └──────────────────────────────────────────┘ │
 │ + New project…                               │
 └──────────────────────────────────────────────┘
 ```
 
-- Order: main, then projects (pinned order, then most recent activity), each followed by its integration worktree, its parts, then its own worktrees; items owned by main last.
-- **Visual distinction**: glyph per level (◆ main, ■ project, ▪ part), a 3 px colour bar per project (a stable hue from its id; parts a lighter tint), indent 12 px per level, the orchestrator row in medium weight.
-- **Collapse/expand** per node (persisted); a collapsed node shows `N wt · ●running · ⚑needs-you` and its ball dot (the most urgent of its subtree).
-- **Ball per group**: the node's dot is the most urgent ball in its subtree; `⚑n` counts items in the user's inbox from that subtree.
-- An orchestrator row selects its terminal, as main's does today.
-- Keys: `←/→` collapse/expand, `m` move, `N` new project (or part when a project is selected).
+- **Cards**: one per orchestrator (main, each project); parts are a labelled block inside their project's card. Order: main, then projects (pinned order, then most recent activity); in a card, the integration row with its project worker, the project's own worktrees, then each part.
+- **Compact density, icon badges** (● running, ⚑ waiting for you, ✖ red CI or conflict, ✔ done, ○ idle), the text in a tooltip.
+- **Project colour**: a stable hue from the project id, as the card's top band (parts share it), and on the project's lines on Home.
+- **Counts per card**: needs-you, red and running for its whole subtree; a card folds to its header with those counts (persisted per card).
+- **Actions on hover or focus** (Talk, Pass, Move…, New part / Retire), plus the context menu. An orchestrator's header selects its terminal, as main's row does today.
+- **Move**: drag a worktree onto another card (the user and main anywhere, a project within its own subtree); the same confirmation as the `m` dialog, which is the keyboard path.
+- **Keys**: Tab between cards, ↑ ↓ between rows, Enter opens, `←/→` fold and unfold, `m` move, `N` new project (or part when a project is selected).
 
 ### Sidebar layout: six alternatives (decided: cards)
 
-The Spanish page has six working HTML mocks of the sidebar on one dataset (main; two real projects, one with a part; the `bugs` and `misc` pseudo projects; workers running, waiting for the user, red CI and done; one long-lived project worker; an auto-delegated fix), with shared switches for density (compact / comfortable) and status style (text / icons / mixed).
+The Spanish page shows the chosen cards and keeps the other five, folded, as rejected alternatives. It has six working HTML mocks of the sidebar on one dataset (main; two real projects, one with a part; the `bugs` and `misc` pseudo projects; workers running, waiting for the user, red CI and done; one long-lived project worker; an auto-delegated fix), with shared switches for density (compact / comfortable) and status style (text / icons / mixed).
 
 | Mock | Idea | egui 0.37 | TUI (Textual) |
 |---|---|---|---|
@@ -554,9 +563,9 @@ Earlier recommendation: 1 + 3 (tree with guides and the per-project colour band)
 
 Dropped: the tree's guide lines and indentation, the mixed text-and-icon badges (icons only, with the text in the tooltip), the sticky header, the switcher and the two panes. To keep the height in check, each card folds to its header with its counts.
 
-### Home layout: six alternatives (open)
+### Home layout: six alternatives (decided: cards by zone)
 
-The Spanish page has six working mocks of Home in the sidebar's language (compact cards, icons), on one dataset:
+The Spanish page has six working mocks (the rejected ones folded) of Home in the sidebar's language (compact cards, icons), on one dataset:
 - a brief waiting for the owner and a tool approval;
 - a red CI escalated by its project, and a conflict;
 - an item held by an orchestrator, and a parked item;
@@ -582,7 +591,7 @@ Every mock keeps what Home shows today (grounded in `home.rs` and `home_view/gri
 | 5. Table + card on open | today's grid with icons; a row opens as a card | what exists (`grid::row`, `item_details`) | yes, `DataTable` |
 | 6. List + detail | compact card list on the left; the selected card's brief, CI, timeline and actions on the right | direct: resizable `Panel::right` | yes, two panes |
 
-Recommended: **1** as Home, with **4** as a shortcut (`f`) to empty the inbox from the keyboard, and **6**'s detail pane only when the window is wide (otherwise the card opens in place). The sidebar already gives the per-project view (2), and kanban (3) needs width Home does not have.
+**Decided by the owner (2026-12-07): mock 1, cards by zone, as Home; mock 4's focus mode on `f`; mock 6's detail pane on wide windows** (on a narrow window the card opens in place). Rejected: cards by project (2; the sidebar already gives that view), kanban by ball (3; needs width Home does not have), the table (5; it does not share the sidebar's language).
 
 ### Create an orchestrator
 
@@ -626,32 +635,43 @@ A pseudo project hides Epic, Base and the integration worktree and says "PRs go 
 
 Drag-and-drop in the sidebar opens the same confirmation. Targets outside the caller's rights are not listed (for an orchestrator, the MCP refuses with the rule).
 
-### Home grouped and routed by orchestrator
+### Home: cards by zone (decided), grouped and routed by orchestrator
 
 ```
+5 need you · Now 1 · Round 2 · To sit down with 2       presence: here
 NOW
- ▸ Approve   fix-login-ttl · wants to run `make migrate`          bugs › a1
+┃ ✋ Approve · fix-login-ttl   bugs                        1 min
+┃   a1 wants to run: npm run migrate:test              ◌  ●a1
 ROUND
-   Decide    api-refunds · refund rounding: banker's or half-up?  billing › api ⇡ escalated by billing
-   Merge     chore-deps #46 · approved, green                     main
+┃ ✖ Fix CI · api-refunds   billing › api                  25 min
+┃   CI red · tests / unit (step: pytest) · ⇡ escalated by billing   ⎇43 ✖
+┃ ⇄ Resolve conflict · onb-emails   onboarding            40 min
+TO SIT DOWN WITH
+┃ ⚖ Decide · billing-docs   billing                       12 min
+┃   Where to document the refunds API?   [1 README] [2 docs/api ✓ recommended]
+┃ ✎ Review · api-invoices   billing › api   draft PR       2 h    ⎇41 ✔
 IN FLIGHT
- ■ billing (5) · ●2 · base 2 behind main
-     api-invoices #41   agent     tests 3/5                       billing › api · a2
-     api-refunds        billing.api looking · 4 min, then billing
-     billing-docs #44   stalled   CI red, no agent
- ■ bugs (2) · ●1
-     fix-csv-export     bugs      holding · verifying the fix
- ◆ main (1)
+ ● billing
+┃ ● working · billing   ⚒ worker: rename the amount field    4 min
+ ● bugs
+┃ ◉ orchestrator · fix-export-csv   bugs: checking a6's brief · 8 min left
+ ● onboarding
+┃ ⧗ waiting · onb-form   QA pending                         1 d
+▸ PARKED 1     ▸ 1 DONE TODAY
 ```
 
-- Now and Round stay flat (urgency first), with the owner path as a right-hand column and `⇡ escalated by <orch>` when it climbed.
-- In flight groups by owner (top-level project; parts as path), replacing today's group by feeder project when the hierarchy is on.
-- A filter chip per project ("only billing") narrows every zone.
-- The orchestrator strip on top of Home becomes one strip per running orchestrator, collapsed to a line each (what it does, what it holds, its count today).
+- **Cards by zone**: today's zones and their rules unchanged (Now at once; Round at its cut points; To sit down with; In flight; Parked and done folded). Each line is a compact card with the project's colour on its left edge.
+- **The line leads with the action**: the verb for inbox items; who has it ("working", "waiting", "orchestrator") for items in flight. Then the fact and its age; PR, CI and the running agent as icons.
+- **Owner path and escalation**: each card names its owner path (`billing › api`), and `⇡ escalated by <orch>` when it climbed.
+- **In flight** groups by owner (top-level project; parts as a path), replacing today's grouping by feeder project when the hierarchy is on. A filter chip per project ("only billing") narrows every zone.
+- **Actions** appear on hover or focus, with today's keys (`a`, `⇧D`, `d`, `⇧O`, `z`, `u`, `o`). Opening a card shows the brief's options with the recommendation, the CI's failed step, the approval's command and the timeline.
+- **Focus mode (`f`)**: one inbox card at a time, full size, triaged with the keyboard (← → move, `a` approve, `d` delegate, `z` park, `1`/`2` pick an option); Esc goes back.
+- **Detail pane on wide windows**: past a width threshold, the opened card shows in a right-hand pane (`Panel::right`, resizable) instead of in place, so the list never jumps.
+- **Orchestrator strip**: one line per running orchestrator on top (what it does, what it holds, its count today), folded by default.
 
 ### TUI
 
-Easy part: the Textual sidebar can indent by owner and prefix the level glyph. Not planned: collapse, move and create dialogs. Phase H6 at most.
+Easy part: the Textual sidebar groups rows under one bordered container per orchestrator (the card), with the level glyph and the project's colour on its border; Home's focus mode maps well to the keyboard. Not planned: drag, and the create and move dialogs. Phase H6 at most.
 
 ## Prior art
 
@@ -673,30 +693,36 @@ Survey done 2026-12-07 from public docs; items not confirmed on a fetched page a
 | OpenAI Agents SDK ([multi-agent](https://openai.github.io/openai-agents-python/multi_agent/)) | Agents-as-tools (manager keeps control) vs handoffs; orchestration in code is "more deterministic" | The engine (code) owns routing; LLMs only answer within a mandate | — |
 | Codex CLI ([subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [hooks](https://learn.chatgpt.com/docs/hooks)) | TOML subagents with `model`; spawn value > `[agents]` default > parent; approvals from inactive threads show their thread | Provenance on escalations (the owner path) | — |
 | Devin ([managed Devins](https://cognition.com/blog/devin-can-now-manage-devins), [CLI subagents](https://docs.devin.ai/cli/subagents)) | A coordinator Devin scopes, assigns, monitors and resolves conflicts between child Devins (own VM, own link, compute tracked per child); CLI nesting off by default ("can increase cost significantly") | Every node directly addressable by the human; cost per child (0006) | — |
-| Conductor ([docs](https://www.conductor.build/docs/concepts/workspaces-and-branches)), claude-squad, uzi, Sculptor, Vibe Kanban, Crystal | Repo → workspaces (worktree per branch), flat lists or boards with status and diff stats; several of these are now deprecated or sunset (Vibe Kanban, Crystal) | Two-level grouping is the norm; nobody documents a three-level agent tree in a sidebar, so the tree here is new ground; keep provider adapters thin | Building on any one of them |
+| Conductor ([docs](https://www.conductor.build/docs/concepts/workspaces-and-branches)), claude-squad, uzi, Sculptor, Vibe Kanban, Crystal | Repo → workspaces (worktree per branch), flat lists or boards with status and diff stats; several of these are now deprecated or sunset (Vibe Kanban, Crystal) | Two-level grouping is the norm; nobody documents a three-level agent tree in a sidebar, so the three-level sidebar here is new ground; keep provider adapters thin | Building on any one of them |
 | Pitfalls: [MAST](https://arxiv.org/abs/2503.13657), Cognition "[Don't build multi-agents](https://cognition.com/blog/dont-build-multi-agents)" | 14 failure modes from 1,600+ traces (step repetition, termination, verification); conflicting implicit decisions between parallel agents | One owner per area (PLAN.md), verification before reporting up, the original brief travels unchanged | Parallel siblings deciding the same thing |
 
 ## Phases (small, mergeable; each off by default behind `[hierarchy] enabled`)
 
-| Phase | Branch | What | Visible test |
-|---|---|---|---|
-| H0 | `hierarchy-h0-model` | `spawn_agent` + `model` (Claude, tier list, ceiling, clamp), model in manifest and `status_list` | a worker spawned with `haiku` runs `claude --model haiku`; `opus` with ceiling `sonnet` is clamped and says so |
-| H1 | `hierarchy-h1-store` | `engine/hierarchy.py`: records, ownership, persistence, `orchestrator_list`, `owner` fact; ownership defaulted from creator; no new sessions yet | `status_list` rows carry `owner`; ownership survives an engine restart |
-| H2 | `hierarchy-h2-projects` | project orchestrators as sessions: `orchestrator_create` (user, main), folders, MANDATE.md (with the no-repo-edits rule), integration worktree, the long-lived project worker, registry keys, roles, restore; routing to the owner chain; per-level mandate and caps; holds by `orch:<id>` | a worker's brief in project X reaches X's orchestrator, not main; escalation climbs one hop; a restart restores X and its project worker; a small change sent to the project worker lands without a new spawn |
-| H3 | `hierarchy-h3-sidebar` | desktop sidebar tree, collapse, counts, ball; create dialog | screenshot tests per level, light/dark |
-| H4 | `hierarchy-h4-move` | `hierarchy_move` + dialog + drag; re-route, holds, base mismatch | moving an item moves its open brief; a project cannot move into another project |
-| H5 | `hierarchy-h5-home` | Home: owner column, In flight groups, filter chip, one strip per orchestrator | grouped Home screenshots |
-| H5b | `hierarchy-h5b-autodelegate` | auto-delegation upgrade: U1 skips, U2 (a refused spawn is not an attempt), give-up to the owner orchestrator, the owner's share and mandate, base sync kind | a red CI on a project's branch is fixed by its owner agent; what fails twice reaches the project orchestrator, not the user |
-| H6 | `hierarchy-h6-parts` | part orchestrators (sessions); `part_mode = subagent` as an experiment; TUI indent | a part owns worktrees; a part cannot create an orchestrator |
-| H7 | `hierarchy-h7-providers` | Codex/Gemini model flags and tier lists; Codex as a project orchestrator if its status signal is good enough | — |
+Phases marked **∥** depend on nothing and can start now, in parallel with each other and with H1. The rest follow the dependencies shown.
 
-H0 is independent and useful alone. H1 changes nothing visible but a field. H2 is the big one; it can split into H2a (store + create + sessions) and H2b (routing + mandate).
+| Phase | Branch | Depends on | What | Visible test |
+|---|---|---|---|---|
+| H0 ∥ | `hierarchy-h0-model` | — | `spawn_agent` + `model` (Claude, tier list, ceiling, clamp), model in manifest and `status_list` | a worker spawned with `haiku` runs `claude --model haiku`; `opus` with ceiling `sonnet` is clamped and says so |
+| H5b-1 ∥ | `hierarchy-h5b-autodelegate-skips` | — | auto-delegation: U1 (skip parked items, approved PRs, owner-approved non-draft PRs), U2 (a spawn refused by the caps is not an attempt) | a parked item and an approved PR are not delegated; a refused spawn leaves the attempt count unchanged |
+| H5a ∥ | `hierarchy-h5a-home-cards` | — | Home as cards by zone (project colour from today's feeder project, icons, compact), focus mode on `f`, the detail pane on wide windows | Home screenshots per zone, light/dark; focus-mode keys; the pane appears past the width threshold |
+| H1 ∥ | `hierarchy-h1-store` | — | `engine/hierarchy.py`: records, ownership, persistence, `orchestrator_list`, `owner` fact; ownership defaulted from creator; no new sessions yet | `status_list` rows carry `owner`; ownership survives an engine restart |
+| H2 | `hierarchy-h2-projects` | H1 | project orchestrators as sessions: `orchestrator_create` (user, main), folders, MANDATE.md (no-repo-edits rule, `small_changes` mode), integration worktree, the long-lived project worker, registry keys, roles, restore; routing to the owner chain; per-level mandate and caps; holds by `orch:<id>`; the two H2 checks | a worker's brief in project X reaches X's orchestrator, not main; escalation climbs one hop; a restart restores X and its project worker; a small change sent to the project worker lands without a new spawn |
+| H3 | `hierarchy-h3-sidebar` | H1 (in parallel with H2) | the **card** sidebar: a card per orchestrator, parts inside, compact, icons, project colour band, counts, fold, hover/focus actions, keyboard navigation; create dialog | screenshot tests per card state, light/dark; Tab/↑↓ navigation |
+| H4 | `hierarchy-h4-move` | H2, H3 | `hierarchy_move`; drag a worktree onto a card and the `m` dialog; re-route, holds, base mismatch | moving an item moves its open brief; a project cannot move an item into another project |
+| H5 | `hierarchy-h5-home` | H2, H5a | Home by owner: owner path and `⇡ escalated by`, In flight grouped by owner, filter chip, one strip per orchestrator | grouped Home screenshots |
+| H5b-2 | `hierarchy-h5b-autodelegate-owner` | H2, H5b-1 | auto-delegation for the hierarchy: give-up to the owner orchestrator, the owner project's share and mandate, the base-sync kind for integration branches | a red CI on a project's branch is fixed by its owner agent; what fails twice reaches the project orchestrator, not the user |
+| H6 | `hierarchy-h6-parts` | H2 | part orchestrators (sessions); `part_mode = subagent` as an experiment; TUI cards | a part owns worktrees; a part cannot create an orchestrator |
+| H7 | `hierarchy-h7-providers` | H0 | Codex/Gemini model flags and tier lists; Codex as a project orchestrator if its status signal is good enough | — |
+
+- **Can start now, in parallel:** H0, H5b-1 (U1/U2), H5a (the Home cards on today's data) and H1. They touch different files (the spawn path, `autodelegate.py`, the desktop Home view, a new engine module).
+- **After H1:** H2 and H3 can run in parallel.
+- **After H2:** H4, H5, H5b-2 and H6, in any order. H2 is the big one; it can split into H2a (store + create + sessions) and H2b (routing + mandate).
 
 ## Value / Effort
 
 | Value | Effort |
 |---|---|
-| ★★★ | L (H0 S, H1 S, H2 L, H3 M, H4 M, H5 M, H6 M) |
+| ★★★ | L (H0 S, H5b-1 S, H5a M, H1 S, H2 L, H3 M, H4 M, H5 S, H5b-2 S, H6 M) |
 
 ## Risks
 
@@ -704,7 +730,7 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 - **Escalation latency.** Three hops × a window each. Mitigations: per-level windows, skip rules, the row says who has it and until when.
 - **Lost context on hops** (the "telephone game"). Each hop adds a one-line note; the brief's evidence travels unchanged; the user sees the original brief, not a paraphrase.
 - **Conflicting decisions** between siblings (two parts change the same module). Mitigation: parts are scoped by PLAN.md; the project orchestrator owns merges into its base; cross-project conflicts surface as base conflicts, as today.
-- **Too many sessions**: memory and restore time with 19 orchestrators. Mitigations: limits, collapse, `paused` orchestrators (not running, items route upward), restore on demand.
+- **Too many sessions**: memory and restore time with 19 orchestrators. Mitigations: limits, folded cards, `paused` orchestrators (not running, items route upward), restore on demand.
 - **State drift** between PLAN.md (the orchestrator's) and the engine's ownership. The engine is the truth for ownership; PLAN.md is advice; `orchestrator_list` is cheap to re-read.
 - **Engine scope checks vs direct tool use.** As today, the engine enforces only its own methods; a project orchestrator calling `gh` directly bypasses scope. Same mitigation as today: prompts, outward logging, never-alone in code for engine actions.
 - **An orchestrator edits the repo anyway.** `--add-dir` does not make the repo read-only and, by the owner's choice, there is no Edit/Write deny. Mitigations: the prompt and `MANDATE.md` per level, a project worker that makes asking cheaper than editing, and the worktree scan that already shows uncommitted changes (an orchestrator's edit shows up as a dirty worktree no worker touched).
@@ -728,12 +754,11 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 | 2026-12-07 | Limits: 6 projects, 2 parts per project; per project 4 agents and 15 spawns a day (global caps still bind). Model ceiling: the CLI default at spawn time; above it is clamped, never refused. |
 | 2026-12-07 | A short branch per small change in the worker's worktree (`pr` mode in real projects; pseudo projects). |
 | 2026-12-07 | Sidebar: cards (mock 4), compact density, icon badges; kept on top: project colour, hover/focus actions, drag to move with `m` as the keyboard path, keyboard navigation. |
+| 2026-12-07 | Home: cards by zone (mock 1); focus mode on `f` (mock 4); the detail pane on wide windows (mock 6). |
 
 ## Open questions
 
-1. Which Home layout (see "Home layout: six alternatives")? Recommended: cards by zone (1), with focus mode (4) as a shortcut and a detail pane (6) on wide windows.
-
-Checks for phase H2 (technical, not owner decisions):
+No owner decisions remain open. Checks for phase H2 (technical, not owner decisions):
 
 - A PR whose branch is no longer checked out in any worktree keeps its Home row (CI, review, owner). If not, the fallback is a short-lived worktree per open small PR.
 - The per-project shares (4 agents, 15 spawns a day) hold up in real use.
