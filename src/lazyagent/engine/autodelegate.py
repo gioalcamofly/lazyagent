@@ -61,6 +61,22 @@ meanwhile (``place.agent_holds``), and its attempts are kept: they start
 again only once the condition stayed cleared for :data:`RESET_AFTER` with
 nobody holding it. At most one engine brief per item is open at a time.
 
+**Not the agent's to touch** (proposal 0015, U1). Nothing is sent about
+an item whose row is parked (the user's park or a feeder's ``waiting``),
+held by an orchestrator or passed to it by the user, or whose open PR is
+approved: by a human reviewer on GitHub, or by the user outside it
+(``owner_approve``, draft or not). Such a PR only waits to be merged. A
+dismissed item, or one the user parked by itself, never reaches this pass
+(``actionables.flush`` hides it). The row says why
+(``auto-delegation skipped: <reason>``, in Why? too), and the engine log
+says it once per reason; no attempt is counted.
+
+**A full cap is not a failure** (U2). A spawn refused by ``[orchestrator]
+max_concurrent_agents`` or ``max_spawns_per_day`` uses up no attempt and
+nothing of the day's count: the row says ``auto-delegation waiting for a
+free agent slot`` (one timeline line per wait), and the attempt runs again
+on the first pass the caps have room.
+
 **The engine's brief closes itself** (``resolved``) once its item no longer
 holds with no agent at work, and is ``superseded`` when the branch's agent
 files a brief of its own after it: each with a timeline line.
@@ -83,6 +99,7 @@ from typing import TYPE_CHECKING, Any
 from lazyagent.agent_providers import resolve_permission_mode
 from lazyagent.engine import actions
 from lazyagent.engine.delegation import CI_KINDS, SUMMARY_WAIT, with_summary
+from lazyagent.engine.methods import SpawnCapRefused
 from lazyagent.engine.orchestrator import _git
 
 if TYPE_CHECKING:
@@ -116,6 +133,7 @@ _WHAT = {
     "ci": "red CI on its head",
     "ci_failed": "red CI on its head",
 }
+WAITING_SLOT = "auto-delegation waiting for a free agent slot"
 
 
 # Notes sections whose last bullets say where a failed attempt stopped.
@@ -181,6 +199,34 @@ def _names(names: list[str]) -> str:
     return ", ".join(names)
 
 
+def skip_reason(engine: Any, row: dict[str, Any]) -> str | None:
+    """Why auto-delegation leaves ``row``'s items alone (U1), or None."""
+    gesture = row.get("gesture") or {}
+    if row.get("zone") == "parked" or gesture.get("kind") == "park":
+        by = gesture.get("by") or ""
+        if gesture.get("waiting") or by.startswith("feeder:"):
+            text = gesture.get("text")
+            return f"waiting ({text})" if text else "waiting"
+        return "parked"
+    hold = row.get("hold")
+    if hold is not None and not hold.get("auto"):
+        return f"held by {hold.get('holder') or 'the orchestrator'}"
+    claim = row.get("claim")
+    if claim is not None and claim.get("by") != "engine":
+        return "passed to the orchestrator"
+    path = row.get("worktree_path")
+    pr = engine.get_pr_info(path) if path else None
+    if pr is None or pr.state.upper() != "OPEN":
+        return None
+    if pr.approved_by if pr.approved_by is not None else pr.review_decision == "APPROVED":
+        return "the PR is approved by a reviewer"
+    # One for this PR whose commit is still in its head (a force push loses it).
+    fact = engine.owner_approvals.fact(row["key"], pr)
+    if fact is not None and fact.state != "lost":
+        return "you approved the PR"
+    return None
+
+
 def skipped_text(names: list[str]) -> str:
     """``auto-delegation skipped: eval-suite is on the skip list``."""
     verb = "is" if len(names) == 1 else "are"
@@ -243,6 +289,8 @@ class AutoDelegate:
         self._busy: set[tuple[str, str]] = set()
         # key → "auto-delegation skipped: …" (the skip list), last pass.
         self.skipped: dict[str, str] = {}
+        # key → the U1 reason last logged (once per reason).
+        self._logged: dict[str, str] = {}
         # Whether a branch is a teammate's (tests replace it).
         self.teammate: Callable[[str, str], Awaitable[bool]] = _teammate
 
@@ -286,12 +334,22 @@ class AutoDelegate:
             if (row is None or now - gone >= RESET_AFTER) and slot not in self._busy:
                 del self.attempts[slot]
         skipped: dict[str, str] = {}
+        logged: dict[str, str] = {}
         for slot, item in open_items.items():
+            row = rows.get(slot[0])
+            reason = skip_reason(self._engine, row) if row is not None else None
+            if reason is not None and not self._at_it(row, now):
+                # Not the agent's to touch (U1): visible, never counted.
+                text = f"auto-delegation skipped: {reason}"
+                skipped[slot[0]] = row["auto_delegate"] = text
+                logged[slot[0]] = reason
+                if self._logged.get(slot[0]) != reason:
+                    log.info("%s on %s: %s", slot[1], slot[0], text)
+                continue
             attempt = self.attempts.setdefault(
                 slot, {"count": 0, "in_flight": False, "agent": None, "tries": [], "briefed": False}
             )
             attempt.pop("gone", None)
-            row = rows.get(slot[0])
             if slot[1] in CI_KINDS:
                 checks = failing_checks(self._engine, slot[0])
                 leave, rest = split_skipped(checks, config.auto_delegate_skip_checks or [])
@@ -305,6 +363,12 @@ class AutoDelegate:
                 attempt["nondeterministic"] = nondeterministic_checks(self._engine, slot[0], rest)
             if attempt["in_flight"] or slot in self._busy or attempt["briefed"] or attempt.get("skip"):
                 continue
+            if attempt.get("capped"):
+                if self._engine.spawn_caps.full(self._engine) is not None:
+                    skipped[slot[0]] = WAITING_SLOT
+                    if row is not None:
+                        row["auto_delegate"] = WAITING_SLOT
+                    continue  # still full: try again once a slot frees
             if row is None or row["worktree_path"] is None:
                 continue
             if self._at_it(row, now):
@@ -323,6 +387,7 @@ class AutoDelegate:
             self._busy.add(slot)
             self._spawn(self._attempt(slot, row, item, attempt))
         self.skipped = skipped
+        self._logged = logged
         self._close_briefs(rows, open_items)
 
     def _waiting(self, key: str, attempt: dict[str, Any], items: list[dict[str, Any]]) -> bool:
@@ -436,8 +501,17 @@ class AutoDelegate:
             attempt["tries"].append(f"{time.strftime('%H:%M')} {done}")
             attempt["sent"] = {"head": await engine.head_sha(path), "at": engine.status.clock()}
             self.today += 1
+            attempt.pop("capped", None)
             engine.overlay.add(key, "delegate", "engine",
                                f"auto-delegated {kind} (attempt {n}): {done}")
+            engine.status.mark_dirty()
+        except SpawnCapRefused as e:
+            # A full cap is not a failed attempt (U2): wait for a free slot.
+            if not attempt.get("capped"):
+                log.info("auto-delegation of %s on %s waits for a free agent slot: %s",
+                         kind, key, e)
+                engine.overlay.add(key, "delegate", "engine", f"{WAITING_SLOT}: {e}")
+            attempt["capped"] = str(e)
             engine.status.mark_dirty()
         except (ValueError, OSError) as e:
             log.warning("auto-delegation of %s on %s failed: %s", kind, key, e)

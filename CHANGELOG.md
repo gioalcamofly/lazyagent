@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names a mode other than "cli"
 
 ### Changed
+- Auto-delegation leaves alone what is not an agent's to touch: a parked or
+  feeder-waiting row, an item an orchestrator holds or the user passed to it,
+  and an open PR approved by a human reviewer or by you (`owner_approve`, draft
+  or not). The row and Why? say `auto-delegation skipped: <reason>`. A spawn
+  refused by `max_concurrent_agents` or `max_spawns_per_day` no longer uses up
+  an attempt: the row says "auto-delegation waiting for a free agent slot" and
+  the attempt runs once the caps have room
 - Workers spawned by an agent (a project agent calling `spawn_agent` from its
   worktree) count as that agent's: `spawned_by` reads `agent:<id>`, their
   finished work ("agent finished", "changes requested") is held for that agent

@@ -519,3 +519,145 @@ async def test_a_report_with_ball_others_and_an_until_folds_the_item():
     clock.now += 1801
     await _pass(engine)
     assert len(_sent(agent)) == 1
+
+
+# --- U1: what is not the agent's to touch (proposal 0015) ------------------------
+
+
+def _skipped(engine, key=KEY):
+    return engine.autodelegate.skipped.get(key)
+
+
+async def test_a_row_the_user_parked_is_not_delegated():
+    engine, clock = _engine(auto_delegate=[])
+    agent = _agent(engine, "a1", "waiting")
+    engine.status.flush()
+    facts = engine.status._facts_by_key[KEY]
+    engine.overlay.set_gesture(facts, "park", now=clock.now, until=clock.now + 3600)
+    engine.config.inbox.auto_delegate = ["conflict_with_base"]
+    engine.status.mark_dirty()
+    await _pass(engine)
+    # The user's park hides its items before this pass (actionables.flush).
+    agent.send_input.assert_not_called()
+    assert engine.autodelegate.attempts == {}
+
+
+async def test_a_feeder_waiting_park_is_not_delegated_and_says_so_once(monkeypatch):
+    engine, _ = _engine(branch="SHOP-12-checkout")
+    key = "repo:SHOP-12-checkout"
+    agent = _agent(engine, "a1", "waiting")
+    info = MagicMock()
+    monkeypatch.setattr("lazyagent.engine.autodelegate.log.info", info)
+    await EngineMethods(engine).work_items_upsert(
+        {"url": "https://tracker.example.com/browse/SHOP-12", "title": "Checkout",
+         "source": "board", "waiting": {"reason": "parked by the planner"}})
+    await _pass(engine)
+    engine.status.mark_dirty()
+    await _pass(engine)
+    agent.send_input.assert_not_called()
+    assert _skipped(engine, key) == "auto-delegation skipped: waiting (parked by the planner)"
+    assert engine.autodelegate.attempts == {}
+    # Said once, not on every pass.
+    assert sum("auto-delegation skipped" in str(c.args) for c in info.call_args_list) == 1
+
+
+async def test_a_pr_a_reviewer_approved_is_not_delegated():
+    engine, _ = _engine()
+    engine.worktree_service._pr_infos[FEAT] = PrInfo(
+        7, "Feat", "OPEN", [], mergeable="CONFLICTING", review_decision="APPROVED",
+        approved_by=["peer"])
+    agent = _agent(engine, "a1", "waiting")
+    await _pass(engine)
+    agent.send_input.assert_not_called()
+    assert _skipped(engine) == "auto-delegation skipped: the PR is approved by a reviewer"
+    row = next(r for r in engine.status.list()["rows"] if r["key"] == KEY)
+    assert row["auto_delegate"] == "auto-delegation skipped: the PR is approved by a reviewer"
+
+
+async def test_a_bots_review_decision_alone_is_not_a_human_approval():
+    engine, _ = _engine()
+    # approved_by leaves apps out: a bot's approval has no human in it.
+    engine.worktree_service._pr_infos[FEAT] = PrInfo(
+        7, "Feat", "OPEN", [], mergeable="CONFLICTING", review_decision="APPROVED",
+        approved_by=[])
+    agent = _agent(engine, "a1", "waiting")
+    await _pass(engine)
+    assert len(_sent(agent)) == 1
+
+
+@pytest.mark.parametrize("draft", [True, False])
+async def test_a_pr_the_owner_approved_is_not_delegated(draft):
+    engine, clock = _engine()
+    engine.worktree_service._pr_infos[FEAT] = PrInfo(
+        7, "Feat", "OPEN", [], mergeable="CONFLICTING", head_sha="a" * 40, is_draft=draft)
+    engine.overlay.owner_approvals[KEY] = {
+        "key": KEY, "branch": "feat", "pr": 7, "sha": "a" * 40, "at": clock.now,
+        "source": "agent", "note": ""}
+    agent = _agent(engine, "a1", "waiting")
+    await _pass(engine)
+    agent.send_input.assert_not_called()
+    assert _skipped(engine) == "auto-delegation skipped: you approved the PR"
+
+
+async def test_an_item_held_by_the_orchestrator_is_not_delegated():
+    engine, _ = _engine(auto_delegate=[])
+    _agent(engine, "", "waiting", path=ORCHESTRATOR_KEY)
+    agent = _agent(engine, "a1", "waiting")
+    engine.claims.hold(KEY, "on it")
+    engine.config.inbox.auto_delegate = ["conflict_with_base"]
+    engine.status.mark_dirty()
+    await _pass(engine)
+    agent.send_input.assert_not_called()
+    assert _skipped(engine).startswith("auto-delegation skipped: held by ")
+
+
+async def test_a_dismissed_item_is_not_delegated():
+    engine, _ = _engine(auto_delegate=[])
+    agent = _agent(engine, "a1", "waiting")
+    engine.status.flush()
+    [item] = [i for i in engine.actionables.list()["items"] if i["kind"] == "conflict"]
+    engine.actionables.mark(item["id"], "dismiss")
+    engine.config.inbox.auto_delegate = ["conflict_with_base"]
+    engine.status.mark_dirty()
+    await _pass(engine)
+    agent.send_input.assert_not_called()
+
+
+# --- U2: a full cap is not a failed attempt ---------------------------------------
+
+
+async def test_a_spawn_refused_by_the_cap_is_no_attempt_and_runs_once_a_slot_frees(monkeypatch):
+    from lazyagent.config import OrchestratorConfig
+
+    engine, _ = _engine(auto_delegate=["agent_dead"])
+    engine.config.orchestrator = OrchestratorConfig(max_concurrent_agents=1)
+    engine.worktree_service._pr_infos.pop(FEAT)
+    spawned = []
+
+    async def spawn(path, instruction=None, **kw):
+        spawned.append(path)
+        _agent(engine, "a2", "running")
+        return engine.get_agent(path, "a2")
+
+    monkeypatch.setattr(engine, "spawn_agent", spawn)
+    engine.actionables.start()
+    _agent(engine, "a1", "running")
+    engine.status.flush()
+    engine._forget_agent(FEAT, "a1", 1, stopped=False)
+    # Another worktree's agent fills the only slot.
+    _agent(engine, "x1", "running", path="/tmp/repo")
+    await _pass(engine)
+    await _pass(engine)
+    attempt = engine.autodelegate.attempts[(KEY, "exited")]
+    assert spawned == [] and attempt["count"] == 0 and attempt["tries"] == []
+    assert engine.autodelegate.today == 0
+    assert _skipped(engine) == "auto-delegation waiting for a free agent slot"
+    waits = [e for e in engine.overlay.entries(KEY)
+             if "waiting for a free agent slot" in (e.get("text") or "")]
+    assert len(waits) == 1, "one timeline line per wait"
+
+    # The slot frees: the attempt runs, as the first.
+    engine._forget_agent("/tmp/repo", "x1", 0, stopped=True)
+    await _pass(engine)
+    assert spawned == [FEAT]
+    assert engine.autodelegate.attempts[(KEY, "exited")]["count"] == 1
