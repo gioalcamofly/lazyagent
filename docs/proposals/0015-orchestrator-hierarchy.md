@@ -1,6 +1,6 @@
 # 0015. Orchestrator hierarchy: main, project and part-of-project orchestrators
 
-- **Status:** Proposed (2026-12-07). Design only: no product code in this round. The owner picks between architecture A and B (or the hybrid recommended here) before phase H1 starts.
+- **Status:** Proposed (2026-12-07; revised the same day to weigh other ways of dividing the orchestrators). Design only: no product code in this round. Two independent choices for the owner before phase H1: the **division axis** (by project, by role, a mix…; recommended: projects + up to two service orchestrators) and the **architecture** (A sessions, B folder + subagents, or the recommended hybrid).
 - **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
 
 ## Problem
@@ -161,6 +161,8 @@ Effects of a move (one engine method, atomic, logged on both timelines and both 
 enabled = false              # off: today's single orchestrator, byte-identical
 max_projects = 6
 max_parts_per_project = 2
+max_services = 2             # cross-cutting service orchestrators (D3); 0 turns them off
+services = []                # e.g. ["ci-keeper", "verifier"]
 projects_dir = ""            # default: the engine's state dir
 escalate_via_main = true
 escalate_after_min = { part = 5, project = 10, main = 10 }
@@ -185,6 +187,189 @@ The global caps (`max_concurrent_agents`, `max_spawns_per_day`) stay absolute; s
 - A real project's **integration worktree** is `<repo>-<project-id>` on `base_branch`, owned by the project and created with it. It is where base merges and the final PR to the default branch happen (by a worker). The orchestrator does not run in it (it runs in its folder), so it never edits code by accident. Pseudo projects have no integration worktree.
 - Retire: the user (or main, proposed) retires a project; its open items move to main (or to another project, chosen in the dialog); its folder is kept, its session stopped with notes kept.
 
+## How to divide the orchestrators
+
+The sections above assume one **division axis**: by project. That is a choice, separate from the architecture (A sessions / B folder + subagents / hybrid, below): any axis can run on either architecture. This section weighs the alternatives side by side. Prior art for each is in the table at the end of the section ("Prior art (division axes)").
+
+What every option is judged on (the owner's goals):
+
+- **G1 talk to few agents**, mainly orchestrators;
+- **G2 ≤ 3 levels**, an orchestrator creates one level down only;
+- **G3 limits** (projects, parts, spawn shares) that the engine can count;
+- **G4 moving** items and orchestrators, with clear ownership;
+- **G5 model choice** per spawned agent under a ceiling;
+- **G6 real and pseudo projects** (epic + base branch; "bugs"/"misc" straight to the default branch);
+- plus the cost/complexity in lazyagent (what the engine must learn).
+
+### D1. By project (the design above)
+
+Main → project → part. A project is a stream of work with one goal (an epic, or a standing stream like "bugs").
+
+```
+◆ main
+  ■ billing (epic)        ▪ billing.api  ▪ billing.ui
+  ■ bugs  (pseudo)
+  ■ misc  (pseudo)
+```
+
+- **Routing**: owner chain (part → project → main → user).
+- **Fit**: G1 ✓ (one orchestrator per thing the user thinks about), G2 ✓, G3 ✓, G4 ✓ (ownership is the project), G5 ✓, G6 ✓ (native).
+- **Pros**: matches how the user already thinks and plans (epics, a bugs stream); project context (brief, plan, decisions) lives in one place; ownership is stable; lazyagent already has `project` on work items.
+- **Cons**: every project orchestrator repeats the same mechanical work (re-run CI, resolve a base conflict, verify a finished branch) in its own way; a bug found inside a project has two plausible homes.
+- **Cost**: as above (L).
+
+### D2. By role / function, across all projects
+
+Main → role orchestrators: **planner/research**, **build** (spawns and steers workers), **review/QA** (verifies finished work), **CI/merge** (red CI, conflicts, base sync, merge readiness), **triage** (incoming bugs, tracker cards). An item passes from role to role as it advances.
+
+```
+◆ main
+  ◇ planner    3 drafts
+  ◇ build      7 items  ●5
+  ◇ review     2 waiting
+  ◇ ci-merge   1 red · 2 conflicts
+  ◇ triage     4 new
+```
+
+Variant **D2b, by inbox type** (one orchestrator per Home item kind: briefs, CI, reviews, approvals) is the same idea keyed by the engine's item kinds instead of by roles; it inherits D2's verdict.
+
+- **Routing**: by the item's kind (a red CI to ci-merge, a brief to whoever holds the item at that stage); escalation to main, then the user.
+- **Fit**: G1 ~ (few orchestrators, but a question "how is billing going?" has no single answer: the user asks several); G2 ✓ (2 levels); G3 ~ (limits per role, not per project: one project can starve the rest); G4 ✗ (ownership changes on every stage; "moving" loses meaning); G5 ✓✓ (the best fit: ci-merge and triage on the lowest tier, planner on the ceiling); G6 ✗ (a real project's brief, base branch and plan have no home; every role must read every project).
+- **Pros**: one consistent way to do each job; small, sharp prompts per role; cheap models where the work is mechanical; easy to measure per role.
+- **Cons**: no orchestrator knows a project end to end; context per role grows with the number of projects; hand-offs between roles are where multi-agent systems lose information; the user still talks to many agents about one project.
+- **Cost in lazyagent**: M. Routing by item kind already exists (auto-delegation by kind, `[inbox] auto_delegate`); ownership per item would be replaced by a stage.
+
+### D3. Mix: projects + a few cross-cutting service orchestrators
+
+D1 for ownership (projects own items, the user talks to projects), plus **at most two service orchestrators** at level 1, beside the projects, that **own nothing**: they take time-boxed jobs on any item and hand the item back to its owner.
+
+```
+◆ main
+  ■ billing (epic)        ▪ billing.api
+  ■ bugs  (pseudo)
+  ■ misc  (pseudo)
+  ⚙ ci-keeper    serving billing › api-refunds (red CI) · 1 queued
+  ⚙ verifier     verifying bugs › fix-login-ttl
+```
+
+- **What services take**: the mechanical, repeatable items that today go to the user or to auto-delegation: red CI (with the skip list), conflict with base, base sync of an integration branch, "agent finished: verify" holds, flaky-check attestations. Never briefs about scope, never merges.
+- **Routing**: by kind first, then ownership: a mechanical item goes to the service (a claim with a TTL, as `Pass to orchestrator` works today; auto-delegation's `target` gains `service:<id>`); the service fixes it or returns it **to the owner orchestrator** (not to the user) with a note. Questions and briefs follow the owner chain as in D1.
+- **Variant D3b, roles inside a project**: a project's parts are roles (a planner part, a verifier part) instead of areas. Same mechanism one level down; useful only for big projects, so it is a per-project choice, not the default.
+- **Fit**: G1 ✓ (the user still talks to projects; services report to owners, not to the user), G2 ✓ (services are level 1, create nothing), G3 ✓ (`max_services = 2`, their own spawn share), G4 ✓ (services own nothing, so nothing to move), G5 ✓✓ (services on the lowest tier that works), G6 ✓.
+- **Pros**: keeps D1's project context and adds D2's consistency and cheap models exactly where the work is mechanical; builds on what the engine already does (claims, auto-delegation by kind, holds for verification); removes repeated mechanical prompts from every project orchestrator.
+- **Cons**: a second routing dimension (kind before owner) to explain on Why?; a service acting on a project's branch must respect that project's mandate (the engine checks the item owner's mandate, not the service's); one more thing in the sidebar.
+- **Cost in lazyagent**: D1 + S/M (a service is an orchestrator record with `kind: service`, no ownership, a kind filter; claims and auto-delegation already carry the rest).
+
+### D4. By lifecycle stage (a pipeline)
+
+Plan → build → review → ship, one orchestrator per stage; an item moves forward through them (the waterfall of role-playing software agents).
+
+```
+◆ main
+  ▷ plan   2  ▷ build  6  ▷ review  3  ▷ ship  1
+```
+
+- **Routing**: the stage that holds the item; escalation to main.
+- **Fit**: G1 ~, G2 ✓, G3 ~ (per stage), G4 ✗ (items move on their own by stage; owner-driven moves conflict with it), G5 ✓, G6 ✗ (a project's base branch and brief belong to no stage).
+- **Pros**: throughput view (where work piles up); clear done criteria per stage.
+- **Cons**: every stage boundary is a hand-off that drops context; rework loops (review → build) bounce between orchestrators; it is D2 with a fixed order, and lazyagent's Home already shows the stage as the item's state, without an agent per stage.
+- **Cost**: M, for little gain over what Home shows.
+
+### D5. By codebase area
+
+Frontend / backend / infra / data (CODEOWNERS-like): an item goes to the orchestrator of the paths it touches.
+
+```
+◆ main
+  ▣ backend  5   ▣ frontend 3   ▣ infra 1   ▣ data (migrations) 1
+```
+
+- **Routing**: by changed paths (known only after work starts) or a declared area; a change across areas needs a rule (first area, or main).
+- **Fit**: G1 ✗ at the top (a project spans areas: the user talks to several about one feature), G2 ✓, G3 ✓, G4 ~ (ownership drifts as the diff grows), G5 ~, G6 ✗ at the top.
+- **Pros**: deep area context; one owner per file region (the best guard against siblings overwriting each other); maps "migrations go to the default branch" onto a data area naturally.
+- **Cons at the top level**: wrong unit for the user's goals. **As the split inside a project** (parts by area: `billing.api`, `billing.ui`) it is the natural part division, and the doc's examples already use it.
+- **Cost**: as a part split, none beyond D1; at the top, M (path-based routing).
+
+### D6. Flat pool with a dispatcher
+
+One dispatcher (main) and a pool of generalist workers (or worker-orchestrators) that claim the next unblocked task from a shared, file-backed task list. Two levels.
+
+```
+◆ main (dispatcher)   tasks: 12 open · 4 claimed
+  ● a1 ● a2 ● a3 ● a4   (idle: 2)
+```
+
+- **Routing**: everything to the dispatcher; workers self-claim.
+- **Fit**: G1 ✓✓ (one agent), G2 ✓ (2 levels), G3 ✓ (pool size), G4 ~ (nothing to move but tasks), G5 ✓, G6 ✗ (no durable project memory except files).
+- **Pros**: simplest; load balances; lazyagent is close to it today (one orchestrator + `depends_on` + `continue_while_review`).
+- **Cons**: it is today's single orchestrator; the problem this proposal starts from (one context for every project) is unsolved.
+- **Cost**: S, but it does not meet the goal.
+
+### D7. Market / auction (contract net)
+
+Tasks are announced; orchestrators or workers bid (by load, skill, cost); the manager awards.
+
+- **Fit**: G1 ✗ (who to talk to is decided per task), G3 ~, G4 ✗, G6 ✗.
+- **Pros**: good in open systems with many independent agents and real costs to trade.
+- **Cons**: LLM bids are self-reports, not measurements; nondeterministic assignment the user cannot predict; against lazyagent's rule that state is derived by code, not by a model. Nothing here has heterogeneous resources worth an auction beyond the spawn caps the engine already counts.
+- **Cost**: L, for no gain. Rejected.
+
+### D8. Dynamic teams per task
+
+An orchestrator and its team are formed for one goal and dissolved when it is done (recruitment and re-forming as the task evolves).
+
+- **Fit**: a lifetime policy more than an axis. D1's real projects are already dynamic teams at epic scale (created with the epic, retired when its base merges); pseudo projects are the standing ones. For **parts**, dynamic is the right default: create a part for a sub-goal, retire it when its tasks merge.
+- **Cost**: none beyond D1 (`orchestrator_retire`, auto-propose retirement when a part's items are all merged).
+
+### Comparison
+
+| | G1 few to talk to | G2 ≤3 levels | G3 limits | G4 moving | G5 model choice | G6 real + pseudo | Engine cost | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| D1 project | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | L | base |
+| D2 role / D2b inbox type | ~ | ✓ | ~ | ✗ | ✓✓ | ✗ | M | no, as the main axis |
+| **D3 projects + services** | ✓ | ✓ | ✓ | ✓ | ✓✓ | ✓ | L + S/M | **recommended** |
+| D4 lifecycle | ~ | ✓ | ~ | ✗ | ✓ | ✗ | M | no |
+| D5 codebase area | ✗ top / ✓ parts | ✓ | ✓ | ~ | ~ | ✗ top | M / none | as the part split |
+| D6 pool + dispatcher | ✓✓ | ✓ | ✓ | ~ | ✓ | ✗ | S | today; does not solve the problem |
+| D7 market | ✗ | ✓ | ~ | ✗ | ~ | ✗ | L | rejected |
+| D8 dynamic teams | — | ✓ | ✓ | ✓ | ✓ | ✓ | none | as the lifetime of parts |
+
+### Recommendation on the division axis
+
+**D3: divide by project, plus up to two cross-cutting service orchestrators; split projects into parts by area or sub-goal; parts are dynamic.**
+
+- Level 1 holds **project** orchestrators (real and pseudo, ≤ 6) and **service** orchestrators (≤ 2, default none until enabled: start with `ci-keeper`, then `verifier`).
+- Services own nothing, take mechanical items by kind through time-boxed claims, act under the **item owner's** mandate, and return what they cannot fix to the owner orchestrator.
+- Parts are created per sub-goal or area and retired when their items merge (D5 + D8 inside D1).
+- The architecture axis is unchanged: A for main, projects and services; the project folder for all; parts as sessions with an opt-in subagent mode.
+
+This changes the earlier recommendation only by adding services and the part policy; phases gain one step (H5b services) after Home grouping, because services are only worth it once several projects run.
+
+### Prior art (division axes)
+
+Survey 2, 2026-12-07; *unverified* = seen only in search results, not on a fetched page.
+
+| Axis | Source | What it shows |
+|---|---|---|
+| Role | MetaGPT ([arXiv 2308.00352](https://arxiv.org/html/2308.00352)) | PM, architect, project manager, engineer, QA with written procedures and a publish-subscribe message pool; adding roles to an engineer-only setup cut human revisions 10 → 2.5 at ~1.5× cost |
+| Role | ChatDev ([arXiv 2307.07924](https://arxiv.org/html/2307.07924)) | CEO/CTO/programmer/reviewer/tester in a chat chain; removing roles from prompts was the largest ablation drop |
+| Role (counter) | Persona prompts study ([arXiv 2311.10054v2](https://arxiv.org/abs/2311.10054v2)) | Personas in system prompts do not improve performance over no persona (v2 reverses v1): a role is worth it when it owns a different gate and inputs, not a different prompt |
+| Lifecycle | ChatDev ablation | Stopping after coding: quality 0.25; after review 0.37; full chain 0.40: separate review/test stages add value |
+| Lifecycle | Claude Code [code review](https://code.claude.com/docs/en/code-review) | Review as a separate read-only stage with a verify step that drops false positives |
+| Area | GitHub [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) | Path patterns → owners, last match wins |
+| Area | Claude Code [agent teams](https://code.claude.com/docs/en/agent-teams) | Frontend/backend/tests each owned by a teammate; "Two teammates editing the same file leads to overwrites" |
+| Pool | Claude Code agent teams | Shared task list, self-claim with file locks; 3-5 teammates; status can lag; lead may stop early |
+| Pool | OpenAI [Swarm](https://github.com/openai/swarm) → Agents SDK [handoffs](https://openai.github.io/openai-agents-python/handoffs/) | A triage agent hands off through `transfer_to_<agent>` tools |
+| Pool | Blackboard with volunteering agents ([arXiv 2510.01285](https://arxiv.org/abs/2510.01285v2)) | *Unverified*: 13-57 % relative improvement over master-slave |
+| Market | Contract Net Protocol (IEEE Trans. Computers, 1980; [summary](https://en.wikipedia.org/wiki/Contract_Net_Protocol)) | Broadcast calls, no bids when all busy, over-bidding with no penalty; no convincing LLM coding results found (LLM auction papers *unverified*) |
+| Dynamic | AgentVerse ([arXiv 2308.10848](https://arxiv.org/html/2308.10848)) | Recruit → decide → execute → evaluate, team re-formed; HumanEval 87.2 → 89.0 with GPT-4; with a weaker model the group did worse than one agent (correct agents swayed by wrong feedback) |
+| Dynamic | DyLAN ([arXiv 2310.02170](https://arxiv.org/html/2310.02170)) | Agent importance scores prune the team (12 → 8 agents: pass@1 76.2 → 82.9, fewer calls) |
+| Dynamic | AutoAgents ([arXiv 2309.17288](https://arxiv.org/abs/2309.17288)) | Agents generated per task with an observer role |
+| Org design | [Team Topologies](https://teamtopologies.com/key-concepts), [Conway's law](https://martinfowler.com/bliki/ConwaysLaw.html) | Stream-aligned teams own a stream end to end; platform teams serve them "as a service"; cognitive load is the limit. D3 is this shape: projects are stream-aligned, services are the platform |
+| Single vs multi | Cognition [Don't build multi-agents](https://cognition.com/blog/dont-build-multi-agents), Anthropic [research system](https://www.anthropic.com/engineering/multi-agent-research-system) | Implicit decisions conflict between parallel builders; "most coding tasks involve fewer truly parallelizable tasks than research" |
+
+Lessons that decide the axis: divide where state is owned (a project, a branch, a file set), not by persona; keep verification a separate gate (the role split with the best support, hence the `verifier` service); pull from a queue rather than auction; keep the standing structure shallow and stable and make only parts dynamic.
+
 ## Architecture A vs B
 
 ### A. Every orchestrator is a lazyagent session
@@ -205,6 +390,8 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 
 ### Recommendation: A for main and projects, B's folder and an opt-in subagent mode for parts
 
+(This is the architecture axis. On the division axis see "How to divide the orchestrators": projects plus up to two service orchestrators, which run as sessions too.)
+
 - **Levels 0-1 as sessions (A)**: the user's stated needs (days-long life, restore, talk to it, move things, a visible group in the sidebar, engine-enforced limits) are exactly what a session gives and a subagent does not.
 - **The project folder from B, in both**: MANDATE/BRIEF/PLAN/NOTES/AGENTS.md, the orchestrator's cwd. This is what keeps each orchestrator's context small and lets a restored one pick up from files, not from a long transcript.
 - **Parts as sessions by default, subagent mode opt-in** (`part_mode`): a part that only plans and splits a piece of work for a while is a good subagent; a part that owns worktrees and waits on CI must be a session. Start with sessions (one model, one code path); add `subagent` once the project level has run for a while and if part sessions prove idle and wasteful.
@@ -217,6 +404,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 |---|---|---|
 | store | `hierarchy` (new `engine/hierarchy.py`) | orchestrator records, `owner[key]`, moves log; persisted at once; `subtree(id)`, `chain(key)`, `can_move(by, what, to)`, limits |
 | method / MCP | `orchestrator_create` | `{title, level: project \| part, parent?, kind: project \| pseudo, epic?, base_branch?, model?, mandate?}` → record; user any; orchestrator token: one level down, its own children only; checks `max_projects` / `max_parts_per_project`; creates the folder, renders MANDATE.md, creates the integration worktree for real projects, spawns the session |
+| store / config | service orchestrators (D3) | record `kind: service`, level 1, owns nothing, `takes: [ci_red, conflict_with_base, base_sync, verify, attest]`; `[inbox] auto_delegate` target `service:<id>` makes a claim for it; it acts under the **item owner's** mandate and `orchestrator_release {outcome: "returned"}` hands the item to the owner orchestrator, not the user |
 | method / MCP | `orchestrator_list` | the tree with per-node counts (worktrees, running agents, open briefs, ball) |
 | method / MCP | `orchestrator_retire` | `{id, items_to?}`; user, or the parent as a proposal |
 | method / MCP | `hierarchy_move` | `{key \| orch_id, to}`; scope rules above; returns the effects (re-routed briefs, ended holds, base mismatch) |
@@ -265,6 +453,8 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 │ ┃ ┃   fix-csv-export          …  —          │
 │ ┃ ▸ ■ misc     pseudo           3 wt ⚑0   │
 │ ┃   (main) chore-deps          #46  ✔  —    │  ← items owned by main
+│ ┃ ⚙ ci-keeper  service   serving 1 · 1 queued│  ← D3 service: owns nothing
+│ ┃ ⚙ verifier   service   idle               │
 │ + New project…                               │
 └──────────────────────────────────────────────┘
 ```
@@ -377,6 +567,7 @@ Survey done 2026-12-07 from public docs; items not confirmed on a fetched page a
 | H3 | `hierarchy-h3-sidebar` | desktop sidebar tree, collapse, counts, ball; create dialog | screenshot tests per level, light/dark |
 | H4 | `hierarchy-h4-move` | `hierarchy_move` + dialog + drag; re-route, holds, base mismatch | moving an item moves its open brief; a project cannot move into another project |
 | H5 | `hierarchy-h5-home` | Home: owner column, In flight groups, filter chip, one strip per orchestrator | grouped Home screenshots |
+| H5b | `hierarchy-h5b-services` | service orchestrators (D3): `kind: service`, auto-delegation target `service:<id>`, return to the owner orchestrator; `ci-keeper` first, `verifier` second; sidebar ⚙ rows | a red CI on a project's branch reaches ci-keeper, and what it cannot fix reaches the project orchestrator, not the user |
 | H6 | `hierarchy-h6-parts` | part orchestrators (sessions); `part_mode = subagent` as an experiment; TUI indent | a part owns worktrees; a part cannot create an orchestrator |
 | H7 | `hierarchy-h7-providers` | Codex/Gemini model flags and tier lists; Codex as a project orchestrator if its status signal is good enough | — |
 
@@ -407,3 +598,5 @@ H0 is independent and useful alone. H1 changes nothing visible but a field. H2 i
 5. Default part limit (2) and per-project shares (4 agents, 15 spawns/day): right numbers?
 6. Model ceiling: the CLI default at spawn time (proposed), or the orchestrator's own model?
 7. Does a pseudo project need its own orchestrator session, or can "bugs" and "misc" be owned by main with only a sidebar group (cheaper)? Proposed: a session, since the user wants to talk to them, but `kind: group` (no session) is a cheap variant.
+8. Division axis: projects + services (D3, recommended), projects only (D1), or roles (D2)? Which services first (`ci-keeper`, `verifier`)?
+9. Do services return what they cannot fix to the owner orchestrator (proposed) or straight to the user?
