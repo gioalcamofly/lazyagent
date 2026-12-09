@@ -586,7 +586,7 @@ async def test_a_bots_review_decision_alone_is_not_a_human_approval():
 
 
 @pytest.mark.parametrize("draft", [True, False])
-async def test_a_pr_the_owner_approved_is_not_delegated(draft):
+async def test_a_pr_whose_head_the_owner_approved_is_not_delegated(draft):
     engine, clock = _engine()
     engine.worktree_service._pr_infos[FEAT] = PrInfo(
         7, "Feat", "OPEN", [], mergeable="CONFLICTING", head_sha="a" * 40, is_draft=draft)
@@ -597,6 +597,21 @@ async def test_a_pr_the_owner_approved_is_not_delegated(draft):
     await _pass(engine)
     agent.send_input.assert_not_called()
     assert _skipped(engine) == "auto-delegation skipped: you approved the PR"
+
+
+async def test_commits_after_the_owners_approval_are_delegated():
+    engine, clock = _engine()
+    # The head moved past the approved commit: the approval no longer covers it.
+    engine.worktree_service._pr_infos[FEAT] = PrInfo(
+        7, "Feat", "OPEN", [], mergeable="CONFLICTING", head_sha="b" * 40)
+    engine.overlay.owner_approvals[KEY] = {
+        "key": KEY, "branch": "feat", "pr": 7, "sha": "a" * 40, "at": clock.now,
+        "source": "agent", "note": ""}
+    agent = _agent(engine, "a1", "waiting")
+    await _pass(engine)
+    [text] = _sent(agent)
+    assert text.startswith("lazyagent auto-delegation (attempt 1 of 2)")
+    assert _skipped(engine) is None
 
 
 async def test_an_item_held_by_the_orchestrator_is_not_delegated():

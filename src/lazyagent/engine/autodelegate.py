@@ -65,7 +65,9 @@ nobody holding it. At most one engine brief per item is open at a time.
 an item whose row is parked (the user's park or a feeder's ``waiting``),
 held by an orchestrator or passed to it by the user, or whose open PR is
 approved: by a human reviewer on GitHub, or by the user outside it
-(``owner_approve``, draft or not). Such a PR only waits to be merged. A
+(``owner_approve``, draft or not, while its head is the approved commit: a
+commit after the approval needs a new one). Such a PR only waits to be
+merged. A
 dismissed item, or one the user parked by itself, never reaches this pass
 (``actionables.flush`` hides it). The row says why
 (``auto-delegation skipped: <reason>``, in Why? too), and the engine log
@@ -220,9 +222,10 @@ def skip_reason(engine: Any, row: dict[str, Any]) -> str | None:
         return None
     if pr.approved_by if pr.approved_by is not None else pr.review_decision == "APPROVED":
         return "the PR is approved by a reviewer"
-    # One for this PR whose commit is still in its head (a force push loses it).
+    # An approval covers only the commit it approved: once the head moved
+    # past it (any commit after, or a force push), the item is delegated.
     fact = engine.owner_approvals.fact(row["key"], pr)
-    if fact is not None and fact.state != "lost":
+    if fact is not None and fact.state == "head":
         return "you approved the PR"
     return None
 
