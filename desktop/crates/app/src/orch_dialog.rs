@@ -258,9 +258,17 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
         let params = d.params();
         s.new_orch = Some(d);
         s.conn.request(METHOD, params, |s, reply| match reply {
-            Ok(_) => {
+            Ok(v) => {
                 s.new_orch = None;
-                s.toast(Severity::Info, "Orchestrator created");
+                // Params the engine took but does not apply yet (limits).
+                let ignored: Vec<&str> =
+                    v["ignored"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+                let text = if ignored.is_empty() {
+                    "Orchestrator created".to_string()
+                } else {
+                    format!("Orchestrator created; not applied yet: {}", ignored.join(", "))
+                };
+                s.toast(Severity::Info, text);
                 s.fetch_hierarchy();
             }
             Err(e) => match &mut s.new_orch {

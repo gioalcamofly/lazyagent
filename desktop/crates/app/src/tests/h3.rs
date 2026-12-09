@@ -316,6 +316,42 @@ fn the_create_dialog_sends_orchestrator_create() {
     h.get_by_label("Scope");
 }
 
+#[test]
+fn a_refused_create_stays_in_the_dialog_as_an_error() {
+    let (mut h, _) = cards(true, Some(tree()), false);
+    // An engine that refuses parts (a later phase) and reports what it ignores.
+    *h.state().state.conn.fake.lock().unwrap() = Some(Box::new(|method, params| match method {
+        "orchestrator_create" if params["level"] == "part" => {
+            Some(Err(lazyagent_proto::ClientError::Rpc(lazyagent_proto::RpcError {
+                code: "invalid_params".into(),
+                message: "Part orchestrators come in a later phase: create a project".into(),
+                data: None,
+            })))
+        }
+        "orchestrator_create" => Some(Ok(json!({"ignored": ["limits"]}))),
+        _ => Some(Ok(json!({}))),
+    }));
+    h.state_mut().state.open_new_orch(Some("billing".into()));
+    h.state_mut().state.new_orch.as_mut().unwrap().title = "API".into();
+    h.run_steps(2);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    let d = h.state().state.new_orch.clone().expect("still open");
+    assert!(!d.busy, "Create again is possible");
+    h.get_by_label_contains("Could not create it: ");
+    h.get_by_label_contains("later phase");
+    // A project goes through; the toast names what is not applied yet.
+    h.state_mut().state.new_orch = None;
+    h.state_mut().state.open_new_orch(None);
+    let d = h.state_mut().state.new_orch.as_mut().unwrap();
+    (d.title, d.base) = ("payments".into(), "payments".into());
+    h.run_steps(2);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(h.state().state.new_orch.is_none());
+    assert!(h.state().state.toasts.iter().any(|t| t.text == "Orchestrator created; not applied yet: limits"));
+}
+
 // --- Screenshots ---------------------------------------------------------------
 
 fn shots_dir() -> std::path::PathBuf {
