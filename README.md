@@ -358,6 +358,15 @@ remove = "git worktree remove ../{name}"
 # ended (stopped, crashed, or the machine rebooted). Default: only offer them
 # (lazyagent engine restore).
 # restore_on_start = true
+
+[hierarchy]
+# Orchestrators by project (proposal 0015), being built in phases. Today: each
+# work item gets an owner orchestrator (status_list rows carry `owner`; the
+# orchestrator_list tool shows the tree), kept in the engine's state dir. Off
+# (the default): no owner on the rows and nothing is recorded.
+# enabled = false
+# max_projects = 6
+# max_parts_per_project = 2
 ```
 
 ### Permission modes

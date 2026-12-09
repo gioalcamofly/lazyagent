@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import overlay as overlay_mod
+from lazyagent.engine.hierarchy import add_owner
 from lazyagent.engine.trackers import TrackerFact
 from lazyagent.engine.work_items import EXT_PREFIX
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
@@ -1420,6 +1421,8 @@ class StatusProjection:
             row["seen_at"] = overlay.seen_at(key)
             row["last_event_at"] = overlay.last_event_at(key)
             row["last_step"] = last_step(overlay.timeline.get(key, ()))
+        # Who owns each item (proposal 0015; only with [hierarchy] enabled).
+        add_owner(self._engine, rows)
         for key in [k for k in self._seen if k not in rows]:
             del self._seen[key]
         for key in [k for k in self._derived if k not in rows]:

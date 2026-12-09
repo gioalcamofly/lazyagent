@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Orchestrator hierarchy, first phase (`[hierarchy] enabled`, off by
+  default): the engine keeps main, project and part orchestrators and each
+  work item's owner (from whoever created its worktree or spawned its first
+  agent: an orchestrator, the owner of a spawning agent's item, else main),
+  across restarts. `status_list` rows carry `owner {id, level, title, path}`;
+  the read-only `orchestrator_list` (MCP and IPC) shows the tree with counts
+  per node. Off, rows and files are unchanged
 - `lazyagent prompts install|status|uninstall|diff`: lazyagent's guidance in
   your agent CLIs' prompts (a generated `lazyagent` skill and a short pointer
   in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md`;

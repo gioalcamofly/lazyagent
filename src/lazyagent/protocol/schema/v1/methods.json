@@ -915,7 +915,18 @@
         "depends_on": {"type": "array", "items": {"type": "string"}, "description": "The linked feeder work item's dependencies (URLs); absent when none is linked."},
         "waits_on": {"type": "array", "items": {"$ref": "#/$defs/work_item_dependency"}, "description": "Of those, the ones still open or in review: 'waits on <title>'."},
         "feeder": {"$ref": "#/$defs/work_item", "description": "The feeder work item linked by the branch (its ticket key or its branch); absent when none is. On a review request's row, also the one whose URL is the PR's, or whose ticket is the key in the PR's title."},
-        "review_request": {"$ref": "#/$defs/review_request", "description": "The open request for the user's review on the row's PR (feature review_requests); absent when there is none."}
+        "review_request": {"$ref": "#/$defs/review_request", "description": "The open request for the user's review on the row's PR (feature review_requests); absent when there is none."},
+        "owner": {"$ref": "#/$defs/row_owner", "description": "The orchestrator that owns the work item (feature hierarchy, proposal 0015): on every row with [hierarchy] enabled, absent when it is off."}
+      }
+    },
+    "row_owner": {
+      "type": "object",
+      "required": ["id", "level", "title", "path"],
+      "properties": {
+        "id": {"type": "string", "description": "The orchestrator's id (main, a project's or a part's slug); orch:<id> refers to it."},
+        "level": {"enum": ["main", "project", "part"]},
+        "title": {"type": "string"},
+        "path": {"type": "array", "items": {"type": "string"}, "description": "Short names from the project down: [] for main, [\"billing\", \"api\"] for a part."}
       }
     },
     "review_request": {
@@ -2479,6 +2490,72 @@
       }
     },
     "settings_set.result": {"$ref": "#/$defs/settings_get.result"},
+    "orchestrator_list.params": {
+      "type": "object",
+      "description": "Feature hierarchy (proposal 0015 H1). Read-only.",
+      "properties": {
+        "caller": {"$ref": "#/$defs/notes_caller"}
+      }
+    },
+    "orchestrator_list.result": {
+      "type": "object",
+      "required": ["enabled", "root"],
+      "properties": {
+        "enabled": {"type": "boolean", "description": "[hierarchy] enabled; false: root is null and rows carry no owner."},
+        "limits": {
+          "type": "object",
+          "required": ["max_projects", "max_parts_per_project"],
+          "properties": {
+            "max_projects": {"type": "integer", "minimum": 0},
+            "max_parts_per_project": {"type": "integer", "minimum": 0}
+          }
+        },
+        "root": {"oneOf": [{"$ref": "#/$defs/orchestrator_node"}, {"type": "null"}], "description": "orch:main, with its projects and their parts."}
+      }
+    },
+    "orchestrator_node": {
+      "type": "object",
+      "required": ["id", "level", "parent", "title", "kind", "state", "ref", "path", "counts", "total", "children"],
+      "properties": {
+        "id": {"type": "string"},
+        "level": {"enum": ["main", "project", "part"]},
+        "parent": {"type": ["string", "null"], "description": "The parent's id; null for main."},
+        "title": {"type": "string"},
+        "kind": {"enum": ["project", "pseudo"], "description": "A real project (an epic, a base branch) or a pseudo one (bugs, misc); main is pseudo."},
+        "epic": {"type": ["string", "null"]},
+        "base_branch": {"type": ["string", "null"]},
+        "folder": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "created_by": {"type": "string"},
+        "created_at": {"type": "number"},
+        "state": {"enum": ["active", "paused", "retired"]},
+        "ref": {"type": "string", "description": "orch:<id>."},
+        "path": {"type": "array", "items": {"type": "string"}},
+        "counts": {"$ref": "#/$defs/orchestrator_counts", "description": "The work items this orchestrator owns itself."},
+        "total": {"$ref": "#/$defs/orchestrator_counts", "description": "Its whole subtree: itself and its descendants."},
+        "children": {"type": "array", "items": {"$ref": "#/$defs/orchestrator_node"}}
+      }
+    },
+    "orchestrator_counts": {
+      "type": "object",
+      "required": ["worktrees", "running_agents", "open_briefs", "balls", "ball"],
+      "properties": {
+        "worktrees": {"type": "integer", "minimum": 0},
+        "running_agents": {"type": "integer", "minimum": 0},
+        "open_briefs": {"type": "integer", "minimum": 0},
+        "balls": {
+          "type": "object",
+          "required": ["you", "stalled", "agent", "others"],
+          "properties": {
+            "you": {"type": "integer", "minimum": 0},
+            "stalled": {"type": "integer", "minimum": 0},
+            "agent": {"type": "integer", "minimum": 0},
+            "others": {"type": "integer", "minimum": 0}
+          }
+        },
+        "ball": {"enum": ["you", "stalled", "agent", "others", null], "description": "The most urgent ball among its items; null: none."}
+      }
+    },
     "list_events.result": {
       "type": "object",
       "required": ["events", "cursor", "truncated"],

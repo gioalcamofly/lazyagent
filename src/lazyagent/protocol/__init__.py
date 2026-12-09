@@ -118,6 +118,8 @@ LEGACY_METHODS: tuple[str, ...] = (
     # The desktop's Settings page.
     "settings_get",
     "settings_set",
+    # The orchestrator tree (proposal 0015 H1), read-only.
+    "orchestrator_list",
 )
 
 # The methods protocol v1 adds.
