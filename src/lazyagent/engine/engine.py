@@ -85,6 +85,7 @@ from lazyagent.engine.owner_approvals import OwnerApprovals
 from lazyagent.engine.review_commits import ReviewCommits
 from lazyagent.engine.autodelegate import AutoDelegate
 from lazyagent.engine.claims import Claims, claims_path
+from lazyagent.engine.hierarchy import Hierarchy, hierarchy_path
 from lazyagent.engine.delegation import Delegations
 from lazyagent.engine.explain import Explainer
 from lazyagent.engine.decisions import Decisions
@@ -309,6 +310,9 @@ class Engine:
         self.actionables.add_detector(self.overlay.items)
         # Work items from external feeders (work_items_upsert).
         self.work_items = WorkItems(self)
+        # Orchestrators and the owners of work items (proposal 0015), used
+        # only while [hierarchy] enabled.
+        self.hierarchy = Hierarchy()
         self.status = StatusProjection(self)
         # The rule files (proposal 0014 R2): the catalog the rows use.
         self.rules = RulesHub(lambda: self.repo_root, self.events.emit)
@@ -416,6 +420,8 @@ class Engine:
             self.work_items.open(work_items_path(self.repo_root))
             # After the overlay: what a restart ended lands on its timeline.
             self.claims.open(claims_path(self.repo_root))
+            # Read on first use, only while [hierarchy] enabled.
+            self.hierarchy.attach(hierarchy_path(self.repo_root))
         self.actionables.start()
         self.status.start()
         if (
@@ -533,6 +539,11 @@ class Engine:
     def load_config(self) -> None:
         root = self.repo_root
         self.config = self._config_loader(root) if root else Config()
+        hierarchy = getattr(self.config, "hierarchy", None)
+        for name in ("max_projects", "max_parts_per_project"):
+            value = getattr(hierarchy, name, None)
+            if type(value) is int:
+                setattr(self.hierarchy, name, value)
         self.trackers = TrackerHub.from_configs(
             self._tracker_loader(root) if root else [], root
         )

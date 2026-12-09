@@ -738,6 +738,89 @@ pub struct StatusRow {
     /// `review_requests`): the row may have no worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_request: Option<ReviewRequest>,
+    /// The orchestrator that owns the work item (feature `hierarchy`,
+    /// proposal 0015): on every row with `[hierarchy] enabled`, else absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<RowOwner>,
+}
+
+/// A row's owner orchestrator (`status_row.owner`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RowOwner {
+    pub id: String,
+    /// `main` · `project` · `part`.
+    pub level: String,
+    pub title: String,
+    /// Short names from the project down: `[]` for main.
+    pub path: Vec<String>,
+}
+
+/// `orchestrator_list` (feature `hierarchy`): the orchestrator tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorList {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<HierarchyLimits>,
+    /// `orch:main`; None while the hierarchy is off.
+    pub root: Option<OrchestratorNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HierarchyLimits {
+    pub max_projects: u32,
+    pub max_parts_per_project: u32,
+}
+
+/// One orchestrator in `orchestrator_list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorNode {
+    pub id: String,
+    /// `main` · `project` · `part`.
+    pub level: String,
+    pub parent: Option<String>,
+    pub title: String,
+    /// `project` (real) · `pseudo`.
+    pub kind: String,
+    #[serde(default)]
+    pub epic: Option<String>,
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub created_by: String,
+    #[serde(default)]
+    pub created_at: f64,
+    /// `active` · `paused` · `retired`.
+    pub state: String,
+    /// `orch:<id>`.
+    pub r#ref: String,
+    pub path: Vec<String>,
+    /// The items it owns itself.
+    pub counts: OrchestratorCounts,
+    /// Its whole subtree.
+    pub total: OrchestratorCounts,
+    pub children: Vec<OrchestratorNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorCounts {
+    pub worktrees: u32,
+    pub running_agents: u32,
+    pub open_briefs: u32,
+    pub balls: OrchestratorBalls,
+    /// The most urgent ball among its items; None: none.
+    pub ball: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorBalls {
+    pub you: u32,
+    pub stalled: u32,
+    pub agent: u32,
+    pub others: u32,
 }
 
 /// An open request for the user's review (`status_row.review_request`).

@@ -205,6 +205,9 @@ FEATURES: tuple[str, ...] = (
     # Whether GitHub answers (github_health.py): status_list github, the
     # github.updated event; a failed poll keeps the last PR data.
     "github_health",
+    # The orchestrator hierarchy (proposal 0015 H1): orchestrator_list and
+    # the row owner {id, level, title, path}, both with [hierarchy] enabled.
+    "hierarchy",
 )
 
 STREAM_RESIZED = "stream.resized"

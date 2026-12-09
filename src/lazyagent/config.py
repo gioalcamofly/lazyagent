@@ -188,6 +188,17 @@ class NotesConfig:
 
 
 @dataclass
+class HierarchyConfig:
+    """``[hierarchy]`` (proposal 0015): main, project and part orchestrators.
+    Off by default: no ``owner`` on the rows, ``orchestrator_list`` says it
+    is off, nothing written."""
+
+    enabled: bool = False
+    max_projects: int = 6
+    max_parts_per_project: int = 2
+
+
+@dataclass
 class Config:
     """Application configuration loaded from .lazyagent.toml."""
 
@@ -198,6 +209,7 @@ class Config:
     notes: NotesConfig = field(default_factory=NotesConfig)
     status: StatusConfig = field(default_factory=StatusConfig)
     inbox: InboxConfig = field(default_factory=InboxConfig)
+    hierarchy: HierarchyConfig = field(default_factory=HierarchyConfig)
     default_branch: str = DEFAULT_BRANCH
 
     @property
@@ -329,8 +341,23 @@ def load_config(repo_root: str | Path) -> Config:
         notes=_notes_config(data.get("notes", {})),
         status=_status_config(data.get("status", {})),
         inbox=_inbox_config(data.get("inbox", {})),
+        hierarchy=_hierarchy_config(data.get("hierarchy", {})),
         default_branch=default_branch,
     ))
+
+
+def _hierarchy_config(data: object) -> HierarchyConfig:
+    """``[hierarchy]``; a missing or invalid value keeps its default."""
+    config = HierarchyConfig()
+    if not isinstance(data, dict):
+        return config
+    if isinstance(data.get("enabled"), bool):
+        config.enabled = data["enabled"]
+    for name in ("max_projects", "max_parts_per_project"):
+        value = data.get(name)
+        if type(value) is int and value >= 0:
+            setattr(config, name, value)
+    return config
 
 
 def _model_config(agents: object, where: object) -> dict[str, Any]:

@@ -389,6 +389,27 @@ async def status_list(include_done: bool = False) -> dict:
 
 
 @mcp.tool()
+async def orchestrator_list() -> dict:
+    """The orchestrator tree: main, its projects and their parts, each with
+    the counts of the work items it owns (``counts``) and of its whole
+    subtree (``total``): worktrees, running agents, open briefs, and the
+    balls (``ball``: the most urgent one). Read-only.
+
+    Use it to see who owns what before acting on a work item; each
+    status_list row's ``owner`` names the same nodes. With ``[hierarchy]
+    enabled`` false (the default) the result is ``{enabled: false, root:
+    null}`` and rows carry no owner.
+
+    Returns:
+        Object with ``enabled``, ``limits`` (max_projects,
+        max_parts_per_project) and ``root`` (a node: id, level, parent,
+        title, kind, epic, base_branch, state, ref, path, counts, total,
+        children).
+    """
+    return await _get_client().call("orchestrator_list", _add_caller({}))
+
+
+@mcp.tool()
 async def rules_explain(key: str) -> dict:
     """Why a work item's row is in its state, from the engine's rules: the
     rule that matched (built-in, or the user's global or repo rules.toml,

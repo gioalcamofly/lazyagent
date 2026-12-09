@@ -27,6 +27,7 @@ from lazyagent.agent_providers import (
     check_permission_mode,
 )
 from lazyagent.engine import actions, approvals
+from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine import overlay as overlay_mod
 from lazyagent.engine.claims import HOLDER, NOTHING_TO_RELEASE, agent_holder
 from lazyagent.engine.events import ENGINE_RESTORED, REVIEW_REPLIED
@@ -234,6 +235,7 @@ class EngineMethods:
             "review_reply": self.review_reply,
             "review_replies": self.review_replies,
             "status_list": self.status_list,
+            "orchestrator_list": self.orchestrator_list,
             "actionables_list": self.actionables_list,
             "actionables_get": self.actionables_get,
             "actionables_mark": self.actionables_mark,
@@ -304,6 +306,22 @@ class EngineMethods:
             return "engine"
         return overlay_mod.actor_of(role, slot[1] if slot is not None else "")
 
+    def _record_owner(self, params: dict, branch: str) -> None:
+        """Default the new worktree's owner from its creator (proposal 0015;
+        nothing while [hierarchy] is off). A token whose agent is gone
+        counts as the user's."""
+        if not hierarchy_mod.enabled(self._engine):
+            return
+        from lazyagent.engine.status import repo_name
+
+        try:
+            role, slot = self._caller(params)
+        except ValueError:
+            role, slot = USER_BY, None
+        hierarchy_mod.record_creation(
+            self._engine, f"{repo_name(self._engine)}:{branch}", role, slot
+        )
+
     async def list_worktrees(self, params: dict) -> Any:
         """List all worktrees with agent status and git status."""
         return self._engine.worktrees_payload()
@@ -343,6 +361,7 @@ class EngineMethods:
         created = await self._engine.create_worktree(
             branch, base_branch, extra, env=env
         )
+        self._record_owner(params, created.branch)
         if created.job_id is not None:
             return {
                 "path": created.path,
@@ -516,6 +535,10 @@ class EngineMethods:
                 self._engine.overlay.set_spawned(
                     key, info.agent_id, by, self._engine.status.clock(), path=parent
                 )
+        if kind == AGENT_KIND:
+            hierarchy_mod.record_creation(
+                self._engine, self._engine.status.key_of(worktree_path), role, caller_slot
+            )
         if held_key is not None:
             responder.record_action(
                 held_key, "spawn_worker", mandate=mandate,
@@ -1043,6 +1066,15 @@ class EngineMethods:
         worktree_path = params.get("worktree_path") or None
         replies = self._engine.review_store().replies(worktree_path)
         return {"replies": [r.to_dict() for r in replies]}
+
+    async def orchestrator_list(self, params: dict) -> Any:
+        """The orchestrator tree (proposal 0015), read-only: main and its
+        projects and parts, each with the counts of the work items it owns
+        (``counts``) and of its subtree (``total``): worktrees, running
+        agents, open briefs, balls and the most urgent ball. With
+        ``[hierarchy] enabled`` false: ``{enabled: false, root: null}``."""
+        self._caller(params)
+        return hierarchy_mod.orchestrator_list(self._engine)
 
     async def status_list(self, params: dict) -> Any:
         """The work items (proposal 0013): one row per branch with who has
