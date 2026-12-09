@@ -15,6 +15,7 @@
           "instruction": "review the diff",
           "kind": "agent",
           "label": "Reviewer",
+          "model": null,
           "notes_id": null,
           "permission_mode": "bypass",
           "provider": "claude",

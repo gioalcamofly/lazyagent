@@ -71,6 +71,9 @@ pub struct Agent {
     /// from older engines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// The model alias it was started with; absent: the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,6 +188,15 @@ pub struct SpawnResult {
     pub cursor: u64,
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The model alias it runs on; absent: the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The alias asked for, when it was clamped to the ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamped_from: Option<String>,
+    /// Why the model is not the one asked for or recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -308,6 +320,10 @@ pub struct RestorableAgent {
     /// Its session notes (proposal 0011); absent from older engines.
     #[serde(default)]
     pub notes_id: Option<String>,
+    /// The model alias it ran on, which a restore starts it on again; null:
+    /// the CLI's default. Absent from older engines.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -327,6 +343,15 @@ pub struct RestoredAgent {
     pub resumed: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// The model alias it was restored on; absent: the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The alias asked for, when it was clamped to the ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamped_from: Option<String>,
+    /// Why the model is not the one asked for or recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -475,6 +500,15 @@ pub struct AgentSpawned {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// The model alias it was started with; absent: the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The alias asked for, when it was clamped to the ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamped_from: Option<String>,
+    /// Why the model is not the one asked for or recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -839,6 +873,9 @@ pub struct RowAgent {
     pub id: String,
     pub status: String,
     pub since: f64,
+    /// The model alias it was started with; absent: the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// `orchestrator` for its workers (newer engines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawned_by: Option<String>,
