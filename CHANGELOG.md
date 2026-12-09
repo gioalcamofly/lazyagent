@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names a mode other than "cli"
 
 ### Changed
+- Auto-delegation leaves alone what is not an agent's to touch: a parked or
+  feeder-waiting row, and an item an orchestrator holds or you passed to it.
+  The row and Why? say `auto-delegation skipped: <reason>`. An approved PR is
+  still delegated (red CI, a conflict): park it to keep it untouched. A spawn
+  refused by `max_concurrent_agents` or `max_spawns_per_day` no longer uses up
+  an attempt: the row says "auto-delegation waiting for a free agent slot" and
+  the attempt runs once the caps have room
 - The lazyagent skill: while the user is talking to you in your terminal, ask
   there in plain text, and use `request_decision` when they are away; a brief
   answered in conversation is closed right away with `decision_withdraw`

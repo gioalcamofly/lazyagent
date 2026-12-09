@@ -120,6 +120,12 @@ def _item_id(params: dict) -> str:
     return item_id
 
 
+class SpawnCapRefused(ValueError):
+    """A spawn refused by ``max_spawns_per_day`` or ``max_concurrent_agents``:
+    a full cap, not a failure of what asked for it (auto-delegation waits for
+    a free slot, engine/autodelegate.py)."""
+
+
 class SpawnCaps:
     """``[orchestrator] max_spawns_per_day`` / ``max_concurrent_agents``,
     applied to the spawns asked for with an agent token. One per engine:
@@ -132,15 +138,26 @@ class SpawnCaps:
         self._pending = 0
 
     def reserve(self, engine: Engine) -> float:
-        """Take one spawn from the caps, or raise ``ValueError`` (a
-        VALIDATION_ERROR) saying which one is full. Give it back with
-        :meth:`release` when the spawn fails, :meth:`done` when it starts."""
+        """Take one spawn from the caps, or raise :class:`SpawnCapRefused`
+        (a ``ValueError``: a VALIDATION_ERROR) saying which one is full.
+        Give it back with :meth:`release` when the spawn fails, :meth:`done`
+        when it starts."""
+        full = self.full(engine)
+        if full is not None:
+            raise SpawnCapRefused(full)
+        self._spawns.append(self.clock())
+        self._pending += 1
+        return self._spawns[-1]
+
+    def full(self, engine: Engine) -> str | None:
+        """Why a spawn would be refused now (which cap is full), or None;
+        takes nothing."""
         config = engine.config.orchestrator
         now = self.clock()
         self._spawns = [t for t in self._spawns if now - t < _DAY]
         cap = config.max_spawns_per_day
         if cap and len(self._spawns) >= cap:
-            raise ValueError(
+            return (
                 f"spawn refused: agents spawned {len(self._spawns)} agents in "
                 f"the last 24 h (max_spawns_per_day = {cap} in [orchestrator] "
                 "of .lazyagent.toml). Ask the user to spawn it."
@@ -150,14 +167,12 @@ class SpawnCaps:
             len(engine.agent_ids(wt.path)) for wt in engine.worktrees
         )
         if cap and running >= cap:
-            raise ValueError(
+            return (
                 f"spawn refused: {running} agents are running "
                 f"(max_concurrent_agents = {cap} in [orchestrator] of "
                 ".lazyagent.toml). Stop one first, or ask the user."
             )
-        self._spawns.append(now)
-        self._pending += 1
-        return now
+        return None
 
     def done(self) -> None:
         self._pending -= 1

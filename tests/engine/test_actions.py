@@ -582,6 +582,23 @@ async def test_ci_red_is_auto_delegated_to_the_owner_within_the_limits():
 
 
 @pytest.mark.asyncio
+async def test_ci_red_on_an_approved_pr_is_auto_delegated():
+    gh = _red_gh()
+    pr = _pr(SHA_A)
+    pr.review_decision, pr.approved_by = "APPROVED", ["peer"]
+    engine, hub, clock = _engine(gh, inbox=InboxConfig(auto_delegate=["ci_red"]), pr=pr)
+    engine.overlay.owner_approvals["repo:feat"] = {
+        "key": "repo:feat", "branch": "feat", "pr": 7, "sha": SHA_A, "at": clock.now,
+        "source": "agent", "note": ""}
+    engine.autodelegate.teammate = AsyncMock(return_value=False)
+    await hub.poll(["feat"])
+    session = _agent(engine, "a1", "waiting")
+    await _pass(engine)
+    [text] = [c.args[0] for c in session.send_input.await_args_list]
+    assert text.startswith("lazyagent auto-delegation (attempt 1 of 2): branch feat has red CI")
+
+
+@pytest.mark.asyncio
 async def test_ci_red_is_off_unless_listed():
     gh = _red_gh()
     engine, hub, _ = _engine(gh, inbox=InboxConfig(auto_delegate=["conflict_with_base"]))
