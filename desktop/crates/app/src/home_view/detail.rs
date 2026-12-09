@@ -268,7 +268,7 @@ fn facts_line(ui: &mut Ui, c: &LineCtx, l: &Line) {
 
 /// Rare or not usable now: under "More…" (Pass while it cannot be used,
 /// its reason on hover; Notes, Why?, Label…).
-fn rare(b: &Button) -> bool {
+pub(super) fn rare(b: &Button) -> bool {
     b.more || !b.enabled || matches!(b.act, Act::LabelOpen(_))
 }
 

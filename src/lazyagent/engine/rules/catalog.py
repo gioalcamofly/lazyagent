@@ -98,7 +98,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "all_seen": ("Shift+M", "Mark all seen"),
     "revert": ("Shift+U", "Revert the orchestrator's decision"),
     "why": ("w", "Why is this row in this state?"),
-    "fold": ("f", "Fold In flight"),
+    "fold": ("i", "Fold In flight"),
     "fold_parked": ("Shift+Z", "Fold Parked"),
 }
 # The verb words the built-ins use; a user rule may add its own word.

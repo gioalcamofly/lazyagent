@@ -71,10 +71,9 @@ fn a_deep_item_under_a_round_line_shows_in_to_sit_down_with_and_names_itself() {
     assert!(h.query_by_label("2 items").is_none());
     // The ghost line in To sit down with: its verb, its state, its place.
     h.get_by_label("Address review");
-    h.get_by_label("· changes requested");
-    h.get_by_label("under its Fix CI in the Round");
+    h.get_by_label("under its Fix CI in the Round · changes requested");
     // A click expands the ghost itself (I4g), which lists every item.
-    h.get_by_label("under its Fix CI in the Round").click();
+    h.get_by_label_contains("under its Fix CI in the Round").click();
     h.run_steps(3);
     assert_eq!(h.state().state.home.expanded.as_deref(), Some("repo:tax\nR:/r/repo-tax:7"));
     show_more(&mut h);

@@ -323,7 +323,8 @@ Single letters act on the selected line. Shifted keys ask first or are bigger.
 | `⇧U` | Revert the orchestrator's decision (asks first) |
 | `t` | The orchestrator's actions today |
 | `Ctrl+Z` | Undo the last dismiss, park, delegate, pass or deny |
-| `f` | Fold In flight |
+| `f` | Focus mode: one inbox card at a time (↑ ↓ move, Enter opens, Esc leaves) |
+| `i` | Fold In flight |
 | `g w  g h` | The worktrees / back to Home |
 | `?` | This page, at Home |
 
@@ -378,7 +379,7 @@ Single letters act on the selected line. Shifted keys ask first or are bigger.
 | `all_seen` | `⇧M` | Mark all seen |
 | `revert` | `⇧U` | Revert the orchestrator's decision |
 | `why` | `w` | Why is this row in this state? |
-| `fold` | `f` | Fold In flight |
+| `fold` | `i` | Fold In flight |
 | `fold_parked` | `⇧Z` | Fold Parked |
 
 ## Why is this line here?

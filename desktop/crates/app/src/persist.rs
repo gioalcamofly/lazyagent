@@ -60,6 +60,9 @@ pub struct Saved {
     /// In flight's "N done today" group unfolded (folded by default).
     #[serde(default)]
     pub home_done_open: bool,
+    /// Home's cards in comfortable density (compact by default).
+    #[serde(default)]
+    pub home_comfortable: bool,
 }
 
 impl Saved {

@@ -3964,7 +3964,8 @@ fn parked_work_items_wait_folded_and_say_when_they_need_you() {
 #[test]
 fn long_branch_names_keep_both_ends_with_the_full_name_on_hover_and_expanded() {
     let (app, tx) = engine_home(I4D);
-    let mut h = harness(app);
+    // Narrow enough that the cards cut both names.
+    let mut h = Harness::builder().with_size([760.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     fake_engine(&h, |m, p| match m {
         "status_timeline" => Some(json!({"key": p["key"], "since": null, "seen_at": null, "entries": []})),
         _ => None,
@@ -4366,16 +4367,16 @@ fn in_flight_groups_by_project_with_waits_on_priority_and_not_started() {
     assert_eq!(names[0], "docs");
     let shop: Vec<usize> = ["cart", "refunds"].iter().map(|n| names.iter().position(|x| x == n).unwrap()).collect();
     assert_eq!((shop[0] as i32 - shop[1] as i32).abs(), 1, "{names:?}");
-    h.get_by_label("▸ Shop");
-    h.get_by_label("▸ Search revamp");
+    h.get_by_label("Shop");
+    h.get_by_label("Search revamp");
     assert!(h.query_all_by_label("· continues while in review").count() >= 1);
     // Keyboard order follows the groups.
     let visible: Vec<String> = h.state().state.home.visible(false).iter().map(|l| l.name.clone()).collect();
     assert_eq!(visible, names);
     h.get_by_label_contains("waits on cart");
     // The priority marker: high and low only.
-    h.get_by_label("▴");
-    h.get_by_label("▾");
+    h.get_by_label("high priority");
+    h.get_by_label("low priority");
     // The counter counts the feeders' items too (the engine's counts).
     h.get_by_label_contains("· 2 not started");
     // Expanded: the project, what it waits on (in review), the feeder.
@@ -4522,7 +4523,7 @@ fn home_i6_screenshots() {
         Err(e) if std::env::var("LAZYAGENT_REQUIRE_GPU").as_deref() == Ok("1") => panic!("{e}"),
         Err(_) => false,
     };
-    h.get_by_label("▸ Checkout revamp");
+    assert!(h.query_all_by_label("Checkout revamp").count() >= 1);
     if !shot(&mut h, "i6-home-dark") {
         return;
     }
@@ -5821,3 +5822,7 @@ mod h2;
 // A line shows what to do: a rule item leads with its own verb, the
 // agent's report is context, the primary button follows the action.
 mod action_leads;
+
+// H5a: Home as cards by zone, focus mode on `f`, the detail pane on a wide
+// Home (proposal 0015).
+mod h5a;

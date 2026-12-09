@@ -298,11 +298,11 @@ fn rows_keep_the_engines_verb_across_status_updated() {
 // shots to docs/design/desktop-screenshots/r6-*.png); otherwise the test
 // fails when a committed one no longer matches what the app draws.
 
-const UPDATE: &str = "LAZYAGENT_UPDATE_SCREENSHOTS";
+pub(super) const UPDATE: &str = "LAZYAGENT_UPDATE_SCREENSHOTS";
 /// Pixels whose channels differ by more than this count as changed …
-const PIXEL_TOLERANCE: u8 = 48;
+pub(super) const PIXEL_TOLERANCE: u8 = 48;
 /// … and more than this many changed pixels make a screenshot stale.
-const STALE_PIXELS: usize = 150;
+pub(super) const STALE_PIXELS: usize = 150;
 
 fn assets() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/how")
@@ -503,7 +503,7 @@ fn shop(width: f32, height: f32) -> (Harness<'static, App>, mpsc::Sender<Msg>) {
 
 /// The harness's image, or None without a GPU adapter (fails instead when
 /// LAZYAGENT_REQUIRE_GPU=1, as in CI).
-fn render(h: &mut Harness<'static, App>) -> Option<image::RgbaImage> {
+pub(super) fn render(h: &mut Harness<'static, App>) -> Option<image::RgbaImage> {
     h.run_steps(3);
     match h.render() {
         Ok(img) => Some(img),
@@ -516,7 +516,7 @@ fn render(h: &mut Harness<'static, App>) -> Option<image::RgbaImage> {
 }
 
 /// `img` cropped to `rect` (logical points; the harness draws at 1:1).
-fn crop(img: &image::RgbaImage, rect: egui::Rect) -> image::RgbaImage {
+pub(super) fn crop(img: &image::RgbaImage, rect: egui::Rect) -> image::RgbaImage {
     let x = rect.min.x.max(0.0) as u32;
     let y = rect.min.y.max(0.0) as u32;
     let w = (rect.width() as u32).min(img.width() - x);
@@ -525,7 +525,7 @@ fn crop(img: &image::RgbaImage, rect: egui::Rect) -> image::RgbaImage {
 }
 
 /// Smallest PNG the image crate writes.
-fn png(img: &image::RgbaImage) -> Vec<u8> {
+pub(super) fn png(img: &image::RgbaImage) -> Vec<u8> {
     use image::ImageEncoder;
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     let mut out = vec![];
@@ -537,7 +537,7 @@ fn png(img: &image::RgbaImage) -> Vec<u8> {
 
 /// Pixels that differ beyond the tolerance (or every pixel when the sizes
 /// differ).
-fn changed_pixels(a: &image::RgbaImage, b: &image::RgbaImage) -> usize {
+pub(super) fn changed_pixels(a: &image::RgbaImage, b: &image::RgbaImage) -> usize {
     if a.dimensions() != b.dimensions() {
         return (a.width() * a.height()).max(b.width() * b.height()) as usize;
     }

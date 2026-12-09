@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Desktop Home as cards by zone: each line is a compact card with its
+  feeder project's colour on the left edge, the action (or who has it)
+  first, the fact and its age, and PR, CI and a running agent as icons
+  (named in tooltips and to screen readers); a card's first actions show on
+  hover or selection. Focus mode on `f`: one inbox card at a time, open,
+  ↑ ↓ (j k) to move, Enter opens, the card's keys act, Esc leaves. Past
+  1200 points of width the open card shows in a resizable pane on the
+  right. Comfortable density is a toggle. In flight's fold moves to `i`
 - Orchestrator hierarchy, first phase (`[hierarchy] enabled`, off by
   default): the engine keeps main, project and part orchestrators and each
   work item's owner (from whoever created its worktree or spawned its first

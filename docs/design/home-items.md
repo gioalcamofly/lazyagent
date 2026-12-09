@@ -5,7 +5,45 @@ expanded one "has a lot of information there". Two rounds of proposals on
 the same sample; the user picked (d) the grid for the line and (a) Summary
 + "Show more" for the expanded item, with the changes below.
 
-## The line: one grid
+## Cards by zone (proposal 0015, H5a)
+
+The grid line below became a compact card, in the sidebar's language; the
+zones, their rules and what a line says are unchanged.
+
+- **Card**: two rows. The kind icon, the lead word (the verb in the inbox,
+  who has it in flight), the name, the feeder project's name, the age;
+  then the state clause, and PR (`🔀43`, `◇` a draft), CI and a running
+  agent (`●a4`) as icons. Every icon names itself in its tooltip and to a
+  screen reader (`kind: CI red`, `pull request 43, draft`, `CI: green`,
+  `agent a4 running`): never only a colour or a glyph.
+- **Project colour**: a hue hashed from the feeder project's id
+  (`Theme::project_color`), on the card's left edge and the project's dot
+  in In flight's group header; per-theme saturation and value keep it
+  readable in both. No project: the border colour. Inside an In flight
+  group the card leaves the project's name to the header.
+- **Actions**: a card not open, hovered or selected, shows its first three
+  actions with their keys (the same buttons as the open card). Not with
+  the detail pane: there the list never changes height.
+- **Density**: compact by default; "Comfortable cards" (kept per repo)
+  adds padding and wraps the state clause.
+- **Focus mode** (`f`): one inbox card at a time (Now, the Round and its
+  next, To sit down with and its ghosts), open, with "Now · 1 of 4" and a
+  dot per card. ↑ ↓ (j k, ← →, Tab) move without wrapping; Enter opens
+  the brief in the decision view, else the agent's terminal, else the PR;
+  the card's own keys act (`a`, `⇧D`, `d`, `z`, `x`, `o`, `p`, 1-4 on a
+  brief, Ctrl+Enter); Esc closes a form first, then leaves. A card that
+  leaves the inbox (approved, parked) gives its place to the next. In
+  flight's fold moved from `f` to `i`.
+- **Detail pane**: from `PANE_MIN_WIDTH` (1200 points of Home) the open
+  card shows in a resizable pane on the right (its head, then the same
+  details: the brief and its options, the CI's failure, the timeline under
+  Show more, every action), so opening a card never moves the list. Under
+  that width it opens in place, as before.
+- **Tests**: `desktop/crates/app/src/tests/h5a.rs`; its screenshots, per
+  zone and theme, plus focus mode and the pane, are checked against
+  `docs/design/desktop-screenshots/h5a-*.png`.
+
+## The line: one grid (before H5a)
 
 The same columns in every zone, named once above them: *work item · next ·
 state · PR · CI · agent · age*.
