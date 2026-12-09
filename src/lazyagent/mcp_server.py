@@ -476,8 +476,10 @@ async def orchestrator_release(key: str, outcome: str, note: str = "") -> dict:
     saying what they need to decide; it shows in their Round). Either way
     the note shows on the row ("orchestrator: <note>") and on its timeline,
     so always say in a few words what you did. A claim or hold you never
-    release lapses at its ``until`` and goes back to the user. Tool
-    approvals of the item stay with the user.
+    release lapses at its ``until`` and goes back to the user. An engine
+    restart ends every claim and hold (the item's timeline and row say so):
+    hold it again if you still need it. Tool approvals of the item stay
+    with the user.
 
     Args:
         key: The work item's key (``status_list`` rows, e.g. ``repo:branch``).
@@ -506,7 +508,10 @@ async def orchestrator_hold(key: str, note: str, ttl_s: int = 7200) -> dict:
     It widens nothing: questions and briefs still follow your mandate, and
     tool approvals stay with the user. End it with ``orchestrator_release``
     (done, or returned with a note); past ``ttl_s`` it goes to the user as
-    "orchestrator did not respond". Holding again renews it. An agent that
+    "orchestrator did not respond". Holding again renews it. An engine
+    restart ends it ("orchestrator's hold ended: engine restarted" on the
+    item's timeline and row): hold again after a restart if you still need
+    it. An agent that
     holds its worker's finished work (it spawned that worker) may only
     renew that hold with this tool.
 
