@@ -31,6 +31,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lazyagent import diagnostics as diag
+from lazyagent.agent_models import (
+    MODEL_DEFAULT,
+    ModelChoice,
+    choose_model,
+    cli_default_model,
+)
 from lazyagent.agent_providers import (
     PERMISSION_BYPASS,
     PERMISSION_CLI,
@@ -924,6 +930,8 @@ class Engine:
             info = self.get_agent(key, aid)
             if info is not None:
                 entry["permission_mode"] = info.permission_mode
+                if info.model:
+                    entry["model"] = info.model
             if v1 and info is not None:
                 entry["session_id"] = info.session_id
                 entry["kind"] = info.kind
@@ -943,6 +951,7 @@ class Engine:
                             "kind": info.kind,
                             "permission_mode": info.permission_mode,
                         }
+                        | ({"model": info.model} if info.model else {})
                     )
         return result
 
@@ -1061,6 +1070,7 @@ class Engine:
         notes_id: str | None = None,
         notes_mode: str | None = None,
         review_comment_ids: list[str] | None = None,
+        model: str | None = None,
     ) -> AgentInfo:
         """Start a new agent in a worktree (or the orchestrator, for
         ``kind="orchestrator"``, which runs in the repo root and ignores
@@ -1080,6 +1090,11 @@ class Engine:
         The permission mode: ``permission_mode``, else ``skip_permissions``,
         else ``[agents] permission_mode``, else ``default_permission_mode``
         (agent_providers.resolve_permission_mode).
+
+        ``model``: an alias of the provider's ``[agents.models]`` tier list,
+        clamped to ``[agents] model_ceiling`` (agent_models.choose_model);
+        None or ``"default"``: the CLI's default. The returned info says
+        what it runs on (``model``, ``clamped_from``, ``model_note``).
         """
         if notes_mode is not None and notes_mode not in NOTES_MODES:
             raise ValueError(f"Unknown notes mode: {notes_mode!r}")
@@ -1090,6 +1105,7 @@ class Engine:
             default_permission_mode,
         )
         provider_name = provider_name or self.config.agent.provider
+        choice = self.model_choice(provider_name, model, env)
         resume_last = resume_mode == ResumeMode.RESUME_LAST and not resume_conversation
         if kind == ORCHESTRATOR_KIND:
             if resume_last and notes_id is None:
@@ -1106,6 +1122,7 @@ class Engine:
                 resume_conversation=resume_conversation,
                 notes_id=notes_id,
                 notes_mode=notes_mode,
+                choice=choice,
             )
             self._remember(
                 info,
@@ -1157,6 +1174,7 @@ class Engine:
                 resume_conversation=resume_conversation,
                 agent_token=token,
                 notes_path=self._notes_path(key, agent_id),
+                model=choice.model,
             )
         except Exception:
             self._end_notes(self._notes_ids.pop((key, agent_id), None), keep=True)
@@ -1172,7 +1190,9 @@ class Engine:
         self._tokens[token] = (key, agent_id)
         if review_comment_ids:
             self.review_store().register(key, agent_id, review_comment_ids)
-        info = self._start_agent(session, label, session_name, AGENT_KIND, mode)
+        info = self._start_agent(
+            session, label, session_name, AGENT_KIND, mode, choice=choice
+        )
         self._remember(
             info,
             provider_name,
@@ -1181,6 +1201,48 @@ class Engine:
             resume_conversation=resume_conversation,
         )
         return info
+
+    def model_choice(
+        self,
+        provider_name: str,
+        model: str | None,
+        env: Mapping[str, str] | None = None,
+    ) -> ModelChoice:
+        """The model a spawn of ``provider_name`` asking for ``model`` runs
+        on, under ``[agents] model_ceiling`` (agent_models.choose_model).
+        ``env``: the environment the agent starts from (None: the
+        engine's), where the CLI's default may come from."""
+        if model is None or model == MODEL_DEFAULT:
+            return ModelChoice(None)
+        if self._provider(provider_name).model_flag is None:
+            raise ValueError(
+                f"Model choice is not supported for {provider_name} yet; "
+                "use model='default'"
+            )
+        agent = self.config.agent
+        tiers = agent.models.get(provider_name, [])
+        default = None
+        if agent.model_ceiling == MODEL_DEFAULT:
+            default = cli_default_model(provider_name, env=env)
+        return choose_model(model, tiers, agent.model_ceiling, default)
+
+    def _restore_model(self, entry: Entry) -> tuple[str | None, str | None]:
+        """The model a restore asks for: the recorded one, or None (the
+        CLI's default) with a note when the config no longer knows it. A
+        restore never fails over a model alias removed from the config."""
+        model = entry.model
+        if model is None or model == MODEL_DEFAULT:
+            return None, None
+        provider = self._provider(entry.provider)
+        tiers = self.config.agent.models.get(entry.provider, [])
+        if provider.model_flag is not None and model in tiers:
+            return model, None
+        note = (
+            f"recorded model {model!r} is not in [agents.models] "
+            f"{entry.provider}: restored on the CLI's default"
+        )
+        log.warning("restore %s %s: %s", entry.worktree_path, entry.agent_id, note)
+        return None, note
 
     def recorded_permission_mode(self, path: str) -> str | None:
         """The permission mode of the worktree's most recent agent the
@@ -1267,6 +1329,7 @@ class Engine:
         resume_conversation: str | None = None,
         notes_id: str | None = None,
         notes_mode: str | None = None,
+        choice: ModelChoice | None = None,
     ) -> AgentInfo:
         if self.has_agent(ORCHESTRATOR_KEY):
             raise ValueError("Orchestrator agent already running")
@@ -1303,6 +1366,7 @@ class Engine:
                 resume_conversation=resume_conversation,
                 agent_token=token,
                 notes_path=self._notes_path(ORCHESTRATOR_KEY, ""),
+                model=choice.model if choice is not None else None,
             )
         except Exception:
             slot = (ORCHESTRATOR_KEY, "")
@@ -1314,7 +1378,8 @@ class Engine:
         )
         self._tokens[token] = (ORCHESTRATOR_KEY, "")
         return self._start_agent(
-            session, "", session_name, ORCHESTRATOR_KIND, permission_mode
+            session, "", session_name, ORCHESTRATOR_KIND, permission_mode,
+            choice=choice,
         )
 
     def _agent_command(
@@ -1332,6 +1397,7 @@ class Engine:
         resume_conversation: str | None = None,
         agent_token: str | None = None,
         notes_path: str | None = None,
+        model: str | None = None,
     ):
         # build_runtime_context touches the filesystem for some providers
         # (hook scripts, settings files), so it is timed separately.
@@ -1359,6 +1425,7 @@ class Engine:
             session_name=session_name or None,
             env=env,
             resume_conversation=resume_conversation,
+            model=model,
         )
         return command, provider.create_observer_from_context(
             runtime_context, prompted=bool(instruction)
@@ -1371,11 +1438,15 @@ class Engine:
         session_name: str,
         kind: str,
         permission_mode: str = PERMISSION_CLI,
+        *,
+        choice: ModelChoice | None = None,
     ) -> AgentInfo:
         key, agent_id = session.worktree_path, session.agent_id
         session.session_id = self._new_session_id()
+        choice = choice or ModelChoice(None)
         info = AgentInfo(
-            key, agent_id, session.session_id, label, session_name, kind, permission_mode
+            key, agent_id, session.session_id, label, session_name, kind,
+            permission_mode, choice.model, choice.clamped_from, choice.note,
         )
         remove_listener = session.add_listener(
             lambda event: self._on_agent_event(info, event)
@@ -1924,6 +1995,7 @@ class Engine:
                 conversation_id=resume_conversation,
                 instruction=clip_instruction(instruction),
                 notes_id=self._notes_ids.get(slot),
+                model=info.model,
             )
         )
         self._reconcile_restorable()
@@ -2160,6 +2232,7 @@ class Engine:
                     }
                 )
                 continue
+            model, model_note = self._restore_model(entry)
             try:
                 info = await self.spawn_agent(
                     entry.worktree_path,
@@ -2172,6 +2245,7 @@ class Engine:
                     resume_conversation=entry.conversation_id,
                     agent_id=entry.agent_id or None,
                     notes_id=entry.notes_id,
+                    model=model,
                 )
             except (ValueError, KeyError, OSError, WorktreeManagerError) as e:
                 manifest.restorable[entry.id] = entry
@@ -2197,6 +2271,7 @@ class Engine:
                     **info.to_dict(),
                     "resumed": "conversation" if entry.conversation_id else "last",
                 }
+                | ({"model_note": model_note} if model_note else {})
             )
         return {"restored": restored, "failed": failed}
 

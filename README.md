@@ -256,6 +256,16 @@ provider = "claude"
 # orchestrator) with "bypass", as before. A restore brings an agent back in the
 # mode it ran in. See "Permission modes" below.
 # permission_mode = "acceptEdits"
+# The highest model tier spawn_agent's `model` may ask for. "default" (the
+# default): the CLI's own default model at spawn time (Claude Code:
+# ANTHROPIC_MODEL, else the `model` in your Claude settings); an alias pins
+# it. See "Model per agent" below.
+# model_ceiling = "sonnet"
+
+[agents.models]
+# Per provider, its model aliases, lowest tier first (Claude only for now).
+# The order lives here, so a newer alias is added here, not in code.
+# claude = ["haiku", "sonnet", "opus"]
 
 [status]
 # A branch's ticket key, which links a feeder's work item (work_items_upsert)
@@ -388,6 +398,30 @@ it when it is not `"cli"`, and a restore (or an auto-delegation spawn in the
 same worktree) reuses it. `restore_agents` takes a `permission_mode` to bring
 them all back in another one. An agent an older engine recorded has only
 "bypass or not": not bypass resolves as `skip_permissions = false` above.
+
+### Model per agent
+
+`spawn_agent` (MCP and IPC) takes an optional `model`: an alias of the
+provider's `[agents.models]` list (default `["haiku", "sonnet", "opus"]` for
+Claude), or `"default"` / nothing for the CLI's own default (no flag, as
+before). Claude agents then start with `claude --model <alias>`. The engine
+never picks a model: the caller does, and the engine checks it.
+
+- **Ceiling**: `[agents] model_ceiling`. `"default"` is the CLI's default at
+  spawn time: for Claude Code, `ANTHROPIC_MODEL` (from the spawn's
+  environment), else the `model` in your Claude settings
+  (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`). A
+  full model id counts as the tier its name contains (`claude-sonnet-…` is
+  `sonnet`). An alias pins the ceiling.
+- **Above the ceiling**: clamped down, never refused; the result says so
+  (`"model": "sonnet", "clamped_from": "opus"`). A ceiling that maps to no
+  tier clamps nothing, and the result's `model_note` says so.
+- **Unknown alias**: an error listing the valid ones. Codex and Gemini take
+  only `"default"` for now.
+- **Recorded**: the manifest keeps each agent's model, so a restore starts it
+  on the same one (an alias no longer in `[agents.models]` is restored on
+  the CLI's default, with a `model_note` and a warning, never a failure); `list_agents`, `list_worktrees`, `list_restorable` and
+  `status_list` rows show it as `model` (absent: the CLI's default).
 
 ### Settings page (desktop)
 

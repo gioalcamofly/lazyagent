@@ -38,6 +38,7 @@
         "session_id": {"type": "string", "description": "v1"},
         "kind": {"enum": ["agent", "orchestrator"], "description": "v1"},
         "permission_mode": {"$ref": "#/$defs/permission_mode", "description": "The mode it was spawned in."},
+        "model": {"type": "string", "description": "The model alias it was started with ([agents.models]); absent: the CLI's own default."},
         "size": {
           "type": "object",
           "description": "v1: current PTY size",
@@ -129,6 +130,7 @@
           "description": "v1: environment of the calling client; the agent inherits it."
         },
         "notes_mode": {"$ref": "#/$defs/notes_mode", "description": "How the agent may write its session notes; default: [notes] mode. Orchestrator workers get free."},
+        "model": {"type": ["string", "null"], "description": "An alias of the provider's [agents.models] tier list (lowest first), clamped to [agents] model_ceiling; default or null: the CLI's own default. An unknown alias is a VALIDATION_ERROR listing the valid ones. Claude only for now."},
         "review_comment_ids": {"type": "array", "items": {"type": "string"}, "description": "The review comments in the instruction (review_register's comment_ids), registered for the new agent before it starts."},
         "caller": {"$ref": "#/$defs/notes_caller", "description": "The spawning agent's token, when an agent (the orchestrator included) asks: [orchestrator] max_spawns_per_day and max_concurrent_agents then apply, and a spawn over either is a VALIDATION_ERROR naming it. No token: the user, uncapped."}
       }
@@ -141,7 +143,10 @@
         "agent_id": {"type": "string"},
         "status": {"const": "spawned"},
         "cursor": {"type": "integer", "minimum": 0, "description": "list_events cursor taken before the spawn."},
-        "session_id": {"type": "string", "description": "v1"}
+        "session_id": {"type": "string", "description": "v1"},
+        "model": {"type": "string", "description": "The alias it runs on; absent: the CLI's own default."},
+        "clamped_from": {"type": "string", "description": "The alias asked for, when it was above [agents] model_ceiling and was clamped down to model."},
+        "model_note": {"type": "string", "description": "Set when the ceiling could not be resolved to a tier: the model was not clamped."}
       }
     },
 
@@ -564,6 +569,7 @@
         "session_name": {"type": "string"},
         "skip_permissions": {"type": "boolean"},
         "permission_mode": {"$ref": "#/$defs/permission_mode", "description": "The mode a restore brings it back in: the one it ran in; for an older engine's entry, bypass or the configured mode."},
+        "model": {"type": ["string", "null"], "description": "The model alias it ran on, which a restore starts it on again; null: the CLI's default."},
         "conversation_id": {"type": ["string", "null"], "description": "The provider's conversation id when it reported one; a restore resumes exactly it, else the provider's last conversation."},
         "instruction": {"type": ["string", "null"], "description": "The last instruction sent to it, when known (first 4,096 characters)."},
         "started_at": {"type": "number"},
@@ -852,6 +858,7 @@
             "properties": {
               "id": {"type": "string"},
               "status": {"type": "string", "description": "An agent status, or starting."},
+              "model": {"type": "string", "description": "The model alias it was started with; absent: the CLI's own default."},
               "since": {"type": "number", "description": "When it took this status (Unix time)."},
               "spawned_by": {"type": "string", "description": "orchestrator for the orchestrator's workers (its token at spawn_agent), agent:<id> for an agent's (its token; that agent's worktree is kept with it); absent when not recorded."}
             }

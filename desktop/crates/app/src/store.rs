@@ -86,6 +86,7 @@ impl Store {
                     size: None,
                     attached_clients: None,
                     permission_mode: s.permission_mode.clone(),
+                    model: s.model.clone(),
                 };
                 match self.agents_mut(&s.worktree_path) {
                     Some(agents) => {

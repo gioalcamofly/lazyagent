@@ -410,7 +410,9 @@ class EngineMethods:
         from instead of the engine's), kind (optional: ``"orchestrator"``
         starts the repo's orchestrator, ignoring worktree_path and label),
         review_comment_ids (optional: the review comments in the instruction,
-        registered before the agent starts, as review_register would).
+        registered before the agent starts, as review_register would),
+        model (optional: an alias of ``[agents.models]``, clamped to
+        ``[agents] model_ceiling``; "default" or none: the CLI's default).
 
         Each call adds another agent; the new agent id is returned. Multiple
         agents per worktree are supported.
@@ -452,6 +454,10 @@ class EngineMethods:
                 f"Must be one of: {', '.join(NOTES_MODES)}"
             )
 
+        model = params.get("model")
+        if model is not None and not isinstance(model, str):
+            raise ValueError("model must be a string")
+
         review_comment_ids = params.get("review_comment_ids")
         if review_comment_ids is not None:
             if kind != AGENT_KIND or not isinstance(review_comment_ids, list):
@@ -489,6 +495,7 @@ class EngineMethods:
                     env=env,
                     notes_mode=notes_mode,
                     review_comment_ids=review_comment_ids,
+                    model=model,
                 ),
                 timeout=_OP_TIMEOUT,
             )
@@ -523,6 +530,7 @@ class EngineMethods:
             "agent_id": info.agent_id,
             "status": "spawned",
             "cursor": cursor,
+            **_model_result(info),
         }
 
     async def stop_agent(self, params: dict) -> Any:
@@ -2209,6 +2217,17 @@ class EngineMethods:
             "worktree_path": worktree_path,
             "agents": self._engine.agents_payload(worktree_path),
         }
+
+
+def _model_result(info: Any) -> dict[str, Any]:
+    """What a spawned agent runs on: ``model`` (absent: the CLI's
+    default), and ``clamped_from`` / ``model_note`` when set (agent_models.ModelChoice)."""
+    out: dict[str, Any] = {}
+    for name in ("model", "clamped_from", "model_note"):
+        value = getattr(info, name, None)
+        if value:
+            out[name] = value
+    return out
 
 
 def resolve_agent_id(
