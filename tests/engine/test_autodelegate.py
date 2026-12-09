@@ -561,57 +561,51 @@ async def test_a_feeder_waiting_park_is_not_delegated_and_says_so_once(monkeypat
     assert sum("auto-delegation skipped" in str(c.args) for c in info.call_args_list) == 1
 
 
-async def test_a_pr_a_reviewer_approved_is_not_delegated():
+async def test_a_pr_a_reviewer_approved_is_delegated():
     engine, _ = _engine()
     engine.worktree_service._pr_infos[FEAT] = PrInfo(
         7, "Feat", "OPEN", [], mergeable="CONFLICTING", review_decision="APPROVED",
         approved_by=["peer"])
     agent = _agent(engine, "a1", "waiting")
     await _pass(engine)
-    agent.send_input.assert_not_called()
-    assert _skipped(engine) == "auto-delegation skipped: the PR is approved by a reviewer"
-    row = next(r for r in engine.status.list()["rows"] if r["key"] == KEY)
-    assert row["auto_delegate"] == "auto-delegation skipped: the PR is approved by a reviewer"
+    [text] = _sent(agent)
+    assert text.startswith("lazyagent auto-delegation (attempt 1 of 2)")
+    assert _skipped(engine) is None
 
 
-async def test_a_bots_review_decision_alone_is_not_a_human_approval():
-    engine, _ = _engine()
-    # approved_by leaves apps out: a bot's approval has no human in it.
-    engine.worktree_service._pr_infos[FEAT] = PrInfo(
-        7, "Feat", "OPEN", [], mergeable="CONFLICTING", review_decision="APPROVED",
-        approved_by=[])
-    agent = _agent(engine, "a1", "waiting")
-    await _pass(engine)
-    assert len(_sent(agent)) == 1
-
-
-@pytest.mark.parametrize("draft", [True, False])
-async def test_a_pr_whose_head_the_owner_approved_is_not_delegated(draft):
-    engine, clock = _engine()
+def _owner_approved(engine, clock, draft=False):
     engine.worktree_service._pr_infos[FEAT] = PrInfo(
         7, "Feat", "OPEN", [], mergeable="CONFLICTING", head_sha="a" * 40, is_draft=draft)
     engine.overlay.owner_approvals[KEY] = {
         "key": KEY, "branch": "feat", "pr": 7, "sha": "a" * 40, "at": clock.now,
         "source": "agent", "note": ""}
-    agent = _agent(engine, "a1", "waiting")
-    await _pass(engine)
-    agent.send_input.assert_not_called()
-    assert _skipped(engine) == "auto-delegation skipped: you approved the PR"
 
 
-async def test_commits_after_the_owners_approval_are_delegated():
+@pytest.mark.parametrize("draft", [True, False])
+async def test_a_pr_whose_head_the_owner_approved_is_delegated(draft):
     engine, clock = _engine()
-    # The head moved past the approved commit: the approval no longer covers it.
-    engine.worktree_service._pr_infos[FEAT] = PrInfo(
-        7, "Feat", "OPEN", [], mergeable="CONFLICTING", head_sha="b" * 40)
-    engine.overlay.owner_approvals[KEY] = {
-        "key": KEY, "branch": "feat", "pr": 7, "sha": "a" * 40, "at": clock.now,
-        "source": "agent", "note": ""}
+    _owner_approved(engine, clock, draft)
     agent = _agent(engine, "a1", "waiting")
     await _pass(engine)
     [text] = _sent(agent)
     assert text.startswith("lazyagent auto-delegation (attempt 1 of 2)")
     assert _skipped(engine) is None
+
+
+async def test_a_parked_approved_pr_is_not_delegated():
+    engine, clock = _engine(auto_delegate=[])
+    _owner_approved(engine, clock)
+    engine.worktree_service._pr_infos[FEAT].approved_by = ["peer"]
+    agent = _agent(engine, "a1", "waiting")
+    engine.status.flush()
+    # Parking is how the user keeps an approved PR untouched.
+    engine.overlay.set_gesture(engine.status._facts_by_key[KEY], "park", now=clock.now,
+                               until=clock.now + 3600)
+    engine.config.inbox.auto_delegate = ["conflict_with_base"]
+    engine.status.mark_dirty()
+    await _pass(engine)
+    agent.send_input.assert_not_called()
+    assert engine.autodelegate.attempts == {}
 
 
 async def test_an_item_held_by_the_orchestrator_is_not_delegated():

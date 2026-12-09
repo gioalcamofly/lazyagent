@@ -31,9 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - Auto-delegation leaves alone what is not an agent's to touch: a parked or
-  feeder-waiting row, an item an orchestrator holds or the user passed to it,
-  and an open PR approved by a human reviewer or by you (`owner_approve`, draft
-  or not, while its head is the commit you approved). The row and Why? say `auto-delegation skipped: <reason>`. A spawn
+  feeder-waiting row, and an item an orchestrator holds or you passed to it.
+  The row and Why? say `auto-delegation skipped: <reason>`. An approved PR is
+  still delegated (red CI, a conflict): park it to keep it untouched. A spawn
   refused by `max_concurrent_agents` or `max_spawns_per_day` no longer uses up
   an attempt: the row says "auto-delegation waiting for a free agent slot" and
   the attempt runs once the caps have room

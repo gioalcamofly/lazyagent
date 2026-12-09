@@ -63,12 +63,12 @@ nobody holding it. At most one engine brief per item is open at a time.
 
 **Not the agent's to touch** (proposal 0015, U1). Nothing is sent about
 an item whose row is parked (the user's park or a feeder's ``waiting``),
-held by an orchestrator or passed to it by the user, or whose open PR is
-approved: by a human reviewer on GitHub, or by the user outside it
-(``owner_approve``, draft or not, while its head is the approved commit: a
-commit after the approval needs a new one). Such a PR only waits to be
-merged. A
-dismissed item, or one the user parked by itself, never reaches this pass
+or held by an orchestrator or passed to it by the user. An approved PR (a
+reviewer's approval, or the user's ``owner_approve``) is no reason: its red
+CI or its conflict is delegated, and the agent follows the user's PR flow (a
+clean base merge pushed and mentioned; a real conflict resolution or code
+change needs a new review). To keep an approved PR untouched while it
+waits to be merged, park it. A dismissed item, or one the user parked by itself, never reaches this pass
 (``actionables.flush`` hides it). The row says why
 (``auto-delegation skipped: <reason>``, in Why? too), and the engine log
 says it once per reason; no attempt is counted.
@@ -216,17 +216,8 @@ def skip_reason(engine: Any, row: dict[str, Any]) -> str | None:
     claim = row.get("claim")
     if claim is not None and claim.get("by") != "engine":
         return "passed to the orchestrator"
-    path = row.get("worktree_path")
-    pr = engine.get_pr_info(path) if path else None
-    if pr is None or pr.state.upper() != "OPEN":
-        return None
-    if pr.approved_by if pr.approved_by is not None else pr.review_decision == "APPROVED":
-        return "the PR is approved by a reviewer"
-    # An approval covers only the commit it approved: once the head moved
-    # past it (any commit after, or a force push), the item is delegated.
-    fact = engine.owner_approvals.fact(row["key"], pr)
-    if fact is not None and fact.state == "head":
-        return "you approved the PR"
+    # An approval (a reviewer's or the user's) is no reason: an approved PR
+    # with red CI or a conflict is delegated. Parking it keeps it untouched.
     return None
 
 

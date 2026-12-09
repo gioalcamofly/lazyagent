@@ -290,7 +290,12 @@ provider = "claude"
 # agent files a brief of its own). Nothing is sent, and no attempt counted,
 # while the branch's agent runs or holds the ball by its own status_report; an
 # attempt whose agent ends its turn waiting on you (a brief, a question, an
-# approval), or has not had its first turn yet, is waiting, not failed. The desktop writes these keys too.
+# approval), or has not had its first turn yet, is waiting, not failed. A parked
+# or feeder-waiting row, or one an orchestrator holds or you passed to it, is
+# skipped ("auto-delegation skipped: parked" in Home and Why?). An approved PR is
+# not: park it to keep it untouched while it waits to be merged. A spawn refused
+# by the [orchestrator] caps uses up no attempt; it runs once a slot frees. The
+# desktop writes these keys too.
 # auto_delegate = []
 # auto_delegate_target = "owner"   # or "orchestrator"
 # auto_delegate_max_per_day = 10
