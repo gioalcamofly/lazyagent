@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   across restarts. `status_list` rows carry `owner {id, level, title, path}`;
   the read-only `orchestrator_list` (MCP and IPC) shows the tree with counts
   per node. Off, rows and files are unchanged
+- Model per agent: `spawn_agent` takes a `model`, an alias of the
+  provider's ordered `[agents.models]` tier list (Claude: `haiku`, `sonnet`,
+  `opus`), started as `claude --model <alias>`. Capped at `[agents]
+  model_ceiling` ("default": the CLI's own default at spawn time): above it
+  the model is clamped down and the result says so (`clamped_from`); an
+  unknown alias is an error. The model is recorded in the restore manifest
+  and shown in `list_agents` and `status_list` rows
 - `lazyagent prompts install|status|uninstall|diff`: lazyagent's guidance in
   your agent CLIs' prompts (a generated `lazyagent` skill and a short pointer
   in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md`;
@@ -37,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names a mode other than "cli"
 
 ### Changed
+- The lazyagent skill: while the user is talking to you in your terminal, ask
+  there in plain text, and use `request_decision` when they are away; a brief
+  answered in conversation is closed right away with `decision_withdraw`
+  (agents cannot `decision_answer` their own); a finished hand-off to the
+  user is `needs_user=true`, never `ball="others"`; a new agent's first
+  `status_report` replaces an older agent's report on the row. Orchestrators
+  and planners: park a work item with `waiting` only when nothing more will
+  happen on it, and clear it when work restarts
+- A feeder's park (`work_items_upsert` `waiting`) ends when an agent on the
+  item's branch starts a new turn after it was set, with a timeline step
+  "park by feeder:<source> ended: agent <id> working again". The user's own
+  parks, and a feeder park `until agent_stopped`, are untouched
 - Workers spawned by an agent (a project agent calling `spawn_agent` from its
   worktree) count as that agent's: `spawned_by` reads `agent:<id>`, their
   finished work ("agent finished", "changes requested") is held for that agent

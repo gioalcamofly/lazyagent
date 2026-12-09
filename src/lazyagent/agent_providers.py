@@ -149,6 +149,8 @@ class AgentProvider:
     session_name_flag: str | None = None
     # Takes one of CLAUDE_PERMISSION_MODES; None: only bypass or not.
     permission_mode_flag: str | None = None
+    # Takes a model alias ([agents.models]); None: no model choice yet.
+    model_flag: str | None = None
     # Reads what its prompt holds off the screen (agent_prompt.py). None: only
     # the keys the terminal saw say whether a draft is there.
     prompt_reader: Callable[[Any], str | None] | None = None
@@ -182,6 +184,7 @@ class AgentProvider:
         env: Mapping[str, str] | None = None,
         resume_conversation: str | None = None,
         permission_mode: str | None = None,
+        model: str | None = None,
     ) -> str:
         """Build the full shell command used to launch this provider.
 
@@ -189,7 +192,8 @@ class AgentProvider:
         client's); ``None`` means this process's own. ``resume_conversation``
         resumes that conversation id (the pick flag with the id), over
         ``resume_mode``. ``permission_mode`` (PERMISSION_MODES) wins over
-        ``skip_permissions``.
+        ``skip_permissions``. ``model``: an alias passed with the
+        provider's model flag; None passes none (the CLI's default).
         """
         context = runtime_context or self.build_runtime_context(worktree_path)
 
@@ -207,6 +211,9 @@ class AgentProvider:
         if permission_mode is None:
             permission_mode = PERMISSION_BYPASS if skip_permissions else PERMISSION_CLI
         parts.extend(self.permission_args(permission_mode))
+
+        if model and self.model_flag:
+            parts.extend([self.model_flag, model])
 
         if session_name and self.session_name_flag:
             parts.extend([self.session_name_flag, session_name])
@@ -353,6 +360,7 @@ PROVIDERS = {
         system_prompt_flag="--append-system-prompt",
         session_name_flag="--name",
         permission_mode_flag="--permission-mode",
+        model_flag="--model",
         prompt_reader=read_claude_prompt,
     ),
     "codex": AgentProvider(

@@ -380,6 +380,56 @@ async def test_a_waiting_items_question_follows_parked_routing():
     assert (row["zone"], row["holder"], row["state"]) == ("parked", "orchestrator", "waiting (board)")
 
 
+async def test_a_feeders_park_ends_when_an_agent_works_there_again():
+    engine, clock = _shop_engine()
+    _agent(engine, SHOP, "a1", "waiting")
+    assert _row(engine, SHOP_KEY) is not None
+    clock.now += 60
+    await _upsert(engine, T + "SHOP-12", "Checkout", source="orchestrator",
+                  waiting={"reason": "done: published"})
+    assert _row(engine, SHOP_KEY)["zone"] == "parked"
+
+    # The next day the agent starts a new turn on the branch.
+    clock.now += 86_400
+    _agent(engine, SHOP, "a1", "running")
+    row = _row(engine, SHOP_KEY)
+    assert row["zone"] != "parked" and row["gesture"] is None
+    steps = [e["text"] for e in engine.overlay.entries(SHOP_KEY) if e["kind"] == "state"]
+    assert "park by feeder:orchestrator ended: agent a1 working again" in steps
+
+    # The agent's turn ends; the feeder sends the same value again: still over.
+    clock.now += 60
+    _agent(engine, SHOP, "a1", "waiting")
+    await _upsert(engine, T + "SHOP-12", "Checkout", source="orchestrator",
+                  waiting={"reason": "done: published"})
+    assert _row(engine, SHOP_KEY)["zone"] != "parked"
+    # A new value parks it again.
+    await _upsert(engine, T + "SHOP-12", "Checkout", source="orchestrator",
+                  waiting={"reason": "done again"})
+    assert _row(engine, SHOP_KEY)["zone"] == "parked"
+
+
+async def test_a_turn_already_running_when_the_feeder_parked_does_not_end_it():
+    engine, clock = _shop_engine()
+    _agent(engine, SHOP, "a1", "running")
+    assert _row(engine, SHOP_KEY) is not None
+    clock.now += 60
+    await _upsert(engine, T + "SHOP-12", "Checkout", source="board", waiting={})
+    clock.now += 60
+    assert _row(engine, SHOP_KEY)["zone"] == "parked"
+
+
+async def test_the_users_park_stays_when_an_agent_works_again():
+    engine, clock = _shop_engine()
+    _agent(engine, SHOP, "a1", "waiting")
+    await EngineMethods(engine).status_gesture(
+        {"key": SHOP_KEY, "kind": "park", "until": "indefinite", "text": "mine"})
+    clock.now += 3600
+    _agent(engine, SHOP, "a1", "running")
+    row = _row(engine, SHOP_KEY)
+    assert (row["state"], row["gesture"]["by"]) == ("parked: mine", "user")
+
+
 async def test_waiting_items_are_not_counted_as_not_started():
     engine, _ = _engine()
     await _upsert(engine, T + "SHOP-12", waiting={"reason": "later"})
