@@ -126,7 +126,7 @@ fn a_click_on_a_ghost_selects_and_expands_it() {
     red_with_brief(&tx, "deep", brief("d1", "tax", true));
     settle(&mut h);
     // Its question, not the CI's state; where its line is.
-    h.get_by_label("under its Fix CI in the Round").click();
+    h.get_by_label_contains("under its Fix CI in the Round").click();
     h.run_steps(3);
     assert_eq!(selected(&h).as_deref(), Some(GHOST));
     assert_eq!(h.state().state.home.expanded.as_deref(), Some(GHOST));
@@ -135,7 +135,7 @@ fn a_click_on_a_ghost_selects_and_expands_it() {
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert!(h.state().state.home.expanded.is_none());
-    h.get_by_label("· Retries: fixed or exponential backoff?").click();
+    h.get_by_label_contains("in the Round · Retries: fixed or exponential backoff?").click();
     h.run_steps(3);
     assert_eq!(h.state().state.home.expanded.as_deref(), Some(GHOST));
 }

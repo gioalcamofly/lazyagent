@@ -103,6 +103,23 @@ impl Theme {
         }
     }
 
+    /// A project's stable colour (its id hashed to a hue): the band on its
+    /// Home cards. Saturation and value per theme keep it readable as a
+    /// band and as text on both backgrounds.
+    pub fn project_color(&self, id: &str) -> Color32 {
+        // FNV-1a: stable across runs and platforms (no RandomState).
+        let mut h: u32 = 0x811c_9dc5;
+        for b in id.bytes() {
+            h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+        }
+        let hue = (h % 360) as f32 / 360.0;
+        let (s, v) = match self.kind {
+            ThemeKind::Dark => (0.55, 0.85),
+            ThemeKind::Light => (0.75, 0.62),
+        };
+        egui::ecolor::Hsva::new(hue, s, v, 1.0).into()
+    }
+
     pub fn apply(&self, ctx: &egui::Context) {
         let mut v = match self.kind {
             ThemeKind::Dark => Visuals::dark(),

@@ -186,15 +186,18 @@ fn expand(h: &mut Harness<'static, App>, key: &str) {
 }
 
 #[test]
-fn the_grid_draws_the_sample() {
+fn the_cards_draw_the_sample() {
     let h = home(true, 1400.0, 960.0);
     h.get_by_label("Round");
-    for column in ["work item", "next", "state", "PR", "CI", "agent", "age"] {
-        h.get_by_label(column);
+    // Cards, not a grid: no column names; PR and CI as named icons.
+    for column in ["work item", "next", "state", "agent", "age"] {
+        assert!(h.query_by_label(column).is_none(), "{column}");
     }
+    assert!(h.query_all_by_label_contains("pull request ").count() >= 1);
+    assert!(h.query_all_by_label_contains("CI: ").count() >= 1);
     assert_eq!(h.state().state.home.shown_in(crate::home::Zone::Flight).len(), 5);
     // Only a running agent has a cell; the sub-lines are in the details.
-    h.get_by_label("a3 ●");
+    h.get_by_label("agent a3 running");
     assert!(h.query_by_label("a2").is_none());
     assert!(h.query_by_label_contains("last step:").is_none());
 }

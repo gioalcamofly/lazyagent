@@ -107,7 +107,7 @@
   },
   {
    "id": "fold",
-   "key": "f",
+   "key": "i",
    "label": "Fold In flight"
   },
   {
@@ -333,8 +333,13 @@
     "where": "home"
    },
    {
-    "does": "Fold In flight",
+    "does": "Focus mode: one inbox card at a time (↑ ↓ move, Enter opens, Esc leaves)",
     "keys": "f",
+    "where": "home"
+   },
+   {
+    "does": "Fold In flight",
+    "keys": "i",
     "where": "home"
    },
    {

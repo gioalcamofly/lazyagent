@@ -996,6 +996,11 @@ pub struct Home {
     pub brief_choice: Option<(String, String)>,
     /// The orchestrator strip lists today's actions.
     pub strip_open: bool,
+    /// Focus mode (`f`): one inbox card at a time, full size.
+    pub focus_mode: bool,
+    /// Where focus mode was in the inbox: when its card leaves (approved,
+    /// parked), the next one takes its place.
+    pub focus_at: usize,
     /// The first complete lines came: from then on, nothing reorders
     /// between cut points (before, every update is a cut).
     pub ready: bool,
@@ -1171,6 +1176,45 @@ impl Home {
             v.extend(self.shown_in(Zone::Parked));
         }
         v
+    }
+
+    /// The inbox, top to bottom (Now, the Round and its next, To sit down
+    /// with and its ghosts): what focus mode walks.
+    pub fn inbox_lines(&self) -> Vec<&Line> {
+        self.visible(true).into_iter().filter(|l| matches!(l.zone, Zone::Now | Zone::Round | Zone::Deep)).collect()
+    }
+
+    /// Focus mode's card: the selected one when it is in the inbox, else
+    /// the one now at [`Home::focus_at`]; it is selected and expanded.
+    /// None when the inbox is empty. True as second value when it changed.
+    pub fn focus_line(&mut self) -> Option<(Line, bool)> {
+        let inbox = self.inbox_lines();
+        if inbox.is_empty() {
+            return None;
+        }
+        let at = match self.selected.as_ref().and_then(|s| inbox.iter().position(|l| &l.sel() == s)) {
+            Some(i) => i,
+            None => self.focus_at.min(inbox.len() - 1),
+        };
+        let line = inbox[at].clone();
+        self.focus_at = at;
+        let sel = line.sel();
+        let changed = self.expanded.as_deref() != Some(sel.as_str());
+        self.selected = Some(sel.clone());
+        self.expanded = Some(sel);
+        Some((line, changed))
+    }
+
+    /// Focus mode's ↑ ↓: the previous or next inbox card (no wrap).
+    pub fn focus_move(&mut self, delta: i32) {
+        let inbox: Vec<String> = self.inbox_lines().iter().map(|l| l.sel()).collect();
+        if inbox.is_empty() {
+            return;
+        }
+        let at = self.selected.as_ref().and_then(|s| inbox.iter().position(|k| k == s)).unwrap_or(self.focus_at);
+        let next = (at as i32 + delta).clamp(0, inbox.len() as i32 - 1) as usize;
+        self.focus_at = next;
+        self.selected = Some(inbox[next].clone());
     }
 
     /// Now and Round as the engine counts them (for the badges).

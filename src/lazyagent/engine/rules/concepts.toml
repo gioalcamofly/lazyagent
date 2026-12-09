@@ -386,6 +386,11 @@ does = "Undo the last dismiss, park, delegate, pass or deny"
 [[key]]
 keys = "f"
 where = "home"
+does = "Focus mode: one inbox card at a time (↑ ↓ move, Enter opens, Esc leaves)"
+
+[[key]]
+keys = "i"
+where = "home"
 does = "Fold In flight"
 
 [[key]]

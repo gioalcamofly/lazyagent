@@ -39,8 +39,8 @@ use crate::home::{self, LABEL_BALLS, LABEL_CHARS, Label, Line, Zone};
 use crate::store;
 use crate::theme::Theme;
 
+mod card;
 mod detail;
-mod grid;
 #[cfg(test)]
 pub use detail::split_texts;
 
@@ -70,11 +70,6 @@ pub const LEGACY_PARKS: &[(&str, Park)] = &[
     ("the agent stops", Park::Event("agent_stopped")),
     ("a human reviews", Park::Event("human_review")),
 ];
-
-/// The name column: a share of the line's width, within these bounds.
-pub const NAME_SHARE: f32 = 0.3;
-pub const NAME_MIN: f32 = 150.0;
-pub const NAME_MAX: f32 = 420.0;
 
 /// User input is reported to the engine at most this often (seconds).
 pub const PRESENCE_EVERY: f64 = 60.0;
@@ -179,6 +174,10 @@ enum Act {
     RejectEdit(String),
     Reject(String, String),
     RejectCancel,
+    /// Focus mode on or off (`f`).
+    FocusToggle,
+    /// Compact or comfortable cards.
+    Density,
 }
 
 /// `1h 40m`, `25m`: how long is left.
@@ -186,6 +185,12 @@ fn left(seconds: f64) -> String {
     let m = (seconds.max(0.0) / 60.0).ceil() as u64;
     if m >= 60 { format!("{}h {:02}m", m / 60, m % 60) } else { format!("{m}m") }
 }
+
+/// Home's width (points) from which the open card shows in a pane on the
+/// right instead of under its card, so the list never jumps.
+pub const PANE_MIN_WIDTH: f32 = 1200.0;
+/// The detail pane's width when it first shows (points); it resizes.
+pub const PANE_WIDTH: f32 = 440.0;
 
 /// Input that says the user is at the keyboard (presence, I4b).
 pub fn is_user_input(e: &egui::Event) -> bool {
@@ -299,6 +304,9 @@ impl State {
             self.undo_last();
             return true;
         }
+        if self.home.focus_mode && self.focus_key(take) {
+            return true;
+        }
         if take(Modifiers::NONE, Key::Escape) {
             // Esc closes the open form, else collapses the expanded line.
             let h = &mut self.home;
@@ -365,6 +373,10 @@ impl State {
             return true;
         }
         if take(Modifiers::NONE, Key::F) {
+            self.toggle_focus();
+            return true;
+        }
+        if take(Modifiers::NONE, Key::I) {
             self.saved.home_fold = !folded;
             self.touch_saved();
             return true;
@@ -475,6 +487,96 @@ impl State {
             return false;
         }
         true
+    }
+
+    /// Focus mode's own keys (the card's keys are Home's, on its card):
+    /// ↑ ↓ (j k, ← →, Tab) move, Enter opens, Esc closes a form or leaves,
+    /// `f` leaves. True when one was taken.
+    fn focus_key(&mut self, take: &impl Fn(Modifiers, Key) -> bool) -> bool {
+        if take(Modifiers::NONE, Key::Escape) {
+            let h = &mut self.home;
+            if h.closing.is_some()
+                || h.labeling.is_some()
+                || h.reverting.is_some()
+                || h.answering.is_some()
+                || h.rejecting.is_some()
+            {
+                (h.closing, h.labeling, h.reverting, h.answering, h.rejecting) = (None, None, None, None, None);
+            } else {
+                self.toggle_focus();
+            }
+            return true;
+        }
+        // ⇧F (done today) belongs to the list; before f, which takes Shift too.
+        if take(Modifiers::SHIFT, Key::F) {
+            return true;
+        }
+        if take(Modifiers::NONE, Key::F) {
+            self.toggle_focus();
+            return true;
+        }
+        let down = [Key::J, Key::ArrowDown, Key::ArrowRight, Key::Tab];
+        let up = [Key::K, Key::ArrowUp, Key::ArrowLeft];
+        if down.iter().any(|k| take(Modifiers::NONE, *k)) {
+            self.home.focus_move(1);
+            return true;
+        }
+        if up.iter().any(|k| take(Modifiers::NONE, *k)) {
+            self.home.focus_move(-1);
+            return true;
+        }
+        let brief = self.expanded_brief();
+        if let Some(d) = &brief
+            && take(Modifiers::CTRL, Key::Enter)
+        {
+            self.answer_brief_inline(d);
+            return true;
+        }
+        if take(Modifiers::NONE, Key::Enter) {
+            self.focus_open();
+            return true;
+        }
+        // 1-4 pick a brief's option (Home's keys); never a zone jump here.
+        const DIGITS: [Key; 4] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+        let options = brief.as_ref().map_or(0, |d| d.brief.options.len());
+        if let Some(i) = DIGITS.iter().position(|k| take(Modifiers::NONE, *k)) {
+            if let Some(d) = brief.filter(|_| i < options) {
+                self.home.brief_choice = Some((d.id.clone(), d.brief.options[i].key.clone()));
+            }
+            return true;
+        }
+        // Folding and showing groups belong to the list.
+        take(Modifiers::NONE, Key::I) || take(Modifiers::SHIFT, Key::Z)
+    }
+
+    /// `f`: focus mode on or off. On, it starts on the selected card when
+    /// that one is in the inbox, else on the first; off, the card folds.
+    pub fn toggle_focus(&mut self) {
+        let h = &mut self.home;
+        h.focus_mode = !h.focus_mode;
+        h.parking = None;
+        if h.focus_mode {
+            h.focus_at = 0;
+        } else {
+            h.expanded = None;
+            h.item_open = None;
+        }
+    }
+
+    /// Enter in focus mode (the card is open already): its brief in the
+    /// decision view, else its agent's terminal, else its PR.
+    fn focus_open(&mut self) {
+        let Some((line, _)) = self.home.focus_line() else { return };
+        let brief = line.top.as_ref().is_some_and(|t| t.kind == "decision" && t.decision_id.is_some());
+        if brief && self.decision_view_on() && line.ghost.is_none() {
+            self.open_line_decision(&line);
+        } else if line.agent().is_some() {
+            self.open_line(&line);
+        } else if let Some(url) = line.url.clone() {
+            self.url_to_open = Some(url);
+        } else {
+            self.toast(Severity::Info, "Nothing more to open: the card is open.");
+        }
     }
 
     /// Folds or unfolds In flight's "N done today" group (kept per repo);
@@ -1478,14 +1580,6 @@ pub fn rules_error_line(errors: &[RulesProblem]) -> Option<String> {
     Some(format!("Rules: {count} · {}", rules_problem_text(first)))
 }
 
-/// A fixed-width cell with truncated text.
-fn cell(ui: &mut Ui, width: f32, text: RichText) {
-    ui.allocate_ui_with_layout(Vec2::new(width, 18.0), Layout::left_to_right(Align::Center), |ui| {
-        ui.set_width(width);
-        ui.add(egui::Label::new(text).truncate());
-    });
-}
-
 /// The longest middle-ellipsis form of `name` that fits `width` points.
 pub fn fit_name(ui: &Ui, name: &str, width: f32) -> String {
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -1501,52 +1595,6 @@ pub fn fit_name(ui: &Ui, name: &str, width: f32) -> String {
         if fits(&home::middle_ellipsis(name, mid)) { lo = mid } else { hi = mid - 1 }
     }
     home::middle_ellipsis(name, lo)
-}
-
-/// The name cell: start and end of the branch kept, the full name on hover.
-/// True when the name had to be cut.
-fn name_cell(ui: &mut Ui, width: f32, name: &str) -> bool {
-    ui.allocate_ui_with_layout(Vec2::new(width, 18.0), Layout::left_to_right(Align::Center), |ui| {
-        ui.set_width(width);
-        let shown = fit_name(ui, name, width - 2.0);
-        let label = ui.add(egui::Label::new(RichText::new(&shown).strong()).sense(Sense::hover()));
-        let cut = shown != name;
-        if cut {
-            label.on_hover_text(name);
-        }
-        cut
-    })
-    .inner
-}
-
-/// A project's header inside In flight: its title and how many lines.
-fn project_header(ui: &mut Ui, t: &Theme, title: &str, n: usize, continues: bool) {
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.add_space(10.0);
-        ui.label(RichText::new(format!("▸ {title}")).small().strong().color(t.text));
-        ui.label(RichText::new(format!("· {n}")).small().color(t.muted));
-        if continues {
-            ui.label(RichText::new("· continues while in review").small().color(t.muted)).on_hover_text(
-                "The orchestrator may start the next task once its dependencies are merged or in review",
-            );
-        }
-    });
-}
-
-/// High and low priority, before the name ("▴" / "▾"); medium shows none.
-fn priority_cell(ui: &mut Ui, t: &Theme, priority: &str) {
-    let marker = home::priority_marker(priority);
-    let color = if priority == "high" { t.yellow } else { t.muted };
-    let r = ui
-        .allocate_ui_with_layout(Vec2::new(8.0, 18.0), Layout::left_to_right(Align::Center), |ui| {
-            ui.set_width(8.0);
-            ui.label(RichText::new(marker).small().color(color));
-        })
-        .response;
-    if !marker.is_empty() {
-        r.on_hover_text(format!("{priority} priority"));
-    }
 }
 
 /// A zone's header: a large count, then its name at body size, bold.
@@ -1586,7 +1634,7 @@ pub fn hint_keys(
     if decision_view {
         keys.extend(["v decision view", "y explain", "⇧Y restore and explain"]);
     }
-    keys.extend(["w why", "f fold", "Ctrl+Z undo", "? how it works"]);
+    keys.extend(["w why", "f focus", "i fold", "Ctrl+Z undo", "? how it works"]);
     keys.join(" · ")
 }
 
@@ -1681,6 +1729,18 @@ impl App {
         let t = self.state.theme;
         let now = unix_now();
         let folded = self.state.saved.home_fold;
+        let focus_mode = self.state.home.focus_mode;
+        // Focus mode keeps its card selected and open; a card that left
+        // (approved, parked) gives its place to the next one.
+        let focused = if focus_mode { self.state.home.focus_line() } else { None };
+        if let Some((line, true)) = &focused {
+            self.state.home.parking = None;
+            self.state.home.closing = None;
+            self.state.home.item_open = None;
+            self.state.look_at(line);
+        }
+        let focused = focused.map(|(l, _)| l);
+        let pane_on = !focus_mode && ui.available_width() >= PANE_MIN_WIDTH;
         let selected = self.state.home.current(folded).map(|l| l.sel());
         let home = &self.state.home;
         let forms = Forms {
@@ -1708,6 +1768,8 @@ impl App {
         let ghosts: Vec<Line> = home.deep_ghosts().into_iter().cloned().collect();
         let stale_group: Vec<Line> = home.stale_group().into_iter().cloned().collect();
         let stale_open = home.stale_open;
+        let pane_line = forms.expanded.as_ref().and_then(|k| home.get(k)).cloned();
+        let (focus_at, inbox_n) = (home.focus_at, if focus_mode { home.inbox_lines().len() } else { 0 });
         let s = &self.state;
         let counts = s.status_counts;
         let ctx = LineCtx {
@@ -1732,6 +1794,8 @@ impl App {
             close_stop: s.has(F_CLOSE_STOP),
             why: s.has("rules"),
             restorable: s.restorable.iter().map(|r| r.worktree_path.clone()).collect(),
+            comfortable: s.saved.home_comfortable,
+            pane: pane_on,
         };
         let keys_ctx = KeysCtx {
             approvals: ctx.approvals,
@@ -1766,13 +1830,45 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             }
             // One line of its own: the selected line's keys, never a wall.
-            let keys = line_keys(&keys_ctx, selected_line.as_ref());
+            let keys = if focus_mode {
+                focus_keys(&keys_ctx, selected_line.as_ref())
+            } else {
+                line_keys(&keys_ctx, selected_line.as_ref())
+            };
             let all = hint_keys(ctx.gestures, ctx.delegation, ctx.first_responder, ctx.decision_view, ctx.approvals);
             ui.add(egui::Label::new(RichText::new(keys).small().color(t.muted)).truncate())
                 .on_hover_text(all.replace(" · ", "\n"));
         });
-        egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
+        if focus_mode {
+            let outside = [lines[Zone::Flight as usize].len(), lines[Zone::Parked as usize].len(), done_group.len()];
+            egui::ScrollArea::vertical().id_salt("home-focus").auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(CONTENT_MAX));
+                focus_ui(ui, &ctx, focused.as_ref(), focus_at, inbox_n, outside, &mut forms_out, &mut acts);
+            });
+        } else {
+            if pane_on {
+                egui::Panel::right("home-detail")
+                    .resizable(true)
+                    .default_size(PANE_WIDTH)
+                    .size_range(320.0..=720.0)
+                    .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin {
+                        left: 10,
+                        right: 4,
+                        top: 0,
+                        bottom: 0,
+                    }))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("home-detail").auto_shrink([false, false]).show(
+                            ui,
+                            |ui| {
+                                pane_ui(ui, &ctx, pane_line.as_ref(), &mut forms_out, &mut acts);
+                            },
+                        );
+                    });
+            }
+            egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width().min(CONTENT_MAX));
+            toolbar(ui, &ctx, &mut acts);
             if let Some(text) = &github {
                 // gh's error on hover; the rows keep their last PR data.
                 ui.add(egui::Label::new(RichText::new(text).color(t.yellow)).truncate())
@@ -1799,15 +1895,12 @@ impl App {
                             .iter()
                             .take_while(|m| home::project_of(m).is_some_and(|q| q.id == p.id))
                             .count();
-                        project_header(ui, &t, &p.title, n, home::continues_while_review(p));
+                        card::project_header(ui, &t, p, n);
                     }
                     group = project.map(|p| p.id.as_str());
                     line_ui(ui, &ctx, l, z, false, forms, acts);
                 }
             };
-            if lines.iter().any(|z| !z.is_empty()) {
-                grid::header(ui, &ctx);
-            }
             if !lines[0].is_empty() {
                 zone_header(ui, &t, lines[0].len(), "Now", t.yellow, |_| {});
                 zone(ui, Zone::Now, &mut forms_out, &mut acts);
@@ -1877,7 +1970,7 @@ impl App {
                         .on_hover_text("Tasks a planner or a tracker gave Home that have no branch yet");
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(RichText::new(if folded { "unfold (f)" } else { "fold (f)" }).small()).clicked() {
+                    if ui.button(RichText::new(if folded { "unfold (i)" } else { "fold (i)" }).small()).clicked() {
                         acts.push(Act::Fold);
                     }
                     if lines.iter().flatten().any(|l| l.unseen(ctx.look))
@@ -1962,6 +2055,7 @@ impl App {
             }
             ui.add_space(8.0);
         });
+        }
         let s = &mut self.state;
         if !forms_out.focus {
             s.home.focus_form = false;
@@ -2026,6 +2120,11 @@ impl App {
                 Act::SendCi(l) => s.send_ci(&l),
                 Act::CiLog(key, run) => s.fetch_ci_log(key, run),
                 Act::Cut => s.home.cut(now),
+                Act::FocusToggle => s.toggle_focus(),
+                Act::Density => {
+                    s.saved.home_comfortable = !s.saved.home_comfortable;
+                    s.touch_saved();
+                }
                 Act::Fold => {
                     s.saved.home_fold = !s.saved.home_fold;
                     s.touch_saved();
@@ -2119,6 +2218,10 @@ struct LineCtx<'a> {
     why: bool,
     /// The worktrees with a restorable agent: "Restore agent and delegate".
     restorable: std::collections::HashSet<String>,
+    /// Cards in comfortable density (more padding, the fact wrapped).
+    comfortable: bool,
+    /// The open card shows in the detail pane, not under its card.
+    pane: bool,
 }
 
 /// "Presence: auto (present)": the toggle, as one menu.
@@ -2266,12 +2369,11 @@ fn inbox_fact(c: &LineCtx, l: &Line) -> String {
 }
 
 fn line_ui(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, next: bool, forms: &mut Forms, acts: &mut Vec<Act>) {
-    let t = c.t;
     let sel = l.sel();
     let selected = c.selected == Some(sel.as_str());
     let expanded = forms.expanded.as_deref() == Some(sel.as_str());
     let mut cut = false;
-    let resp = item_surface(ui, t, ("home-line", &sel), selected, |ui| {
+    let resp = card::surface(ui, c, l, ("home-line", &sel), selected || (expanded && c.pane), |ui, hovered| {
         ui.scope(|ui| {
             ui.style_mut().interaction.selectable_labels = false;
             if l.done() {
@@ -2279,53 +2381,27 @@ fn line_ui(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, next: bool, forms: &
             } else if next {
                 // The next round, not this one yet.
                 ui.multiply_opacity(0.55);
+            } else if l.ghost.is_some() && !selected && !expanded {
+                ui.multiply_opacity(0.7);
             }
-            grid::row(ui, c, l, shown, selected, &mut cut);
+            card::head(ui, c, l, shown, &mut cut);
         });
-        if expanded {
+        if expanded && !c.pane {
             item_details(ui, |ui| details(ui, c, l, cut, forms, acts));
+        } else if (hovered || selected) && !expanded && !l.done() && !c.pane {
+            // With the pane, the open card has its actions there, and the
+            // list never changes height under the pointer.
+            card::quick_actions(ui, c, l, acts);
         }
     });
-    if resp.response.clicked() {
+    let resp = match &l.ghost {
+        Some(_) => resp.response.on_hover_text("Its item, on its own line: Enter or a click expands it"),
+        None => resp.response,
+    };
+    if resp.clicked() {
         acts.push(Act::Select(sel.clone()));
         acts.push(Act::Toggle(sel));
     }
-}
-
-/// A Home item's whole surface (every line, padding and gaps) as one
-/// click target, under the widgets it holds: a button or a link inside
-/// takes its own click. Hover highlights the surface; selected, a bar on
-/// the left. The caller reads `clicked()` on the response.
-fn item_surface<R>(
-    ui: &mut Ui,
-    t: &Theme,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    selected: bool,
-    add: impl FnOnce(&mut Ui) -> R,
-) -> egui::InnerResponse<R> {
-    let r = ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
-        let fill = if selected {
-            t.select_bg
-        } else if ui.response().hovered() {
-            t.hover
-        } else {
-            Color32::TRANSPARENT
-        };
-        egui::Frame::new()
-            .fill(fill)
-            .inner_margin(egui::Margin { left: 10, right: 8, top: 3, bottom: 3 })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                add(ui)
-            })
-            .inner
-    });
-    if selected {
-        let rect = r.response.rect;
-        ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 0.0, t.primary);
-    }
-    let response = r.response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    egui::InnerResponse::new(r.inner, response)
 }
 
 /// An expanded item's details: a click on their empty space stays there
@@ -2414,48 +2490,8 @@ pub fn ball_words(text: &str) -> String {
 /// line, dimmed, its verb and state, and where its line is. A line of its
 /// own: selected by keys or a click, Enter expands it on that item.
 fn ghost_ui(ui: &mut Ui, c: &LineCtx, l: &Line, forms: &mut Forms, acts: &mut Vec<Act>) {
-    let t = c.t;
-    let Some(ghost) = &l.ghost else { return };
-    let sel = l.sel();
-    let selected = c.selected == Some(sel.as_str());
-    let expanded = forms.expanded.as_deref() == Some(sel.as_str());
-    let mut cut = false;
-    let r = item_surface(ui, t, ("home-ghost", &sel), selected, |ui| {
-        ui.scope(|ui| {
-            ui.style_mut().interaction.selectable_labels = false;
-            if !selected && !expanded {
-                ui.multiply_opacity(0.7);
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let name_w = (ui.available_width() * NAME_SHARE).clamp(NAME_MIN, NAME_MAX);
-                let mark =
-                    if selected { RichText::new("▸").color(t.primary) } else { RichText::new("↳").color(t.muted) };
-                cell(ui, 10.0, mark);
-                cell(ui, 112.0, RichText::new(l.verb()).strong().color(t.purple));
-                priority_cell(ui, t, &l.priority);
-                cut = name_cell(ui, name_w, &l.name);
-                let where_ = if ghost.zone == Zone::Now { "Now" } else { "the Round" };
-                let text = match l.top.as_ref().filter(|t| t.kind == "decision") {
-                    Some(top) => top.label.clone(),
-                    None => l.state.clone(),
-                };
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(home::age(c.now - l.changed_at)).small().color(t.muted));
-                    ui.label(RichText::new(format!("under its {} in {where_}", ghost.verb)).small().color(t.muted));
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(format!("· {text}"))).truncate());
-                    });
-                });
-            })
-        });
-        if expanded {
-            item_details(ui, |ui| details(ui, c, l, cut, forms, acts));
-        }
-    });
-    if r.response.on_hover_text("Its item, on its own line: Enter or a click expands it").clicked() {
-        acts.push(Act::Select(sel.clone()));
-        acts.push(Act::Toggle(sel));
+    if l.ghost.is_some() {
+        line_ui(ui, c, l, Zone::Deep, false, forms, acts);
     }
 }
 
@@ -3430,4 +3466,137 @@ fn moved_lines(ui: &mut Ui, c: &LineCtx, l: &Line) {
     if let Some(hint) = l.row.as_ref().and_then(|r| r.suggestion.as_deref()) {
         ui.label(RichText::new(format!("suggestion: {hint}")).small().color(t.text));
     }
+}
+
+/// The key bar in focus mode: moving and leaving first, then the card's.
+pub fn focus_keys(c: &KeysCtx, line: Option<&Line>) -> String {
+    let mut keys = vec!["↑↓ move".to_string(), "Enter open".to_string()];
+    if line.is_some() {
+        let own = line_keys(c, line);
+        keys.extend(
+            own.split(" · ")
+                .filter(|k| !k.starts_with("Enter") && *k != "? all keys")
+                .map(str::to_string)
+                .take(BAR_KEYS - 3),
+        );
+        if line.and_then(|l| l.brief.as_ref()).is_some_and(|d| !d.brief.options.is_empty()) {
+            keys.push("1-4 pick".to_string());
+        }
+    }
+    keys.push("Esc leave focus".to_string());
+    let mut seen = std::collections::HashSet::new();
+    keys.retain(|k| seen.insert(k.clone()));
+    keys.join(" · ")
+}
+
+/// Above the zones: focus mode and the cards' density.
+fn toolbar(ui: &mut Ui, c: &LineCtx, acts: &mut Vec<Act>) {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let density = if c.comfortable { "Compact cards" } else { "Comfortable cards" };
+            if ui.button(RichText::new(density).small()).on_hover_text("Card density, kept per repo").clicked() {
+                acts.push(Act::Density);
+            }
+            if ui
+                .button(RichText::new("Focus  (f)").small())
+                .on_hover_text("One inbox card at a time, triaged with the keyboard")
+                .clicked()
+            {
+                acts.push(Act::FocusToggle);
+            }
+        });
+    });
+}
+
+/// The open card, in the pane on the right of a wide Home: its head, then
+/// what it asks (a brief and its options), its problems (CI), the
+/// timeline and every action, as under the card on a narrow one.
+fn pane_ui(ui: &mut Ui, c: &LineCtx, line: Option<&Line>, forms: &mut Forms, acts: &mut Vec<Act>) {
+    let t = c.t;
+    let Some(l) = line else {
+        ui.add_space(24.0);
+        ui.label(RichText::new("Open a card (a click, or Enter) to see it here.").color(t.muted));
+        ui.label(
+            RichText::new("Its brief and options, the CI's failure, the timeline and every action.")
+                .small()
+                .color(t.muted),
+        );
+        return;
+    };
+    let shown = if l.ghost.is_some() { Zone::Deep } else { l.zone };
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(zone_name(shown)).small().strong().color(t.muted));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button(RichText::new("Close  (Esc)").small()).clicked() {
+                acts.push(Act::Toggle(l.sel()));
+            }
+        });
+    });
+    let mut cut = false;
+    card::surface(ui, c, l, ("home-pane", l.sel()), false, |ui, _| {
+        card::head(ui, c, l, shown, &mut cut);
+    });
+    ui.scope_builder(egui::UiBuilder::new().id_salt(("home-pane-details", l.sel())), |ui| {
+        details(ui, c, l, cut, forms, acts);
+    });
+}
+
+/// Focus mode: one inbox card at a time, open, at full width; where it is
+/// in the inbox; its keys; what stays outside.
+#[allow(clippy::too_many_arguments)]
+fn focus_ui(
+    ui: &mut Ui,
+    c: &LineCtx,
+    line: Option<&Line>,
+    at: usize,
+    n: usize,
+    outside: [usize; 3],
+    forms: &mut Forms,
+    acts: &mut Vec<Act>,
+) {
+    let t = c.t;
+    let [flight, parked, done] = outside;
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Focus").strong().color(t.text));
+        if let Some(l) = line {
+            let zone = if l.ghost.is_some() { Zone::Deep } else { l.zone };
+            ui.label(RichText::new(format!("{} · {} of {n}", zone_name(zone), at + 1)).color(t.muted));
+            ui.add_space(6.0);
+            ui.spacing_mut().item_spacing.x = 3.0;
+            for i in 0..n.min(24) {
+                let color = if i == at { t.text } else { t.border };
+                ui.label(RichText::new("●").small().color(color));
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button(RichText::new("Leave focus  (Esc)").small()).clicked() {
+                acts.push(Act::FocusToggle);
+            }
+        });
+    });
+    ui.add_space(6.0);
+    match line {
+        None => {
+            ui.label(RichText::new("Nothing needs you.").strong().color(t.text));
+        }
+        Some(l) => {
+            let shown = if l.ghost.is_some() { Zone::Deep } else { l.zone };
+            let mut cut = false;
+            card::surface(ui, c, l, ("home-focus", l.sel()), true, |ui, _| {
+                ui.scope(|ui| {
+                    ui.style_mut().interaction.selectable_labels = false;
+                    card::head(ui, c, l, shown, &mut cut);
+                });
+                item_details(ui, |ui| details(ui, c, l, cut, forms, acts));
+            });
+        }
+    }
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(format!("Outside focus: in flight {flight} · parked {parked} · done today {done}"))
+            .small()
+            .color(t.muted),
+    );
 }

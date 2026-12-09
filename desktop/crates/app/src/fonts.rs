@@ -43,7 +43,7 @@ pub struct FontSet {
 /// Every symbol the UI itself draws: all in the bundled Hack or Noto
 /// Emoji (tested), so no system font is needed for them.
 #[cfg(test)]
-pub const UI_SYMBOLS: &str = "●◆↑↓↻✔✖…▸▾◐·─";
+pub const UI_SYMBOLS: &str = "●◆↑↓↻✔✖…▸▾◐·─✋❓❖⇄✏✉☑◉🚩‖➜⏳⚠○↳•◌🔀◇▴";
 
 /// Fallbacks for the UI text, in order.
 const UI_FALLBACKS: &[&str] = &["DejaVu Sans", "Noto Sans Symbols 2", "Noto Sans Symbols", "FreeSans"];
