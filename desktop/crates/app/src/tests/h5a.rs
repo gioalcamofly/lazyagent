@@ -330,6 +330,20 @@ fn the_pane_shows_the_open_card_past_the_width_threshold() {
     assert!(h.query_by_label("Open a card (a click, or Enter) to see it here.").is_none());
 }
 
+#[test]
+fn the_list_fills_home_up_to_the_pane_on_a_wide_window() {
+    // Far wider than the list once stopped at: no gap before the pane.
+    let width = PANE_MIN_WIDTH + crate::home_view::CONTENT_MAX + 400.0;
+    let (h, _tx, _) = home(width, false);
+    let pane = h.get_by_label("Open a card (a click, or Enter) to see it here.").rect().min.x;
+    // refund-api's age is right-aligned on its card's right edge.
+    let age = h.get_by_label("25m").rect().max.x;
+    let list = h.get_by_label("In flight").rect().min.x;
+    assert!(age < pane, "{age} left of the pane at {pane}");
+    assert!(pane - age <= 40.0, "the card ends at the pane: {age} vs {pane}");
+    assert!(age - list > crate::home_view::CONTENT_MAX, "wider than the old cap: {list}..{age}");
+}
+
 // --- Screenshots ---------------------------------------------------------------
 
 fn shots_dir() -> std::path::PathBuf {
