@@ -165,6 +165,8 @@ fn every_success_fixture_of_a_method_we_use_decodes_losslessly() {
             "settings_get" | "settings_set" => round_trip::<Settings>(case, result),
             // The sidebar's orchestrator tree (proposal 0015, read from H3).
             "orchestrator_list" => round_trip::<OrchestratorList>(case, result),
+            // The create dialog (proposal 0015 H2; the app's from H3).
+            "orchestrator_create" => round_trip::<OrchestratorCreated>(case, result),
             other => panic!("{case}: a fixture for {other}, which this test does not know: decide"),
         }
         checked += 1;

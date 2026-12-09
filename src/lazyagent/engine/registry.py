@@ -293,4 +293,7 @@ class AgentRegistry:
 
 
 def _store_key(key: str) -> str:
-    return key if key == ORCHESTRATOR_KEY else os.path.abspath(key)
+    # A project orchestrator's session (``__orch__:<id>``) is no path either.
+    if key == ORCHESTRATOR_KEY or key.startswith("__orch__:"):
+        return key
+    return os.path.abspath(key)

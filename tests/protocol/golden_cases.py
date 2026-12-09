@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
@@ -706,6 +707,50 @@ async def _():
 @case("orchestrator_list/tree")
 async def _():
     return await _call(_hierarchy_engine(), "orchestrator_list", {})
+
+
+def _normalized(response: tuple, path: str, as_path: str) -> tuple:
+    """``response`` with the temporary ``path`` read as ``as_path``."""
+    method, params, payload = response
+    return method, params, json.loads(json.dumps(payload).replace(path, as_path))
+
+
+@case("orchestrator_create/real_project")
+async def _():
+    """The user creates a real project: its folder (a temporary one, read
+    as /srv/projects), its integration worktree on the base branch, its
+    session (__orch__:billing) and its long-lived worker."""
+    from lazyagent.config import Config, HierarchyConfig
+
+    folder = tempfile.mkdtemp(prefix="golden-projects-")
+    try:
+        engine = _make_engine(worktrees=[_make_worktree("/tmp/repo", "main", is_main=True)])
+        engine.config = Config(hierarchy=HierarchyConfig(enabled=True, projects_dir=folder))
+        engine.hierarchy.clock = lambda: FIXED_TIME
+        with pty_free():
+            response = await _call(engine, "orchestrator_create", {
+                "title": "Billing rework", "id": "billing", "kind": "project",
+                "epic": "BILL-1", "base_branch": "billing-rework", "small_changes": "pr",
+                "to_default": "database migrations",
+            })
+        return _normalized(response, folder, "/srv/projects")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@case("orchestrator_create/error_off")
+async def _():
+    return await _call(_make_engine(), "orchestrator_create", {"title": "Bugs"})
+
+
+@case("orchestrator_create/error_limit")
+async def _():
+    from lazyagent.config import Config, HierarchyConfig
+
+    engine = _make_engine()
+    engine.config = Config(hierarchy=HierarchyConfig(enabled=True, max_projects=0))
+    engine.hierarchy.max_projects = 0
+    return await _call(engine, "orchestrator_create", {"title": "Bugs"})
 
 
 @case("orchestrator_list/off")

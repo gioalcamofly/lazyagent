@@ -1,0 +1,14 @@
+{
+  "case": "orchestrator_create/error_limit",
+  "method": "orchestrator_create",
+  "params": {
+    "title": "Bugs"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "at most 0 projects ([hierarchy] max_projects)"
+    },
+    "id": "req-1"
+  }
+}

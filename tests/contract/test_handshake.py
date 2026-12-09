@@ -28,9 +28,12 @@ async def test_hello_answers_what_the_schema_says(harness):
     assert isinstance(result["detached"], bool)
     assert result["source_commit"] is None or len(result["source_commit"]) == 40
     # No hosted UI is attached, so the ui commands are not offered.
-    offered = set(LEGACY_METHODS) | set(V1_METHODS) - set(UI_COMMAND_METHODS)
+    # Nor orchestrator_create, with [hierarchy] off (the default).
+    offered = (set(LEGACY_METHODS) | set(V1_METHODS)) - set(UI_COMMAND_METHODS) \
+        - {"orchestrator_create"}
     assert offered <= set(result["capabilities"])
     assert not set(UI_COMMAND_METHODS) & set(result["capabilities"])
+    assert "orchestrator_create" not in result["capabilities"]
 
 
 async def test_engine_id_is_stable_across_connections(harness):

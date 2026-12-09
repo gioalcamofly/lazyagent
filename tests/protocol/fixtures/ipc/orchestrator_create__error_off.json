@@ -1,0 +1,14 @@
+{
+  "case": "orchestrator_create/error_off",
+  "method": "orchestrator_create",
+  "params": {
+    "title": "Bugs"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "Project orchestrators need [hierarchy] enabled in .lazyagent.toml"
+    },
+    "id": "req-1"
+  }
+}

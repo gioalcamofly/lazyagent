@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import functools
 import itertools
 import logging
 import os
@@ -85,7 +86,8 @@ from lazyagent.engine.owner_approvals import OwnerApprovals
 from lazyagent.engine.review_commits import ReviewCommits
 from lazyagent.engine.autodelegate import AutoDelegate
 from lazyagent.engine.claims import Claims, claims_path
-from lazyagent.engine.hierarchy import Hierarchy, hierarchy_path
+from lazyagent.engine import hierarchy as hierarchy_mod
+from lazyagent.engine.hierarchy import PROJECT_WORKER, Hierarchy, hierarchy_path
 from lazyagent.engine.delegation import Delegations
 from lazyagent.engine.explain import Explainer
 from lazyagent.engine.decisions import Decisions
@@ -1082,6 +1084,8 @@ class Engine:
         notes_mode: str | None = None,
         review_comment_ids: list[str] | None = None,
         model: str | None = None,
+        orch_id: str | None = None,
+        role: str | None = None,
     ) -> AgentInfo:
         """Start a new agent in a worktree (or the orchestrator, for
         ``kind="orchestrator"``, which runs in the repo root and ignores
@@ -1106,6 +1110,12 @@ class Engine:
         clamped to ``[agents] model_ceiling`` (agent_models.choose_model);
         None or ``"default"``: the CLI's default. The returned info says
         what it runs on (``model``, ``clamped_from``, ``model_note``).
+
+        ``orch_id`` (proposal 0015 H2): with ``kind="orchestrator"``, the
+        project orchestrator to start (in its folder, under
+        ``__orch__:<id>``) instead of main; with an agent, the project it
+        works for, kept in the manifest with ``role`` (``project_worker``)
+        so a restore gives it back to its orchestrator.
         """
         if notes_mode is not None and notes_mode not in NOTES_MODES:
             raise ValueError(f"Unknown notes mode: {notes_mode!r}")
@@ -1118,13 +1128,17 @@ class Engine:
         provider_name = provider_name or self.config.agent.provider
         choice = self.model_choice(provider_name, model, env)
         resume_last = resume_mode == ResumeMode.RESUME_LAST and not resume_conversation
+        project = orch_id if orch_id not in (None, hierarchy_mod.MAIN) else None
         if kind == ORCHESTRATOR_KIND:
             if resume_last and notes_id is None:
-                entry = self._last_orchestrator(provider_name)
+                entry = self._last_orchestrator(provider_name, project)
                 if entry is not None:
                     resume_conversation = entry.conversation_id
                     notes_id = entry.notes_id
-            info = self._spawn_orchestrator(
+            spawn = self._spawn_orchestrator
+            if project is not None:
+                spawn = functools.partial(self._spawn_project_orchestrator, project)
+            info = spawn(
                 instruction,
                 permission_mode=mode,
                 resume_mode=resume_mode,
@@ -1141,6 +1155,7 @@ class Engine:
                 instruction,
                 resume_mode=resume_mode,
                 resume_conversation=resume_conversation,
+                orch_id=project,
             )
             return info
         if kind != AGENT_KIND:
@@ -1210,6 +1225,8 @@ class Engine:
             instruction,
             resume_mode=resume_mode,
             resume_conversation=resume_conversation,
+            orch_id=project,
+            role=role if project is not None else None,
         )
         return info
 
@@ -1278,14 +1295,19 @@ class Engine:
             self.config.agent.permission_mode,
         )
 
-    def _last_orchestrator(self, provider_name: str) -> Entry | None:
+    def _last_orchestrator(
+        self, provider_name: str, orch_id: str | None = None
+    ) -> Entry | None:
         """The restorable orchestrator a "resume last" of the orchestrator
-        brings back: its conversation and its notes, as a restore would.
-        Refused while that conversation runs here as an agent."""
+        (main, or the project ``orch_id``) brings back: its conversation and
+        its notes, as a restore would. Refused while that conversation runs
+        here as an agent."""
         if self.manifest is None:
             return None
         for entry in self.manifest.restorable.values():
             if entry.kind != ORCHESTRATOR_KIND or entry.provider != provider_name:
+                continue
+            if entry.orch_id != orch_id:
                 continue
             match = self._live_match(entry)
             if match is None:
@@ -1319,7 +1341,8 @@ class Engine:
         if self.manifest is None:
             return
         for entry in self.manifest.restorable.values():
-            if entry.kind == ORCHESTRATOR_KIND and entry.provider == provider_name:
+            if entry.kind == ORCHESTRATOR_KIND and entry.provider == provider_name \
+                    and entry.orch_id is None:
                 raise ValueError(
                     "Resuming the last conversation in the repo root would "
                     "take the orchestrator's (it runs there too) as a plain "
@@ -1393,6 +1416,86 @@ class Engine:
             choice=choice,
         )
 
+    def _spawn_project_orchestrator(
+        self,
+        orch_id: str,
+        instruction: str | None,
+        *,
+        permission_mode: str,
+        resume_mode: ResumeMode,
+        env: Mapping[str, str] | None,
+        provider_name: str,
+        resume_conversation: str | None = None,
+        notes_id: str | None = None,
+        notes_mode: str | None = None,
+        choice: ModelChoice | None = None,
+    ) -> AgentInfo:
+        """A project orchestrator's session (proposal 0015 H2): it runs in
+        its project folder, with the repo as an extra directory (Claude's
+        ``--add-dir``), under the registry key ``__orch__:<id>``."""
+        if not hierarchy_mod.enabled(self):
+            raise ValueError("Project orchestrators need [hierarchy] enabled")
+        record = self.hierarchy.get(orch_id)
+        if record is None or not record.active or record.level == "main":
+            raise ValueError(f"No active project orchestrator {orch_id!r}")
+        folder = record.folder
+        if not folder or not os.path.isdir(folder):
+            raise ValueError(f"Orchestrator {orch_id!r} has no folder (was {folder!r})")
+        key = hierarchy_mod.session_key(record.id)
+        if self.has_agent(key):
+            raise ValueError(f"Orchestrator {record.id!r} already running")
+        self._stop_agent(key, "")
+        repo_root = self.repo_root
+        provider = self._provider(provider_name)
+        session_name = (
+            agent_session_name(f"{Path(repo_root).name}-orchestrator-{record.id}")
+            if provider.session_name_flag
+            else ""
+        )
+        label = f"Orchestrator {record.id}"
+        self.registry.register(key, "", label=label, session_name=session_name)
+        token = secrets.token_urlsafe(24)
+        self._open_notes(
+            key,
+            "",
+            ORCHESTRATOR_KIND,
+            notes_id=notes_id,
+            resume_mode=resume_mode,
+            mode=notes_mode,
+            instruction=instruction,
+            provider=provider,
+        )
+        from lazyagent.engine.projects import project_prompt
+
+        try:
+            command, observer = self._agent_command(
+                provider,
+                folder,
+                permission_mode=permission_mode,
+                resume_mode=resume_mode,
+                instruction=instruction,
+                system_prompt=project_prompt(self, record),
+                session_name=session_name,
+                env=env,
+                resume_conversation=resume_conversation,
+                agent_token=token,
+                notes_path=self._notes_path(key, ""),
+                model=choice.model if choice is not None else None,
+                add_dirs=(repo_root,),
+            )
+        except Exception:
+            self._end_notes(self._notes_ids.pop((key, ""), None), keep=True)
+            raise
+        session = AgentSession(
+            command, worktree_path=key, observer=observer,
+            prompt_reader=provider.prompt_reader,
+        )
+        self._tokens[token] = (key, "")
+        return self._start_agent(
+            session, label, session_name, ORCHESTRATOR_KIND, permission_mode,
+            choice=choice,
+        )
+
     def _agent_command(
         self,
         provider: AgentProvider,
@@ -1409,6 +1512,7 @@ class Engine:
         agent_token: str | None = None,
         notes_path: str | None = None,
         model: str | None = None,
+        add_dirs: tuple[str, ...] = (),
     ):
         # build_runtime_context touches the filesystem for some providers
         # (hook scripts, settings files), so it is timed separately.
@@ -1437,6 +1541,7 @@ class Engine:
             env=env,
             resume_conversation=resume_conversation,
             model=model,
+            **({"add_dirs": add_dirs} if add_dirs else {}),
         )
         return command, provider.create_observer_from_context(
             runtime_context, prompted=bool(instruction)
@@ -1473,6 +1578,18 @@ class Engine:
             self._stop_agent(key, agent_id, notes="keep")
             raise
         return info
+
+    def hold_for_project(self, worktree_path: str, agent_id: str, orch_id: str) -> None:
+        """Record that ``orch_id``'s session spawned the agent: its finished
+        turns are held for that orchestrator (claims.py, holder
+        ``orch:<id>``), as for any worker a project orchestrator spawns."""
+        key = self.status.key_of(worktree_path)
+        if key is None:
+            return
+        self.overlay.set_spawned(
+            key, agent_id, hierarchy_mod.ref(orch_id), self.status.clock(),
+            path=hierarchy_mod.session_key(orch_id),
+        )
 
     def _new_session_id(self) -> str:
         return f"s{next(self._session_ids)}"
@@ -1630,6 +1747,11 @@ class Engine:
         """The agents the engine runs for ``key``, in spawn order."""
         return [agent.info for agent in self._agents.get(key, {}).values()]
 
+    def orchestrator_sessions(self) -> list[str]:
+        """The registry keys of the project orchestrators' sessions this
+        engine runs (``__orch__:<id>``), sorted; main's is not among them."""
+        return sorted(k for k in self._agents if k.startswith(hierarchy_mod.SESSION_PREFIX))
+
     def agent_ids(self, key: str) -> list[str]:
         return list(self._agents.get(key, {}))
 
@@ -1780,6 +1902,10 @@ class Engine:
         state dir) and take over what earlier engines left in it."""
         if self.manifest is None:
             root = self.repo_root
+            if root and self.hierarchy.path is None:
+                # Before the load: its pruning asks whether a project
+                # orchestrator's entry still has its record.
+                self.hierarchy.attach(hierarchy_path(root))
             self.manifest = Manifest(
                 Path(path) if path is not None else manifest_path(root),
                 repo_root=root,
@@ -1800,6 +1926,12 @@ class Engine:
         return self.manifest
 
     def _restorable_exists(self, entry: Entry) -> bool:
+        if entry.kind == ORCHESTRATOR_KIND and entry.orch_id:
+            # A project orchestrator: while its record is active and its
+            # folder is there (hierarchy off: kept, but not restorable).
+            record = self.hierarchy.get(entry.orch_id)
+            return record is not None and record.active and bool(record.folder) \
+                and os.path.isdir(record.folder or "")
         if entry.kind == ORCHESTRATOR_KIND:
             return bool(self.repo_root) and os.path.isdir(self.repo_root)
         return self.worktree(entry.worktree_path) is not None
@@ -1985,6 +2117,8 @@ class Engine:
         *,
         resume_mode: ResumeMode = ResumeMode.NEW,
         resume_conversation: str | None = None,
+        orch_id: str | None = None,
+        role: str | None = None,
     ) -> None:
         if self.manifest is None:
             self._notes_gc()
@@ -2007,6 +2141,8 @@ class Engine:
                 instruction=clip_instruction(instruction),
                 notes_id=self._notes_ids.get(slot),
                 model=info.model,
+                orch_id=orch_id,
+                role=role,
             )
         )
         self._reconcile_restorable()
@@ -2062,7 +2198,10 @@ class Engine:
                     maybe = maybe or live
                 continue
             if entry.kind == ORCHESTRATOR_KIND:
-                return True, live
+                # One slot per orchestrator: main's, and each project's.
+                if entry.orch_id == live.orch_id:
+                    return True, live
+                continue
             if entry.conversation_id and live.conversation_id:
                 if entry.conversation_id == live.conversation_id:
                     return True, live
@@ -2079,6 +2218,8 @@ class Engine:
 
     @staticmethod
     def _live_where(live: Entry) -> str:
+        if live.kind == ORCHESTRATOR_KIND and live.orch_id:
+            return f"orchestrator {live.orch_id}"
         if live.kind == ORCHESTRATOR_KIND:
             return "the orchestrator"
         return f"agent {live.agent_id} in {live.worktree_path}"
@@ -2257,6 +2398,8 @@ class Engine:
                     agent_id=entry.agent_id or None,
                     notes_id=entry.notes_id,
                     model=model,
+                    orch_id=entry.orch_id,
+                    role=entry.role,
                 )
             except (ValueError, KeyError, OSError, WorktreeManagerError) as e:
                 manifest.restorable[entry.id] = entry
@@ -2276,6 +2419,10 @@ class Engine:
                 instruction=entry.instruction,
                 conversation_id=entry.conversation_id,
             )
+            if entry.role == PROJECT_WORKER and entry.orch_id:
+                # Its finished turns are held for its project orchestrator
+                # again, as when orchestrator_create started it.
+                self.hold_for_project(info.worktree_path, info.agent_id, entry.orch_id)
             restored.append(
                 {
                     "id": entry.id,

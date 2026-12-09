@@ -47,6 +47,12 @@ log = logging.getLogger(__name__)
 
 MAIN = "main"
 REF_PREFIX = "orch:"
+# The registry key of a project or part orchestrator's session (main's is
+# registry.ORCHESTRATOR_KEY, as before the hierarchy).
+SESSION_PREFIX = "__orch__:"
+SMALL_CHANGES = ("commit", "pr")
+# The manifest role of a project's long-lived worker for small changes.
+PROJECT_WORKER = "project_worker"
 LEVELS = ("main", "project", "part")
 KINDS = ("project", "pseudo")
 STATES = ("active", "paused", "retired")
@@ -91,6 +97,26 @@ def parse_ref(value: str) -> str | None:
     return None
 
 
+def session_key(orch_id: str) -> str:
+    """The registry key of ``orch_id``'s session: ``ORCHESTRATOR_KEY`` for
+    main, ``__orch__:<id>`` for the others."""
+    from lazyagent.engine.registry import ORCHESTRATOR_KEY
+
+    return ORCHESTRATOR_KEY if orch_id == MAIN else f"{SESSION_PREFIX}{orch_id}"
+
+
+def session_orch(key: str | None) -> str | None:
+    """The orchestrator id whose session runs under registry key ``key``
+    (main for ``ORCHESTRATOR_KEY``); None for a worktree."""
+    from lazyagent.engine.registry import ORCHESTRATOR_KEY
+
+    if key == ORCHESTRATOR_KEY:
+        return MAIN
+    if isinstance(key, str) and key.startswith(SESSION_PREFIX) and len(key) > len(SESSION_PREFIX):
+        return key[len(SESSION_PREFIX):]
+    return None
+
+
 def _check_id(orch_id: object) -> str:
     if not isinstance(orch_id, str) or not orch_id or len(orch_id) > ID_MAX:
         raise HierarchyError("an orchestrator id is a non-empty slug")
@@ -116,9 +142,18 @@ class Orchestrator:
     created_by: str = USER
     created_at: float = 0.0
     state: str = "active"
+    # Phase H2: a real project's "commit | pr" mode at creation (MANDATE.md
+    # is the truth afterwards), and the worktree of its long-lived worker.
+    # Left out of the record while unset, so H1 records read the same.
+    small_changes: str | None = None
+    worker_path: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self)
+        for name in ("small_changes", "worker_path"):
+            if out[name] is None:
+                del out[name]
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Orchestrator | None:
@@ -136,6 +171,10 @@ class Orchestrator:
                 created_by=str(data.get("created_by") or USER),
                 created_at=float(data.get("created_at") or 0.0),
                 state=data.get("state") or "active",
+                small_changes=data.get("small_changes")
+                if data.get("small_changes") in SMALL_CHANGES else None,
+                worker_path=data.get("worker_path")
+                if isinstance(data.get("worker_path"), str) else None,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -316,6 +355,7 @@ class Hierarchy:
         folder: str | None = None,
         model: str | None = None,
         created_by: str = USER,
+        small_changes: str | None = None,
     ) -> Orchestrator:
         """Add a project or a part (the store only: no session, no folder)."""
         self.load()
@@ -332,10 +372,42 @@ class Hierarchy:
             id=orch_id, level=level, parent=parent, title=title.strip()[:TITLE_MAX],
             kind=kind, epic=epic, base_branch=base_branch if kind == "project" else None,
             folder=folder, model=model, created_by=created_by, created_at=self.clock(),
+            small_changes=small_changes if small_changes in SMALL_CHANGES else None,
         )
         self.records[orch_id] = record
         self.save()
         return record
+
+    def update(self, orch_id: str, **values: Any) -> Orchestrator:
+        """Change fields of a record (``folder``, ``worker_path``, ...) and
+        save."""
+        record = self._need(orch_id)
+        for name, value in values.items():
+            if name in ("id", "level", "parent") or not hasattr(record, name):
+                raise HierarchyError(f"cannot set {name!r}")
+            setattr(record, name, value)
+        self.save()
+        return record
+
+    def drop(self, orch_id: str) -> None:
+        """Forget a record that never started (a create that failed half
+        way); the items it owned fall back to its parent."""
+        record = self._need(orch_id)
+        if record.id == MAIN:
+            raise HierarchyError("main stays")
+        del self.records[record.id]
+        for value in self.owners.values():
+            if value.get("owner") == record.id:
+                value["owner"] = record.parent or MAIN
+        self.save()
+
+    def own(self, key: str, orch_id: str, by: str) -> None:
+        """Make ``orch_id`` the owner of ``key`` as its creator (an
+        orchestrator_create's own worktree), whatever was recorded."""
+        self._need(orch_id)
+        self.owners[key] = {"owner": parse_ref(orch_id) or orch_id, "by": by,
+                            "at": self.clock(), "how": "created"}
+        self.save()
 
     def ancestors(self, orch_id: str) -> list[Orchestrator]:
         """``orch_id`` and its parents up to main, nearest first."""
@@ -535,9 +607,17 @@ def enabled(engine: Engine) -> bool:
 
 
 def caller_orchestrator(engine: Engine, slot: tuple[str, str] | None) -> str:
-    """The orchestrator id of an orchestrator token's slot. One orchestrator
-    session runs today (main); per-orchestrator sessions come later."""
-    return MAIN
+    """The orchestrator id of an orchestrator session's slot: main for
+    ``ORCHESTRATOR_KEY``, ``<id>`` for ``__orch__:<id>``; main otherwise."""
+    return session_orch(slot[0] if slot is not None else None) or MAIN
+
+
+def slot_orchestrator(slot: tuple[str, str] | None) -> str | None:
+    """The project (or part) orchestrator whose session is ``slot``; None
+    for main, an agent or no slot. Its calls act as an agent's (a project
+    agent's) in phase H2a; scope checks per level come with H2b."""
+    oid = session_orch(slot[0] if slot is not None else None)
+    return oid if oid not in (None, MAIN) else None
 
 
 def record_creation(engine: Engine, key: str | None, role: str,
@@ -550,15 +630,18 @@ def record_creation(engine: Engine, key: str | None, role: str,
     from lazyagent.engine.overlay import actor_of
 
     hierarchy = engine.hierarchy
-    if role == "orchestrator":
-        owner = caller_orchestrator(engine, slot)
+    project = slot_orchestrator(slot)
+    if role == "orchestrator" or project is not None:
+        owner = project or caller_orchestrator(engine, slot)
     elif role == "agent" and slot is not None:
         parent_key = engine.status.key_of(slot[0])
         owner = hierarchy.owner_id(parent_key, _project_of(engine, parent_key)) \
             if parent_key is not None else MAIN
     else:
         owner = MAIN
-    hierarchy.default_owner(key, owner, actor_of(role, slot[1] if slot is not None else ""))
+    by = ref(project) if project is not None else \
+        actor_of(role, slot[1] if slot is not None else "")
+    hierarchy.default_owner(key, owner, by)
     engine.status.mark_dirty()
 
 

@@ -29,7 +29,7 @@ from lazyagent.agent_providers import (
 from lazyagent.engine import actions, approvals
 from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine import overlay as overlay_mod
-from lazyagent.engine.claims import HOLDER, NOTHING_TO_RELEASE, agent_holder
+from lazyagent.engine.claims import HOLDER, NOTHING_TO_RELEASE, slot_holder
 from lazyagent.engine.events import ENGINE_RESTORED, REVIEW_REPLIED
 from lazyagent.engine.notes import MODES as NOTES_MODES
 from lazyagent.engine.notes import Notes, NotesConflict, NotesStore
@@ -236,6 +236,7 @@ class EngineMethods:
             "review_replies": self.review_replies,
             "status_list": self.status_list,
             "orchestrator_list": self.orchestrator_list,
+            "orchestrator_create": self.orchestrator_create,
             "actionables_list": self.actionables_list,
             "actionables_get": self.actionables_get,
             "actionables_mark": self.actionables_mark,
@@ -304,6 +305,9 @@ class EngineMethods:
             role, slot = self._caller(params)
         except ValueError:
             return "engine"
+        project = hierarchy_mod.slot_orchestrator(slot)
+        if project is not None:
+            return hierarchy_mod.ref(project)
         return overlay_mod.actor_of(role, slot[1] if slot is not None else "")
 
     def _record_owner(self, params: dict, branch: str) -> None:
@@ -531,7 +535,9 @@ class EngineMethods:
             if key is not None:
                 by, parent = ORCHESTRATOR_BY, ""
                 if role == AGENT_BY:
-                    by, parent = agent_holder(caller_slot[1]), caller_slot[0]
+                    # An agent's: agent:<id>; a project orchestrator's:
+                    # orch:<id> (its session).
+                    by, parent = slot_holder(caller_slot)
                 self._engine.overlay.set_spawned(
                     key, info.agent_id, by, self._engine.status.clock(), path=parent
                 )
@@ -1075,6 +1081,33 @@ class EngineMethods:
         ``[hierarchy] enabled`` false: ``{enabled: false, root: null}``."""
         self._caller(params)
         return hierarchy_mod.orchestrator_list(self._engine)
+
+    async def orchestrator_create(self, params: dict) -> Any:
+        """Create a project orchestrator (proposal 0015 H2): the user, or
+        main's token; nobody else. Params: title, id (default: a slug of
+        the title), kind (``project``: epic + base branch; ``pseudo``),
+        epic, base_branch (real; default: the id), base_from (where a new
+        base branch starts; default: the default branch), small_changes
+        (real: ``commit`` (default) or ``pr``, the owner's mode, written in
+        MANDATE.md), to_default (real: changes that go to the default
+        branch anyway), brief (BRIEF.md's text), instruction (its first
+        prompt), model and worker_model (aliases of ``[agents.models]``),
+        project_worker (default ``[hierarchy] project_worker``). Refused
+        past ``[hierarchy] max_projects`` and with ``[hierarchy] enabled``
+        false. Creates the folder, the integration worktree (real) or the
+        worker's worktree (pseudo), the session and the project worker."""
+        role, slot = self._caller(params)
+        if role == AGENT_BY:
+            raise ValueError(
+                "Only the user or the main orchestrator creates a project orchestrator"
+            )
+        from lazyagent.engine import projects
+
+        caps = self._engine.spawn_caps if role == ORCHESTRATOR_BY else None
+        return await asyncio.wait_for(
+            projects.create(self._engine, params, by=role, caps=caps),
+            timeout=_OP_TIMEOUT * 2,
+        )
 
     async def status_list(self, params: dict) -> Any:
         """The work items (proposal 0013): one row per branch with who has
@@ -1671,7 +1704,7 @@ class EngineMethods:
         if role == AGENT_BY:
             assert slot is not None
             # Claims.release refuses what another holds.
-            holder, holder_path = agent_holder(slot[1]), slot[0]
+            holder, holder_path = slot_holder(slot)
         outcome = params.get("outcome")
         if not isinstance(outcome, str):
             raise ValueError("outcome must be a string")
@@ -1705,7 +1738,7 @@ class EngineMethods:
         claims = self._engine.claims
         if role == AGENT_BY:
             assert slot is not None
-            holder, holder_path = agent_holder(slot[1]), slot[0]
+            holder, holder_path = slot_holder(slot)
             if not self._agent_holds(key, holder, holder_path):
                 raise ValueError(
                     "Only the orchestrator holds items (its token); an agent only renews "

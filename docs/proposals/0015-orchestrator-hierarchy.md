@@ -7,7 +7,7 @@
   - a card sidebar;
   - Home as cards by zone, with focus mode and a detail pane.
 
-  Two technical checks remain for phase H2. Design only: no product code in this round.
+  Two technical checks remained for phase H2; their results are under "Open questions". Design only: no product code in this round.
 - **Design refs:** [0013](0013-inbox-and-status.md) "The orchestrator", [inbox-plan.md](../design/inbox-plan.md) §5c (mandate, routing, holds, agent-spawned workers, projects I6), [0011](0011-session-notes.md) (notes, agent token), [0009](0009-restore-after-reboot.md) (restore), [desktop-app.md](../design/desktop-app.md) (sidebar), `engine/orchestrator.py`, `engine/claims.py`, `engine/methods.py` (`spawn_agent`, `SpawnCaps`), `engine/work_items.py` (`project`).
 
 ## Problem
@@ -762,3 +762,12 @@ No owner decisions remain open. Checks for phase H2 (technical, not owner decisi
 
 - A PR whose branch is no longer checked out in any worktree keeps its Home row (CI, review, owner). If not, the fallback is a short-lived worktree per open small PR.
 - The per-project shares (4 agents, 15 spawns a day) hold up in real use.
+
+**Results (phase H2a, 2026-12-09):**
+
+- **PR without a worktree: fails, fallback adopted.** Rows come from worktrees (`StatusProjection._facts` over `_members()`), from review requests made to the user (`_request_facts`) and from closed items' tombstones; PR info is polled per worktree path. A PR of the project's own whose branch no worktree has checked out gets no row: no CI, no review, no owner. So the project worker uses the fallback: in `pr` mode (and for every change of a pseudo project) it creates one short-lived worktree per small PR (`<base>--<slug>` off the base branch), works there, and removes it once the PR is merged or closed. Such a worktree is owned by the project (its creator is the worker, whose own item the project owns). The worker's instruction says so; the engine adds nothing else.
+- **Shares: 15 spawns a day holds; 4 running agents is tight.** Measured on about 260 agent spawns over eight weeks of real use in three repos. Spawns were rebuilt from the agent CLI's prompt history because the engine log does not keep spawns, and grouped by project from worktree names.
+  - No project went past 13 spawns in any 24 h.
+  - 4 concurrent agents per project would have refused 5 spawns on 3 days, counting only active agents, or 26 on 6 days, counting idle restored ones too. Every refusal was in the two largest multi-ticket projects, run as fan-outs.
+  - In the busiest repo more than 8 agents already ran at once. The caps refuse only spawns asked for with an agent token, so the user's own spawns went past the global cap.
+  - Shares come with H2b. Recommendation for it: keep 15 spawns a day, and make the default concurrent share **6**, or count a project's idle restored workers outside the share.

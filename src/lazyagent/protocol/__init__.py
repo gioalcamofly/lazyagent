@@ -120,6 +120,8 @@ LEGACY_METHODS: tuple[str, ...] = (
     "settings_set",
     # The orchestrator tree (proposal 0015 H1), read-only.
     "orchestrator_list",
+    # Project orchestrators as sessions (proposal 0015 H2).
+    "orchestrator_create",
 )
 
 # The methods protocol v1 adds.

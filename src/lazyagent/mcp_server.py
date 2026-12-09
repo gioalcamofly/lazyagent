@@ -410,6 +410,61 @@ async def orchestrator_list() -> dict:
 
 
 @mcp.tool()
+async def orchestrator_create(
+    title: str,
+    kind: str = "pseudo",
+    id: str | None = None,
+    epic: str | None = None,
+    base_branch: str | None = None,
+    small_changes: str | None = None,
+    to_default: str | None = None,
+    brief: str | None = None,
+    model: str | None = None,
+    worker_model: str | None = None,
+) -> dict:
+    """Create a project orchestrator: a lazyagent session of its own that
+    runs in a project folder (MANDATE.md, BRIEF.md, PLAN.md, NOTES.md,
+    AGENTS.md) with the repo as an extra directory, and the project's
+    long-lived worker for small changes. Only the user or the main
+    orchestrator may call it; at most ``[hierarchy] max_projects`` (6).
+
+    When to use: the user asks for a project (an epic with its own base
+    branch: ``kind="project"``) or a standing stream ("bugs", "misc":
+    ``kind="pseudo"``, PRs to the default branch) to be run by its own
+    orchestrator. Then pass that project's work to it, not to workers.
+
+    Args:
+        title: The project's name, e.g. "Billing rework".
+        kind: "project" (epic + base branch, an integration worktree on it)
+            or "pseudo" (no epic, no base branch).
+        id: A short slug (default: from the title).
+        epic: A real project's tracker key or URL.
+        base_branch: A real project's base branch (default: the id),
+            created from the default branch unless it exists.
+        small_changes: A real project's mode, the owner's choice: "commit"
+            (default: a commit on the base branch) or "pr" (a PR into it).
+        to_default: Kinds of change that go to the default branch anyway,
+            e.g. "database migrations".
+        brief: The project brief (goal, scope, acceptance) for BRIEF.md.
+        model: The orchestrator's model alias (default: the CLI's).
+        worker_model: The project worker's model alias.
+
+    Returns:
+        Object with ``orchestrator`` (the record), ``folder``, ``session``
+        (its registry key ``__orch__:<id>``), ``worktree`` (the integration
+        or worker worktree) and ``worker`` (its worktree_path and agent_id;
+        ``worker_error`` when it did not start).
+    """
+    params: dict = {"title": title, "kind": kind}
+    for name, value in (("id", id), ("epic", epic), ("base_branch", base_branch),
+                        ("small_changes", small_changes), ("to_default", to_default),
+                        ("brief", brief), ("model", model), ("worker_model", worker_model)):
+        if value is not None:
+            params[name] = value
+    return await _get_client().call("orchestrator_create", _add_caller(params))
+
+
+@mcp.tool()
 async def rules_explain(key: str) -> dict:
     """Why a work item's row is in its state, from the engine's rules: the
     rule that matched (built-in, or the user's global or repo rules.toml,
