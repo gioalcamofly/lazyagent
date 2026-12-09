@@ -35,12 +35,41 @@ zones, their rules and what a line says are unchanged.
   leaves the inbox (approved, parked) gives its place to the next. In
   flight's fold moved from `f` to `i`.
 - **Detail pane**: from `PANE_MIN_WIDTH` (1200 points of Home) the open
-  card shows in a resizable pane on the right (its head, then the same
-  details: the brief and its options, the CI's failure, the timeline under
-  Show more, every action), so opening a card never moves the list. Under
-  that width it opens in place, as before.
+  card shows in a resizable pane on the right, so opening a card never
+  moves the list. Under that width it opens in place, as before. The pane
+  is a schematic page (`home_view/pane.rs`), top to bottom:
+  - a header: the kind as a tinted caps tag, the zone and age, Close · Esc;
+    the title large, the one-line summary (the PR's title) in mid grey; the
+    PR's way in one line, commits ─ PR ─ CI ─ your review ─ peer ─ QA ─
+    merge, each step's glyph saying where it is (● done, ◐ in progress,
+    ✖ failing, ○ not yet) and the step the card asks for as ◆ in the
+    kind's colour. Steps that do not apply are left out; no PR: only the
+    commits, while an agent works;
+  - NEXT STEP, a tinted box: one sentence of what to do now (an open brief
+    behind the card is named), then its buttons: the main action filled,
+    View brief · v, Notes · n (when the card's agent keeps notes),
+    Approve · ⇧A. An approval's Approve and Deny, a question's answer field,
+    are in the box too;
+  - AGENT NOTES, hidden until `n` (or its button): the agent's session
+    notes (`notes_get`) as a grid, one line per item and at most three per
+    section (Goal, Decisions, Doubts in amber with a link to the brief a
+    doubt is about, Pending as a checklist, Don't touch in grey), "All
+    notes" for the full text beside the terminal. Without notes, `n` opens
+    the terminal and its notes panel, as on a narrow Home;
+  - BRIEF, PROBLEMS or THE ASK, when the card asks something in full: the
+    brief and its options, a CI failure's log, the command;
+  - FACTS, a label/value grid: PR, CI, Review, Agents, Project, Waits on,
+    Task, From, Agent says, Yours; rows without data are left out;
+  - OTHER ACTIONS, every other action as a quiet button with its key (no
+    More… menu); the park, close and label forms open under them;
+  - Show more: the items, the timeline, the last step.
+
+  Three type sizes (title 20, body 13, labels 11.5; section headers 10.5
+  bold caps, spaced); colour says state (amber yours, yellow running, green
+  done, red failing, blue link and primary).
 - **Tests**: `desktop/crates/app/src/tests/h5a.rs`; its screenshots, per
-  zone and theme, plus focus mode and the pane, are checked against
+  zone and theme, plus focus mode and the pane (a brief, a review with
+  its PR, brief and agents, its notes open, a minimal card), are checked against
   `docs/design/desktop-screenshots/h5a-*.png`.
 
 ## The line: one grid (before H5a)

@@ -297,7 +297,7 @@ fn the_pane_shows_the_open_card_past_the_width_threshold() {
     h.get_by_label("refund-api").click();
     h.run_steps(3);
     assert_eq!(h.state().state.home.expanded.as_deref(), Some("repo:refund-api"));
-    assert!(h.query_by_label("Close  (Esc)").is_none());
+    assert!(h.query_by_label("Close · Esc").is_none());
     let card = h.get_by_label("refund-api").rect();
     let failed = h.get_by_label("CI failed").rect();
     assert!(failed.min.y > card.max.y, "under its card");
@@ -321,7 +321,7 @@ fn the_pane_shows_the_open_card_past_the_width_threshold() {
     h.run_steps(4);
     h.get_by_label_contains("Exponential, cap 30 s");
     // Its actions work from the pane; Close folds it.
-    h.get_by_label("Close  (Esc)").click();
+    h.get_by_label("Close · Esc").click();
     h.run_steps(2);
     assert!(h.state().state.home.expanded.is_none());
     // Focus mode has no pane: the card is full width.
@@ -410,6 +410,253 @@ fn h5a_screenshots_per_zone_dark_and_light() {
         let left = h.get_by_label("kind: approval").rect().min.x - 30.0;
         let rect = egui::Rect::from_min_max(egui::pos2(left, 30.0), egui::pos2(img.width() as f32, 880.0));
         check(&format!("pane-{theme}"), &crop(&img, rect), &mut stale);
+    }
+    assert!(
+        stale.is_empty(),
+        "H5a's screenshots are stale: run `{UPDATE}=1 cargo test h5a` and commit docs/design/desktop-screenshots/\n{}",
+        stale.join("\n")
+    );
+}
+
+// --- The detail pane -----------------------------------------------------------
+
+const NOTES: &str = "## Goal\n- Ship the state normaliser without changing existing callers\n\n\
+## Decisions\n- Normalise states before the lookup, not after\n- Keep the old mapping for existing callers\n\n\
+## Doubts\n- Treat the Unknown placeholder state as missing? (brief open)\n\n\
+## Pending\n- [x] unit tests for the normaliser\n- [ ] proof of life on the dev stack\n- [ ] changelog line\n\n\
+## Constraints (don't touch)\n- the shared fixtures\n";
+
+/// The user's own draft PR to review, CI running, an open brief behind it
+/// and two agents (one keeping notes); a minimal line beside it.
+fn review_dataset(tx: &mpsc::Sender<Msg>) {
+    let now = crate::app::unix_now();
+    let since = now - 660.0;
+    let rule = json!({"id": "Rule:owner_review:repo:state-codes", "occurrence": "Rule:owner_review:repo:state-codes@1",
+                      "kind": "rule", "level": "round", "title": "Review",
+                      "label": "#241 Skip new callers whose state is not a standard name or code",
+                      "detail": "", "state": "draft · your review", "work_item": "repo:state-codes",
+                      "worktree_path": "/r/repo-state-codes", "agent_id": null,
+                      "pr": {"number": 241, "title": "Skip new callers whose state is not a standard name or code",
+                             "url": "https://example.com/pull/241"},
+                      "job_id": null, "exit_code": null, "blocks_agent": false, "priority": "medium",
+                      "since": since, "park": null, "run": null, "class": "quick",
+                      "rule_id": "owner_review", "verb": "Review", "delegable": false, "passable": false});
+    let mut d = brief("d2", "state-codes", true);
+    d["agent"] = json!("a1");
+    d["brief"]["question"] = json!("Treat the Unknown placeholder state as missing, and skip the caller?");
+    let mut d_item = brief_item("d2", "state-codes", "deep", true);
+    d_item["label"] = d["brief"]["question"].clone();
+    d_item["agent_id"] = json!("a1");
+    let mut row = status_row("state-codes", "inbox", Some("round"), "you", "draft · your review", 660.0);
+    row["rule"] = json!(2);
+    row["needs_you"] = json!({"count": 2, "top": rule["id"], "items": [
+        {"id": rule["id"], "kind": "rule", "level": "round", "state": rule["state"], "since": since, "verb": "Review"},
+        {"id": d_item["id"], "kind": "decision", "level": "deep", "state": d_item["state"], "since": since}]});
+    row["urls"] = json!(["https://example.com/pull/241"]);
+    row["pr"] = json!({"number": 241, "state": "OPEN", "review": "REVIEW_REQUIRED", "draft": true,
+                       "ci": "running", "mergeable": "MERGEABLE"});
+    row["agents"] = json!([{"id": "a1", "status": "waiting_for_user", "since": now - 360.0},
+                           {"id": "a2", "status": "running", "since": now - 120.0}]);
+    (row["rule_id"], row["verb"], row["action"]) = (json!("queue"), json!("Review"), json!("open_pr"));
+    (row["delegable"], row["passable"]) = (json!(false), json!(false));
+    row["approvable"] = json!({"sha": "3f2a9c1e5b7d", "pr": 241, "approved": false});
+    row["project"] = project("p-atlas", "atlas");
+    let mut minimal = status_row("readme-typo", "in_flight", None, "others", "waiting for a teammate", 3000.0);
+    minimal["branch"] = json!(null);
+    for e in [
+        event("actionable.created", json!({"item": rule})),
+        event("decision.created", json!({"decision": d})),
+        event("actionable.created", json!({"item": d_item})),
+    ] {
+        tx.send(e).unwrap();
+    }
+    for r in [row, minimal] {
+        tx.send(event("status.updated", json!({"row": r}))).unwrap();
+    }
+}
+
+fn pane_home(gpu: bool) -> (Harness<'static, App>, Calls) {
+    let caps: Vec<&str> = caps().into_iter().chain(["item_capabilities", "owner_approve", "notes_get"]).collect();
+    let (app, tx) = engine_home(&caps);
+    let builder = Harness::builder().with_size([PANE_MIN_WIDTH + 500.0, 900.0]);
+    let builder = if gpu { builder.wgpu() } else { builder };
+    let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let calls = fake_engine(&h, move |m, p| match m {
+        "status_timeline" => Some(json!({"key": p["key"], "since": null, "seen_at": null, "entries": []})),
+        "notes_get" if p["agent_id"] == "a1" => Some(json!({
+            "worktree_path": p["worktree_path"], "agent_id": "a1", "notes_id": "n1", "rev": 3, "size": NOTES.len(),
+            "max_bytes": 8192, "by": "agent", "updated_at": crate::app::unix_now() - 360.0, "text": NOTES,
+            "state": "live", "kind": "agent", "mode": "free", "conversation_id": null, "instruction": null,
+            "created_at": 1.0, "ended_at": null, "empty": false})),
+        _ => None,
+    });
+    review_dataset(&tx);
+    h.run_steps(3);
+    h.state_mut().state.home.cut(crate::app::unix_now());
+    h.run_steps(3);
+    (h, calls)
+}
+
+fn open_in_pane(h: &mut Harness<'static, App>, key: &str) {
+    h.state_mut().state.home.selected = Some(key.into());
+    h.state_mut().state.home.expanded = Some(key.into());
+    let line = h.state().state.home.lines[key].clone();
+    h.state_mut().state.look_at(&line);
+    h.run_steps(4);
+}
+
+#[test]
+fn the_pane_is_a_schematic_page_with_the_next_step_first() {
+    let (mut h, _) = pane_home(false);
+    open_in_pane(&mut h, "repo:state-codes");
+    // The header: kind, title, summary, the PR's way with the current step.
+    h.get_by_label("REVIEW");
+    h.get_by_label("Skip new callers whose state is not a standard name or code");
+    for step in ["● commits", "◐ PR", "◐ CI", "◆ your review", "○ peer", "○ QA", "○ merge"] {
+        h.get_by_label(step);
+    }
+    // The next step, its sentence and its actions: the PR first.
+    h.get_by_label("NEXT STEP");
+    h.get_by_label_contains("Review the draft PR #241, then approve it (⇧A). A brief is open: Treat the Unknown");
+    let pr = h.get_by_label("Open PR · p").rect();
+    let brief = h.get_by_label("View brief · v").rect();
+    let notes = h.get_by_label("Notes · n").rect();
+    let approve = h.get_by_label("Approve · ⇧A").rect();
+    assert!(pr.min.x < brief.min.x && brief.min.x < notes.min.x && notes.min.x < approve.min.x);
+    // The facts as a grid; the rest of the actions, quiet, with their keys.
+    let facts = h.get_by_label("FACTS").rect();
+    for label in ["PR", "CI", "Review", "Agents", "Project"] {
+        let below = |r: egui::Rect| r.min.y > facts.max.y && (r.min.x - facts.min.x).abs() < 1.0;
+        assert!(h.query_all_by_label(label).any(|n| below(n.rect())), "{label} in the facts' grid");
+    }
+    h.get_by_label("#241");
+    h.get_by_label("draft");
+    h.get_by_label("● running");
+    h.get_by_label("yours to do · no peer review yet");
+    h.get_by_label_contains("a1  input");
+    h.get_by_label_contains("a2  running");
+    h.get_by_label("OTHER ACTIONS");
+    for b in ["Open terminal · o", "Dismiss · x", "Park until… · z", "Close… · ⇧X"] {
+        assert!(h.get_by_label(b).rect().min.y > approve.max.y, "{b} under the next step");
+    }
+    // Every action is there once: no More… menu, Notes not twice.
+    assert!(h.query_by_label("More…").is_none());
+    assert_eq!(h.query_all_by_label("Notes · n").count(), 1);
+    // The notes are hidden until asked for.
+    assert!(h.query_by_label("AGENT NOTES").is_none());
+}
+
+#[test]
+fn n_shows_the_agents_notes_in_the_pane_and_p_opens_the_pr() {
+    let (mut h, calls) = pane_home(false);
+    open_in_pane(&mut h, "repo:state-codes");
+    assert!(calls_of(&calls, "notes_get").iter().any(|p| p["agent_id"] == "a1"));
+    // p opens the PR.
+    h.key_press(egui::Key::P);
+    h.run_steps(1);
+    assert!(h.state().state.url_to_open.is_none(), "taken by the frame, opened");
+    assert!(
+        h.state().state.toasts.is_empty(),
+        "{:?}",
+        h.state().state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+    );
+    h.key_press(egui::Key::N);
+    h.run_steps(3);
+    assert!(!h.state().state.notes_open, "the pane's notes, not the panel");
+    h.get_by_label("AGENT NOTES");
+    h.get_by_label("a1 · 6m ago");
+    h.get_by_label("Ship the state normaliser without changing existing callers");
+    h.get_by_label("Normalise states before the lookup, not after");
+    h.get_by_label("Treat the Unknown placeholder state as missing? (brief open)");
+    h.get_by_label("brief ▸");
+    h.get_by_label("proof of life on the dev stack");
+    assert_eq!(h.query_all_by_label("○").count(), 2, "two to do");
+    assert_eq!(h.query_all_by_label("✔").count(), 1);
+    h.get_by_label("the shared fixtures");
+    h.get_by_label("All notes ▸");
+    // n again hides them; the button does the same.
+    h.key_press(egui::Key::N);
+    h.run_steps(2);
+    assert!(h.query_by_label("AGENT NOTES").is_none());
+    h.get_by_label("Notes · n").click();
+    h.run_steps(2);
+    h.get_by_label("AGENT NOTES");
+    // All notes: the full text beside the terminal.
+    h.get_by_label("All notes ▸").click();
+    h.run_steps(2);
+    assert!(h.state().state.notes_open);
+}
+
+#[test]
+fn v_opens_the_brief_behind_a_review() {
+    let (mut h, _) = pane_home(false);
+    open_in_pane(&mut h, "repo:state-codes");
+    h.key_press(egui::Key::V);
+    h.run_steps(2);
+    assert_eq!(h.state().state.decision.as_ref().map(|d| d.id.as_str()), Some("d2"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.get_by_label("View brief · v").click();
+    h.run_steps(2);
+    assert_eq!(h.state().state.decision.as_ref().map(|d| d.id.as_str()), Some("d2"));
+}
+
+#[test]
+fn a_minimal_item_shows_only_what_it_has() {
+    let (mut h, _) = pane_home(false);
+    open_in_pane(&mut h, "repo:readme-typo");
+    h.get_by_label("WAITING");
+    h.get_by_label("NEXT STEP");
+    h.get_by_label("Nothing for you now: waiting for a teammate.");
+    // No PR, no branch, no agent: no pipeline, no facts.
+    assert!(h.query_by_label("FACTS").is_none());
+    assert!(h.query_by_label_contains("commits").is_none());
+    // No agent notes to show here: no pane notes.
+    assert!(h.query_by_label("AGENT NOTES").is_none());
+    h.key_press(egui::Key::N);
+    h.run_steps(2);
+    assert!(h.query_by_label("AGENT NOTES").is_none());
+}
+
+#[test]
+fn notes_sections_and_doubts_on_a_brief() {
+    use crate::home_view::pane_note_sections as sections;
+    let s = sections(NOTES);
+    let names: Vec<&str> = s.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["Goal", "Decisions", "Doubts", "Pending", "Constraints (don't touch)"]);
+    assert_eq!(
+        s[3].1,
+        ["[x] unit tests for the normaliser", "[ ] proof of life on the dev stack", "[ ] changelog line"]
+    );
+    assert!(sections("## Goal\n\n## Doubts\n").is_empty(), "empty sections are hidden");
+    let on = crate::home_view::pane_doubt_on_brief;
+    assert!(on("see the brief", "d2", None));
+    assert!(on("Unknown placeholder state counted as missing", "d9", Some("Treat the Unknown placeholder state?")));
+    assert!(!on("flaky test on CI", "d9", Some("Treat the Unknown placeholder state?")));
+}
+
+#[test]
+fn h5a_pane_screenshots_dark_and_light() {
+    let mut stale = vec![];
+    let (mut h, _) = pane_home(true);
+    let ctx = h.ctx.clone();
+    for theme in ["dark", "light"] {
+        if theme == "light" {
+            h.state_mut().state.toggle_theme(&ctx);
+        }
+        for (name, key, notes) in [
+            ("review", "repo:state-codes", false),
+            ("notes", "repo:state-codes", true),
+            ("minimal", "repo:readme-typo", false),
+        ] {
+            open_in_pane(&mut h, key);
+            h.state_mut().state.home.pane_notes = notes.then(|| key.to_string());
+            let Some(img) = render(&mut h) else { return };
+            let left = h.get_by_label("NEXT STEP").rect().min.x - 34.0;
+            let bottom = h.get_by_label_contains("Show more ▸").rect().max.y + 16.0;
+            let rect = egui::Rect::from_min_max(egui::pos2(left, 30.0), egui::pos2(img.width() as f32, bottom));
+            check(&format!("pane-{name}-{theme}"), &crop(&img, rect), &mut stale);
+        }
     }
     assert!(
         stale.is_empty(),
