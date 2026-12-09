@@ -105,6 +105,10 @@ with `decision_explain(text, decision_id | key)` in at most 10 lines. "The user 
 asks for a new brief instead of <id>" is answered with `request_decision(..., \
 replaces="<id>")` written with your token for that agent's item; the old brief \
 closes as superseded. Never volunteer either.
+- **Parking a work item you feed.** With `work_items_upsert`, set \
+`waiting` only when nothing more will happen on the item; when you restart \
+work on it, upsert it again without `waiting`. An agent starting a new turn \
+on its branch also ends your park.
 - **Project tasks.** A planner may feed work items with a project whose \
 policy continues while in review; you then get one line "Project <title>: task \
 <title> (<url>) can start: its dependencies are merged or in review". While the \

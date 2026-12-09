@@ -1290,7 +1290,9 @@ async def work_items_upsert(
         depends_on: URLs of the items it waits on ("waits on <title>").
         waiting: {"reason"?, "until"?}: the item sits in Parked as "waiting
             (<source>)" until ``until`` (a Unix time, "tomorrow" or a park
-            event) or your next call without it.
+            event), your next call without it, or an agent starting a new
+            turn on its branch. Set it only when nothing more will happen
+            on the item.
         expires_at: Unix time after which lazyagent forgets it.
         facts: Tracker facts for a tracker lazyagent has no adapter for,
             read by the user's rules: {"tracker.qa": "tested" |
