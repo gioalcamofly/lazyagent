@@ -5826,3 +5826,7 @@ mod action_leads;
 // H5a: Home as cards by zone, focus mode on `f`, the detail pane on a wide
 // Home (proposal 0015).
 mod h5a;
+
+// H3: the card sidebar, its keys and the create-orchestrator dialog
+// (proposal 0015).
+mod h3;

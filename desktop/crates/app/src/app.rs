@@ -265,6 +265,14 @@ pub struct State {
     pub engine_detached: Option<bool>,
     /// `hello.source_commit`: the code the engine runs.
     pub engine_commit: Option<String>,
+    /// `orchestrator_list` as last fetched (feature `hierarchy`): with a
+    /// project, the sidebar is cards (sidebar_cards.rs).
+    pub hierarchy: Option<lazyagent_proto::types::OrchestratorList>,
+    /// Rows or worktrees changed since: fetch it again (throttled).
+    pub hierarchy_dirty: bool,
+    pub hierarchy_fetched: Option<Instant>,
+    /// The "New project orchestrator" / "New part" dialog.
+    pub new_orch: Option<crate::orch_dialog::NewOrch>,
     /// The `engine restart` result, until the relaunch takes it.
     pub restart_result: Option<serde_json::Value>,
 }
@@ -379,6 +387,10 @@ impl State {
             engine_detached: None,
             engine_commit: None,
             restart_result: None,
+            hierarchy: None,
+            hierarchy_dirty: false,
+            hierarchy_fetched: None,
+            new_orch: None,
         }
     }
 
@@ -991,6 +1003,7 @@ impl State {
                 self.notes_reconnected(engine_changed);
                 self.capabilities = Some(hello.capabilities);
                 self.fetch_inbox();
+                self.fetch_hierarchy();
                 self.engine_version = Some(hello.engine_version);
                 self.engine_detached = hello.detached;
                 self.engine_commit = hello.source_commit;
@@ -1013,7 +1026,7 @@ impl State {
         let paths: Vec<String> = self.store.worktrees.iter().map(|w| w.path.clone()).collect();
         // Poll git/PR for every worktree, as the web host does (Q12).
         self.conn.notify("set_interest", json!({"worktree_paths": paths}));
-        let valid = |s: &String| s == ORCHESTRATOR_KEY || paths.contains(s);
+        let valid = |s: &String| s == ORCHESTRATOR_KEY || s.starts_with("orch:") || paths.contains(s);
         if !self.selected.as_ref().is_some_and(valid) {
             self.selected = self
                 .store
@@ -1050,6 +1063,12 @@ impl State {
             }
         }
         self.store.apply(&ev);
+        if matches!(
+            ev,
+            EngineEvent::WorktreesChanged(_) | EngineEvent::StatusUpdated(_) | EngineEvent::StatusRemoved(_)
+        ) {
+            self.hierarchy_dirty = true;
+        }
         match ev {
             EngineEvent::WorktreesChanged(_) => self.after_worktrees_changed(),
             EngineEvent::AgentSpawned(s) if s.kind != "shell" => {
@@ -1371,6 +1390,7 @@ impl App {
         // Single letters belong to a terminal that has the keyboard, and to
         // text fields; otherwise they are the TUI's action keys.
         let outside = s.dialog.is_none()
+            && s.new_orch.is_none()
             && s.ask.is_none()
             && !s.prompts.open
             && !s.settings.open
@@ -1389,6 +1409,16 @@ impl App {
                 // The page's own keys (how_it_works.rs).
             } else if home && s.home_key(&take) {
                 // Home's own keys (home_view.rs).
+            } else if s.hierarchy.as_ref().is_some_and(|l| l.enabled) && take(Modifiers::SHIFT, Key::N) {
+                // A part when a real project's header is selected.
+                let parent = s
+                    .selected
+                    .as_deref()
+                    .and_then(crate::sidebar_cards::orch_of_key)
+                    .and_then(|id| s.orch_node(id))
+                    .filter(|n| n.level == "project" && n.kind == "project")
+                    .map(|n| n.id.clone());
+                s.open_new_orch(parent);
             } else if take(Modifiers::NONE, Key::S) {
                 s.open_dialog(Kind::Spawn);
             } else if !home && take(Modifiers::NONE, Key::X) {
@@ -1430,7 +1460,11 @@ impl App {
                 s.open_dialog(Kind::Help);
             }
         }
-        if s.focus == Focus::Sidebar && ctx.memory(|m| m.has_focus(self.sidebar_id)) {
+        if s.focus == Focus::Sidebar && ctx.memory(|m| m.has_focus(self.sidebar_id)) && s.cards_on() {
+            if s.new_orch.is_none() && s.dialog.is_none() {
+                s.card_keys(&take);
+            }
+        } else if s.focus == Focus::Sidebar && ctx.memory(|m| m.has_focus(self.sidebar_id)) {
             if take(Modifiers::NONE, Key::J) || take(Modifiers::NONE, Key::ArrowDown) {
                 s.move_selection(1);
             }
@@ -1667,11 +1701,18 @@ impl App {
         // Otherwise egui moves the focus on ↑/↓ to the nearest focusable
         // widget that way (a row below the middle of a long list) and j/k/↑/↓
         // stop after one row.
-        let arrows = egui::EventFilter { vertical_arrows: true, horizontal_arrows: true, ..Default::default() };
+        // Cards take Tab too (between cards).
+        let arrows = egui::EventFilter {
+            vertical_arrows: true,
+            horizontal_arrows: true,
+            tab: s.cards_on(),
+            ..Default::default()
+        };
         ui.memory_mut(|m| m.set_focus_lock_filter(sidebar_id, arrows));
         ui.add_space(6.0);
+        let cards = s.cards_on();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Worktrees").strong());
+            ui.label(RichText::new(if cards { "Orchestrators" } else { "Worktrees" }).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("«").on_hover_text("Collapse the sidebar (Ctrl+B)").clicked() {
                     s.toggle_sidebar();
@@ -1688,7 +1729,15 @@ impl App {
             });
         });
         ui.separator();
+        if cards {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(4.0);
+                crate::sidebar_cards::draw(ui, s);
+            });
+            return;
+        }
         let mut clicked: Option<(String, Option<String>)> = None;
+        let new_project = s.hierarchy.as_ref().is_some_and(|l| l.enabled);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let selected = s.selected.clone();
             // Orchestrator.
@@ -1758,6 +1807,17 @@ impl App {
                     clicked = Some((w.path.clone(), None));
                 }
             }
+            // The hierarchy on, with main only: the way to the first project.
+            if new_project {
+                ui.add_space(4.0);
+                if ui
+                    .add(egui::Button::new("+ New project…").frame(false))
+                    .on_hover_text("A project orchestrator  (⇧N)")
+                    .clicked()
+                {
+                    s.open_new_orch(None);
+                }
+            }
         });
         if let Some((path, agent)) = clicked {
             s.leave_home();
@@ -1810,6 +1870,10 @@ impl App {
         let orchestrator = selected == ORCHESTRATOR_KEY;
         self.link_banner(ui);
         self.restore_banner(ui);
+        if let Some(id) = selected.strip_prefix("orch:") {
+            crate::sidebar_cards::orch_page(ui, &mut self.state, id);
+            return;
+        }
         // Header: the buttons first, right to left, so the names truncate
         // into what they leave instead of running under them.
         ui.add_space(4.0);
@@ -2322,6 +2386,7 @@ impl App {
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         self.state.refresh_attention(focused);
         self.state.refresh_home(focused);
+        self.state.refresh_hierarchy();
         if let Some(wait) = self.state.saver.tick(&self.state.saved) {
             ctx.request_repaint_after(wait);
         }
@@ -2404,6 +2469,7 @@ impl App {
                 }
             });
         crate::dialogs::show(&ctx, &mut self.state);
+        crate::orch_dialog::show(&ctx, &mut self.state);
         crate::lifecycle::show(&ctx, &mut self.state);
         crate::prompts_view::show(&ctx, &mut self.state);
         crate::settings_view::show(&ctx, &mut self.state);
