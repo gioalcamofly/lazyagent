@@ -78,6 +78,9 @@ class Entry:
     # Its session notes (engine/notes.py): a restore carries them to the
     # new agent, whatever agent id it gets.
     notes_id: str | None = None
+    # The model alias it ran on (None: the CLI's default): a restore
+    # starts it on the same one.
+    model: str | None = None
 
     @staticmethod
     def new_id() -> str:
@@ -98,6 +101,8 @@ class Entry:
             return None
         if entry.permission_mode not in PERMISSION_MODES:
             entry.permission_mode = None
+        if not isinstance(entry.model, str) or not entry.model:
+            entry.model = None
         return entry
 
 

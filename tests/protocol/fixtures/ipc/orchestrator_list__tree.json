@@ -1,0 +1,188 @@
+{
+  "case": "orchestrator_list/tree",
+  "method": "orchestrator_list",
+  "params": {},
+  "response": {
+    "id": "req-1",
+    "result": {
+      "enabled": true,
+      "limits": {
+        "max_parts_per_project": 2,
+        "max_projects": 6
+      },
+      "root": {
+        "base_branch": null,
+        "children": [
+          {
+            "base_branch": "billing-rework",
+            "children": [
+              {
+                "base_branch": null,
+                "children": [],
+                "counts": {
+                  "ball": "agent",
+                  "balls": {
+                    "agent": 1,
+                    "others": 0,
+                    "stalled": 0,
+                    "you": 0
+                  },
+                  "open_briefs": 0,
+                  "running_agents": 1,
+                  "worktrees": 1
+                },
+                "created_at": 1700000000.0,
+                "created_by": "user",
+                "epic": null,
+                "folder": null,
+                "id": "billing.api",
+                "kind": "pseudo",
+                "level": "part",
+                "model": null,
+                "parent": "billing",
+                "path": [
+                  "billing",
+                  "api"
+                ],
+                "ref": "orch:billing.api",
+                "state": "active",
+                "title": "Billing API",
+                "total": {
+                  "ball": "agent",
+                  "balls": {
+                    "agent": 1,
+                    "others": 0,
+                    "stalled": 0,
+                    "you": 0
+                  },
+                  "open_briefs": 0,
+                  "running_agents": 1,
+                  "worktrees": 1
+                }
+              }
+            ],
+            "counts": {
+              "ball": "you",
+              "balls": {
+                "agent": 0,
+                "others": 0,
+                "stalled": 0,
+                "you": 1
+              },
+              "open_briefs": 0,
+              "running_agents": 0,
+              "worktrees": 1
+            },
+            "created_at": 1700000000.0,
+            "created_by": "user",
+            "epic": "BILL-1",
+            "folder": null,
+            "id": "billing",
+            "kind": "project",
+            "level": "project",
+            "model": null,
+            "parent": "main",
+            "path": [
+              "billing"
+            ],
+            "ref": "orch:billing",
+            "state": "active",
+            "title": "Billing rework",
+            "total": {
+              "ball": "you",
+              "balls": {
+                "agent": 1,
+                "others": 0,
+                "stalled": 0,
+                "you": 1
+              },
+              "open_briefs": 0,
+              "running_agents": 1,
+              "worktrees": 2
+            }
+          },
+          {
+            "base_branch": null,
+            "children": [],
+            "counts": {
+              "ball": null,
+              "balls": {
+                "agent": 0,
+                "others": 0,
+                "stalled": 0,
+                "you": 0
+              },
+              "open_briefs": 0,
+              "running_agents": 0,
+              "worktrees": 0
+            },
+            "created_at": 1700000000.0,
+            "created_by": "user",
+            "epic": null,
+            "folder": null,
+            "id": "bugs",
+            "kind": "pseudo",
+            "level": "project",
+            "model": null,
+            "parent": "main",
+            "path": [
+              "bugs"
+            ],
+            "ref": "orch:bugs",
+            "state": "active",
+            "title": "Bugs",
+            "total": {
+              "ball": null,
+              "balls": {
+                "agent": 0,
+                "others": 0,
+                "stalled": 0,
+                "you": 0
+              },
+              "open_briefs": 0,
+              "running_agents": 0,
+              "worktrees": 0
+            }
+          }
+        ],
+        "counts": {
+          "ball": "you",
+          "balls": {
+            "agent": 0,
+            "others": 0,
+            "stalled": 0,
+            "you": 1
+          },
+          "open_briefs": 0,
+          "running_agents": 0,
+          "worktrees": 2
+        },
+        "created_at": 0.0,
+        "created_by": "user",
+        "epic": null,
+        "folder": null,
+        "id": "main",
+        "kind": "pseudo",
+        "level": "main",
+        "model": null,
+        "parent": null,
+        "path": [],
+        "ref": "orch:main",
+        "state": "active",
+        "title": "Main",
+        "total": {
+          "ball": "you",
+          "balls": {
+            "agent": 1,
+            "others": 0,
+            "stalled": 0,
+            "you": 2
+          },
+          "open_briefs": 0,
+          "running_agents": 1,
+          "worktrees": 4
+        }
+      }
+    }
+  }
+}

@@ -27,6 +27,7 @@ from lazyagent.agent_providers import (
     check_permission_mode,
 )
 from lazyagent.engine import actions, approvals
+from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine import overlay as overlay_mod
 from lazyagent.engine.claims import HOLDER, NOTHING_TO_RELEASE, agent_holder
 from lazyagent.engine.events import ENGINE_RESTORED, REVIEW_REPLIED
@@ -119,6 +120,12 @@ def _item_id(params: dict) -> str:
     return item_id
 
 
+class SpawnCapRefused(ValueError):
+    """A spawn refused by ``max_spawns_per_day`` or ``max_concurrent_agents``:
+    a full cap, not a failure of what asked for it (auto-delegation waits for
+    a free slot, engine/autodelegate.py)."""
+
+
 class SpawnCaps:
     """``[orchestrator] max_spawns_per_day`` / ``max_concurrent_agents``,
     applied to the spawns asked for with an agent token. One per engine:
@@ -131,15 +138,26 @@ class SpawnCaps:
         self._pending = 0
 
     def reserve(self, engine: Engine) -> float:
-        """Take one spawn from the caps, or raise ``ValueError`` (a
-        VALIDATION_ERROR) saying which one is full. Give it back with
-        :meth:`release` when the spawn fails, :meth:`done` when it starts."""
+        """Take one spawn from the caps, or raise :class:`SpawnCapRefused`
+        (a ``ValueError``: a VALIDATION_ERROR) saying which one is full.
+        Give it back with :meth:`release` when the spawn fails, :meth:`done`
+        when it starts."""
+        full = self.full(engine)
+        if full is not None:
+            raise SpawnCapRefused(full)
+        self._spawns.append(self.clock())
+        self._pending += 1
+        return self._spawns[-1]
+
+    def full(self, engine: Engine) -> str | None:
+        """Why a spawn would be refused now (which cap is full), or None;
+        takes nothing."""
         config = engine.config.orchestrator
         now = self.clock()
         self._spawns = [t for t in self._spawns if now - t < _DAY]
         cap = config.max_spawns_per_day
         if cap and len(self._spawns) >= cap:
-            raise ValueError(
+            return (
                 f"spawn refused: agents spawned {len(self._spawns)} agents in "
                 f"the last 24 h (max_spawns_per_day = {cap} in [orchestrator] "
                 "of .lazyagent.toml). Ask the user to spawn it."
@@ -149,14 +167,12 @@ class SpawnCaps:
             len(engine.agent_ids(wt.path)) for wt in engine.worktrees
         )
         if cap and running >= cap:
-            raise ValueError(
+            return (
                 f"spawn refused: {running} agents are running "
                 f"(max_concurrent_agents = {cap} in [orchestrator] of "
                 ".lazyagent.toml). Stop one first, or ask the user."
             )
-        self._spawns.append(now)
-        self._pending += 1
-        return now
+        return None
 
     def done(self) -> None:
         self._pending -= 1
@@ -219,6 +235,7 @@ class EngineMethods:
             "review_reply": self.review_reply,
             "review_replies": self.review_replies,
             "status_list": self.status_list,
+            "orchestrator_list": self.orchestrator_list,
             "actionables_list": self.actionables_list,
             "actionables_get": self.actionables_get,
             "actionables_mark": self.actionables_mark,
@@ -289,6 +306,22 @@ class EngineMethods:
             return "engine"
         return overlay_mod.actor_of(role, slot[1] if slot is not None else "")
 
+    def _record_owner(self, params: dict, branch: str) -> None:
+        """Default the new worktree's owner from its creator (proposal 0015;
+        nothing while [hierarchy] is off). A token whose agent is gone
+        counts as the user's."""
+        if not hierarchy_mod.enabled(self._engine):
+            return
+        from lazyagent.engine.status import repo_name
+
+        try:
+            role, slot = self._caller(params)
+        except ValueError:
+            role, slot = USER_BY, None
+        hierarchy_mod.record_creation(
+            self._engine, f"{repo_name(self._engine)}:{branch}", role, slot
+        )
+
     async def list_worktrees(self, params: dict) -> Any:
         """List all worktrees with agent status and git status."""
         return self._engine.worktrees_payload()
@@ -328,6 +361,7 @@ class EngineMethods:
         created = await self._engine.create_worktree(
             branch, base_branch, extra, env=env
         )
+        self._record_owner(params, created.branch)
         if created.job_id is not None:
             return {
                 "path": created.path,
@@ -395,7 +429,9 @@ class EngineMethods:
         from instead of the engine's), kind (optional: ``"orchestrator"``
         starts the repo's orchestrator, ignoring worktree_path and label),
         review_comment_ids (optional: the review comments in the instruction,
-        registered before the agent starts, as review_register would).
+        registered before the agent starts, as review_register would),
+        model (optional: an alias of ``[agents.models]``, clamped to
+        ``[agents] model_ceiling``; "default" or none: the CLI's default).
 
         Each call adds another agent; the new agent id is returned. Multiple
         agents per worktree are supported.
@@ -437,6 +473,10 @@ class EngineMethods:
                 f"Must be one of: {', '.join(NOTES_MODES)}"
             )
 
+        model = params.get("model")
+        if model is not None and not isinstance(model, str):
+            raise ValueError("model must be a string")
+
         review_comment_ids = params.get("review_comment_ids")
         if review_comment_ids is not None:
             if kind != AGENT_KIND or not isinstance(review_comment_ids, list):
@@ -474,6 +514,7 @@ class EngineMethods:
                     env=env,
                     notes_mode=notes_mode,
                     review_comment_ids=review_comment_ids,
+                    model=model,
                 ),
                 timeout=_OP_TIMEOUT,
             )
@@ -494,6 +535,10 @@ class EngineMethods:
                 self._engine.overlay.set_spawned(
                     key, info.agent_id, by, self._engine.status.clock(), path=parent
                 )
+        if kind == AGENT_KIND:
+            hierarchy_mod.record_creation(
+                self._engine, self._engine.status.key_of(worktree_path), role, caller_slot
+            )
         if held_key is not None:
             responder.record_action(
                 held_key, "spawn_worker", mandate=mandate,
@@ -508,6 +553,7 @@ class EngineMethods:
             "agent_id": info.agent_id,
             "status": "spawned",
             "cursor": cursor,
+            **_model_result(info),
         }
 
     async def stop_agent(self, params: dict) -> Any:
@@ -1020,6 +1066,15 @@ class EngineMethods:
         worktree_path = params.get("worktree_path") or None
         replies = self._engine.review_store().replies(worktree_path)
         return {"replies": [r.to_dict() for r in replies]}
+
+    async def orchestrator_list(self, params: dict) -> Any:
+        """The orchestrator tree (proposal 0015), read-only: main and its
+        projects and parts, each with the counts of the work items it owns
+        (``counts``) and of its subtree (``total``): worktrees, running
+        agents, open briefs, balls and the most urgent ball. With
+        ``[hierarchy] enabled`` false: ``{enabled: false, root: null}``."""
+        self._caller(params)
+        return hierarchy_mod.orchestrator_list(self._engine)
 
     async def status_list(self, params: dict) -> Any:
         """The work items (proposal 0013): one row per branch with who has
@@ -2194,6 +2249,17 @@ class EngineMethods:
             "worktree_path": worktree_path,
             "agents": self._engine.agents_payload(worktree_path),
         }
+
+
+def _model_result(info: Any) -> dict[str, Any]:
+    """What a spawned agent runs on: ``model`` (absent: the CLI's
+    default), and ``clamped_from`` / ``model_note`` when set (agent_models.ModelChoice)."""
+    out: dict[str, Any] = {}
+    for name in ("model", "clamped_from", "model_note"):
+        value = getattr(info, name, None)
+        if value:
+            out[name] = value
+    return out
 
 
 def resolve_agent_id(

@@ -29,6 +29,10 @@ chatter.
 | You end your turn while work goes on in the background (a build, a watch, a subagent) | `status_report(note="...", ball="agent", until="45m")` |
 | After an action outside the repo (tracker comment, PR, PR comment) | `status_report(outward={"kind": "pr_create", "ref": "<url>", "text": "..."})` |
 
+A finished hand-off to the user ("your turn to review") is `needs_user=true`,
+never `ball="others"` (a third party: QA, a reviewer). One report per work
+item: your first `status_report` replaces an older agent's on the same row.
+
 When the user says they approve your PR ("approved", "LGTM, approve"), call
 `owner_approve()` right away: lazyagent records the pushed head as reviewed.
 
@@ -43,6 +47,8 @@ tries failed, this branch or a separate task. Whenever you need the user to
 choose, write a brief, then end your turn: a choice left only as prose at the
 end of a turn reaches the inbox as a bare "Asks you" line, with no options or
 evidence. Only a quick yes/no stays in the conversation.
+While the user is talking to you in your terminal, ask there in plain text: a
+brief is for when they are away or the question must reach the inbox.
 
 ```
 request_decision(
@@ -64,6 +70,9 @@ request_decision(
   depend on it.
 - The answer arrives as `Decision <id>: <choice> ...`: follow it. Withdraw a
   brief you no longer need with `decision_withdraw(id)`.
+- A brief of yours answered in conversation: `decision_withdraw(id)` right
+  away, the answer under Decisions (`decision_answer` is the orchestrator's).
+  Only the agent that opened a brief can withdraw it.
 
 ## Session notes
 
@@ -108,6 +117,7 @@ short form, for an orchestrator or planner skill of your own.
   or wait on a merge: the row reads "orchestrator · <note>" instead of landing
   in the user's Round. End it with `orchestrator_release(key, "done", note)`, or
   `"returned"` with what the user must decide. A hold widens nothing.
+- `work_items_upsert`: `waiting` only when nothing more will happen there.
 - When a worker brings you a choice that needs reading, tell it to write a
   brief. Answer only within your mandate; escalate the rest
   (`decision_escalate`). Merging to the default branch, publishing,

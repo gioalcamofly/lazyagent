@@ -28,7 +28,9 @@ feeder said and shows it.
   user's park gesture does (rule 7, zone ``parked``), as ``waiting
   (<source>)`` or ``waiting: <reason>``. It ends at ``until`` (a time or a
   park event) and stays over while the feeder sends the same value; the
-  feeder's next upsert without it ends it too. The user's own park wins;
+  feeder's next upsert without it ends it too, and so does an agent on its
+  branch starting a turn after it was set (timeline "park by feeder:<source>
+  ended: agent <id> working again"; not for ``until agent_stopped``). The user's own park wins;
   the user's unpark (``status_gesture clear``) wins until the feeder sends
   a different ``waiting``.
 - **Projects.** ``project {id, title, policy?}`` and ``depends_on [url]``
@@ -555,6 +557,17 @@ class WorkItems:
             return None
         waiting = record["waiting"]
         by = f"feeder:{record['source']}"
+        renewed = self._renewed_by(waiting, facts)
+        if renewed is not None:
+            # Work started again after the feeder parked it: the park was
+            # "nothing more will happen here", and that is no longer true.
+            waiting["over"] = True
+            self.changed()
+            overlay = getattr(self._engine, "overlay", None)
+            if overlay is not None:
+                overlay.add(facts.key, "state", "engine",
+                            f"park by {by} ended: agent {renewed} working again")
+            return None
         place = _place(facts)
         if not isinstance(waiting.get("park"), dict):
             waiting["park"] = new_park(waiting["until"], place, now, by)
@@ -578,6 +591,24 @@ class WorkItems:
         if waiting.get("reason"):
             gesture["text"] = waiting["reason"]
         return gesture
+
+    @staticmethod
+    def _renewed_by(waiting: dict[str, Any], facts: Any) -> str | None:
+        """The agent that started a turn on the item after ``waiting`` was
+        set, if any. A park that waits on the agent itself (``until
+        agent_stopped``) is left to its event."""
+        from lazyagent.engine.status import _RUNNING
+
+        if waiting.get("until") == "agent_stopped":
+            return None
+        at = waiting.get("at")
+        if not isinstance(at, (int, float)):
+            return None
+        for agent in getattr(facts, "agents", ()) or ():
+            since = getattr(agent, "since", 0.0)
+            if agent.status in _RUNNING and isinstance(since, (int, float)) and since > at:
+                return agent.agent_id
+        return None
 
     def public(self, record: dict[str, Any]) -> dict[str, Any]:
         """A record as the methods and rows show it (``facts`` only when

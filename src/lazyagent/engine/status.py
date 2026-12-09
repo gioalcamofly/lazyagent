@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import overlay as overlay_mod
+from lazyagent.engine.hierarchy import add_owner
 from lazyagent.engine.trackers import TrackerFact
 from lazyagent.engine.work_items import EXT_PREFIX
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
@@ -127,6 +128,8 @@ class AgentFact:
     since: float = 0.0
     # Whether it has had a turn since it started (AgentState.turned).
     turned: bool = True
+    # The model alias it was started with; None: the CLI's default.
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -509,6 +512,7 @@ def build_row(
         else None,
         "agents": [
             {"id": a.agent_id, "status": a.status, "since": a.since}
+            | ({"model": a.model} if a.model else {})
             | ({"spawned_by": facts.spawned_by[a.agent_id]}
                if a.agent_id in facts.spawned_by else {})
             for a in facts.agents
@@ -1420,6 +1424,8 @@ class StatusProjection:
             row["seen_at"] = overlay.seen_at(key)
             row["last_event_at"] = overlay.last_event_at(key)
             row["last_step"] = last_step(overlay.timeline.get(key, ()))
+        # Who owns each item (proposal 0015; only with [hierarchy] enabled).
+        add_owner(self._engine, rows)
         for key in [k for k in self._seen if k not in rows]:
             del self._seen[key]
         for key in [k for k in self._derived if k not in rows]:
@@ -1872,9 +1878,11 @@ class StatusProjection:
                     # Seen happen, not found running when the engine started.
                     self._saw[path] = now
                 known = since[agent_id] = (status, now)
+            info = engine.get_agent(path, agent_id)
             facts.append(
                 AgentFact(agent_id, status, state.detail if state else "", known[1],
-                          state.turned if state else True)
+                          state.turned if state else True,
+                          info.model if info is not None else None)
             )
         if any(a not in ids for a in since):
             # An agent went: something happened there.

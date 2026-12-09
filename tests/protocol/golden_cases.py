@@ -679,6 +679,40 @@ async def _():
     return await _call(_status_engine(), "status_list", {"include_done": True})
 
 
+def _hierarchy_engine():
+    """_status_engine with [hierarchy] enabled: a real project (billing)
+    with one part (billing.api), and a pseudo one (bugs); export-csv is
+    the part's, docs-index the project's."""
+    from lazyagent.config import Config, HierarchyConfig
+
+    engine = _status_engine()
+    engine.config = Config(hierarchy=HierarchyConfig(enabled=True))
+    store = engine.hierarchy
+    store.clock = lambda: FIXED_TIME
+    store.create("billing", level="project", title="Billing rework", kind="project",
+                 epic="BILL-1", base_branch="billing-rework")
+    store.create("billing.api", level="part", parent="billing", title="Billing API")
+    store.create("bugs", level="project", title="Bugs")
+    store.default_owner("repo:export-csv", "orch:billing.api", "orchestrator")
+    store.default_owner("repo:docs-index", "orch:billing", "orchestrator")
+    return engine
+
+
+@case("status_list/hierarchy_owner")
+async def _():
+    return await _call(_hierarchy_engine(), "status_list", {})
+
+
+@case("orchestrator_list/tree")
+async def _():
+    return await _call(_hierarchy_engine(), "orchestrator_list", {})
+
+
+@case("orchestrator_list/off")
+async def _():
+    return await _call(_status_engine(), "orchestrator_list", {})
+
+
 # --- rules_* (proposal 0014 R2) --------------------------------------------
 
 GLOBAL_RULES = "/home/user/.config/lazyagent/rules.toml"

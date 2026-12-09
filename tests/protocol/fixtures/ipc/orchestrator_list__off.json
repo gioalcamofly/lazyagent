@@ -1,0 +1,12 @@
+{
+  "case": "orchestrator_list/off",
+  "method": "orchestrator_list",
+  "params": {},
+  "response": {
+    "id": "req-1",
+    "result": {
+      "enabled": false,
+      "root": null
+    }
+  }
+}

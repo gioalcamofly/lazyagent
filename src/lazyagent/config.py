@@ -7,7 +7,9 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from lazyagent.agent_models import DEFAULT_MODEL_TIERS
 from lazyagent.agent_providers import (
     CROSS_SESSION_INBOUND_VALUES,
     DEFAULT_AGENT_PROVIDER,
@@ -60,6 +62,13 @@ class AgentConfig:
     # spawned in when the spawn names none. None: not configured, the
     # spawning path's own default (cli; bypass for MCP's spawn_agent).
     permission_mode: str | None = None
+    # [agents] model_ceiling: the highest tier spawn_agent's model may ask
+    # for; "default" is the CLI's own default at spawn time (agent_models).
+    model_ceiling: str = "default"
+    # [agents.models]: per provider, its model aliases lowest tier first.
+    models: dict[str, list[str]] = field(
+        default_factory=lambda: {k: list(v) for k, v in DEFAULT_MODEL_TIERS.items()}
+    )
 
 
 @dataclass
@@ -179,6 +188,17 @@ class NotesConfig:
 
 
 @dataclass
+class HierarchyConfig:
+    """``[hierarchy]`` (proposal 0015): main, project and part orchestrators.
+    Off by default: no ``owner`` on the rows, ``orchestrator_list`` says it
+    is off, nothing written."""
+
+    enabled: bool = False
+    max_projects: int = 6
+    max_parts_per_project: int = 2
+
+
+@dataclass
 class Config:
     """Application configuration loaded from .lazyagent.toml."""
 
@@ -189,6 +209,7 @@ class Config:
     notes: NotesConfig = field(default_factory=NotesConfig)
     status: StatusConfig = field(default_factory=StatusConfig)
     inbox: InboxConfig = field(default_factory=InboxConfig)
+    hierarchy: HierarchyConfig = field(default_factory=HierarchyConfig)
     default_branch: str = DEFAULT_BRANCH
 
     @property
@@ -313,14 +334,63 @@ def load_config(repo_root: str | Path) -> Config:
             cross_session_inbound=cross_session_inbound,
             worker_preamble=worker_preamble,
             permission_mode=_permission_mode(data, config_path),
+            **_model_config(agents_data, config_path),
         ),
         orchestrator=orchestrator_config,
         engine=engine_config,
         notes=_notes_config(data.get("notes", {})),
         status=_status_config(data.get("status", {})),
         inbox=_inbox_config(data.get("inbox", {})),
+        hierarchy=_hierarchy_config(data.get("hierarchy", {})),
         default_branch=default_branch,
     ))
+
+
+def _hierarchy_config(data: object) -> HierarchyConfig:
+    """``[hierarchy]``; a missing or invalid value keeps its default."""
+    config = HierarchyConfig()
+    if not isinstance(data, dict):
+        return config
+    if isinstance(data.get("enabled"), bool):
+        config.enabled = data["enabled"]
+    for name in ("max_projects", "max_parts_per_project"):
+        value = data.get(name)
+        if type(value) is int and value >= 0:
+            setattr(config, name, value)
+    return config
+
+
+def _model_config(agents: object, where: object) -> dict[str, Any]:
+    """``[agents] model_ceiling`` and ``[agents.models]``; a bad value is
+    logged and the default kept."""
+    out: dict[str, Any] = {}
+    if not isinstance(agents, dict):
+        return out
+    ceiling = agents.get("model_ceiling")
+    if isinstance(ceiling, str) and ceiling.strip():
+        out["model_ceiling"] = ceiling.strip()
+    elif ceiling is not None:
+        log.warning("%s: ignoring [agents] model_ceiling %r", where, ceiling)
+    models = agents.get("models")
+    if isinstance(models, dict):
+        tiers = {k: list(v) for k, v in DEFAULT_MODEL_TIERS.items()}
+        for provider, aliases in models.items():
+            if (
+                isinstance(aliases, list)
+                and aliases
+                and all(isinstance(a, str) and a for a in aliases)
+                and len(set(aliases)) == len(aliases)
+            ):
+                tiers[provider] = list(aliases)
+            else:
+                log.warning(
+                    "%s: ignoring [agents.models] %s %r (a list of distinct aliases)",
+                    where, provider, aliases,
+                )
+        out["models"] = tiers
+    elif models is not None:
+        log.warning("%s: ignoring [agents.models] %r", where, models)
+    return out
 
 
 def _first_responder_config(config: OrchestratorConfig, data: object) -> None:
