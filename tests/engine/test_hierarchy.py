@@ -331,7 +331,9 @@ async def test_orchestrator_list_counts_per_node():
     result = await EngineMethods(engine).orchestrator_list({})
 
     assert result["enabled"] is True
-    assert result["limits"] == {"max_projects": 6, "max_parts_per_project": 2}
+    assert result["limits"] == {
+        "max_projects": 6, "max_parts_per_project": 2,
+        "shares": {"max_concurrent_agents": 6, "max_spawns_per_day": 15}}
     root = result["root"]
     assert (root["id"], root["ref"], root["parent"]) == (MAIN, "orch:main", None)
     [billing] = root["children"]
@@ -342,6 +344,7 @@ async def test_orchestrator_list_counts_per_node():
     assert billing["total"]["worktrees"] == 2 and billing["total"]["running_agents"] == 1
     assert root["total"]["worktrees"] == root["counts"]["worktrees"] + 2
     assert api["path"] == ["billing", "api"]
+    assert root["total"]["red"] == 0
 
 
 def test_ownership_survives_an_engine_restart(tmp_path):

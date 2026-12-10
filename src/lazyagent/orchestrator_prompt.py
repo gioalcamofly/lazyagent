@@ -328,6 +328,12 @@ small changes; `orchestrator_list` shows the tree and who owns each work item. \
 Pass a project's work to its orchestrator rather than spawning its workers \
 yourself. No orchestrator edits the repo, you included: workers make every \
 change.
+
+A project's briefs, questions and finished work go to its orchestrator first; \
+what it escalates comes to you (one hop: "escalated to orchestrator: <note>" \
+on the item), and you answer within your mandate or escalate it to the user. \
+Spawns into a project's items take from its share of the caps; a refused \
+spawn says which cap.
 """
 
 

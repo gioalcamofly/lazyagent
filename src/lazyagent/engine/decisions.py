@@ -642,10 +642,15 @@ class Decisions:
                 state = clip_words(f"asks: {question}")
             escalation = record.get("escalation")
             if escalation is not None:
+                by = escalation.get("by") or ""
+                who = by if by.startswith("orch:") else "orchestrator"
                 if escalation.get("suggestion"):
-                    detail = f"orchestrator suggests {escalation['suggestion']}: {escalation['note']}"
+                    detail = f"{who} suggests {escalation['suggestion']}: {escalation['note']}"
                 else:
                     detail = f"{escalation['note']} · {detail}"
+                if escalation.get("via"):
+                    # The owner path it climbed (phase H2b).
+                    detail = f"{' › '.join(escalation['via'])} · {detail}"
             elif record.get("capped"):
                 detail = f"{detail} · orchestrator capped: {record['capped']}"
             yield Item(
@@ -697,6 +702,12 @@ def _message(record: dict[str, Any]) -> str:
             f"Brief {did} went to the orchestrator first: it answers within its "
             "limits or passes it to the user."
         )
+        holder = (record.get("routed") or {}).get("holder_id")
+        if holder and holder != "main":
+            text = (
+                f"Brief {did} went to your project's orchestrator (orch:{holder}) first: "
+                "it answers within its mandate or passes it one hop up."
+            )
     if record["blocking"]:
         text += f" End your turn now; the answer comes as a line \"Decision {did}: …\"."
     else:

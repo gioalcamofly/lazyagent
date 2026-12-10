@@ -29,6 +29,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   are the project's, its workers' finished turns are held for it
   (`orch:<id>`), its approvals reach Home, and `restart --restore` brings
   it and its worker back
+- Routing and mandate per project (`[hierarchy] enabled`): a worker's brief
+  or question, and the finished work the engine holds, go to the
+  orchestrator that owns its item (its project's, else the nearest running
+  one above it), not to main. Escalation climbs one hop at a time (project,
+  then main, then you; `escalate_via_main = false` skips main), on
+  `decision_escalate`, past `escalate_after_min` per level, or when the
+  holder is gone; the row reads "<project> · looking" and carries `routed`
+  (holder, hops, when it climbs), and the brief's timeline and Home detail
+  show the path. A project orchestrator answers only within its mandate
+  (`[hierarchy.mandate.project] away_allow` shortens it, decision caps per
+  orchestrator), acts only on its own items, worktrees and agents, creates
+  no orchestrator and never removes a worktree; its worktrees start from
+  its base branch
+- Per-project shares of the spawn caps (`[hierarchy.shares]`, defaults 6
+  running agents and 15 spawns a day; the global caps still bind): a spawn
+  into a project's item past one is refused and says which.
+  `orchestrator_create`'s `limits` (and the desktop dialog's, which now
+  starts at the config's values) are applied and can only lower them.
+  `orchestrator_list` gives the shares and a `red` count (red CI or a
+  conflict) per node
 - Desktop sidebar as cards when the orchestrator hierarchy is on and has a
   project: one card per orchestrator (main, then projects by recent
   activity), its parts as blocks inside their project's card, the

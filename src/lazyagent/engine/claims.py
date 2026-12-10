@@ -77,6 +77,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine.actionables import Item, Kind, Snapshot, register_kind
 from lazyagent.engine.notes import _atomic_write
 from lazyagent.engine.orchestrator import AWAY_ACTIONS, NEVER_ALONE  # noqa: F401
@@ -511,6 +512,15 @@ class Claims:
             parent = agent_slot(by, parent_path)
             if parent is not None and parent != (path, who) and self.agent_alive(parent):
                 holder, holder_path = by, parent_path
+            elif hierarchy_mod.enabled(engine):
+                # Phase H2b: the item's owner, else the nearest alive
+                # orchestrator above it; none running: the user's.
+                first = hierarchy_mod.responders(engine, key)
+                if not first:
+                    continue
+                if first[0] != hierarchy_mod.MAIN:
+                    holder = hierarchy_mod.ref(first[0])
+                    holder_path = hierarchy_mod.session_key(first[0])
             else:
                 # Its spawner is the orchestrator, or an agent that is gone:
                 # the orchestrator's, while it runs; else the user's.
@@ -709,6 +719,7 @@ class Claims:
             self._wakes.clear()
             return
         alive = self.orchestrator_alive()
+        chained = hierarchy_mod.enabled(self._engine)
         paths = self._paths()
         for table in (self.active, self.holds):
             for key, claim in list(table.items()):
@@ -721,8 +732,10 @@ class Claims:
                     # Its agent was stopped: nothing left to verify.
                     self._drop(key, table)
                 elif claim.holder_slot is not None and not self.agent_alive(claim.holder_slot):
-                    if alive and now < claim.until:
-                        self._to_orchestrator(claim, now)
+                    target = self._fallback(claim) if chained else \
+                        (hierarchy_mod.MAIN if alive else None)
+                    if target is not None and now < claim.until:
+                        self._to_orchestrator(claim, now, target)
                     else:
                         self._lapse(key, "orchestrator_gone", now, table)
                 elif claim.holder_slot is None and not alive:
@@ -732,17 +745,40 @@ class Claims:
         if self._wakes:
             self._wake()
 
-    def _to_orchestrator(self, claim: Claim, now: float) -> None:
-        """An agent's hold whose agent is gone: the orchestrator's now, until
-        the same time, and it is woken with the same line."""
+    def _fallback(self, claim: Claim) -> str | None:
+        """Phase H2b: who takes the hold of a holder that is gone: a project
+        orchestrator's parent (up to main), an agent's the item's owner
+        chain; only a running one; None: the user."""
+        engine = self._engine
+        gone = hierarchy_mod.parse_ref(claim.holder)
+        if gone is not None:
+            for record in engine.hierarchy.ancestors(gone)[1:]:
+                if hierarchy_mod.alive(engine, record.id):
+                    return record.id
+            return None
+        first = hierarchy_mod.responders(engine, claim.key)
+        return first[0] if first else None
+
+    def _to_orchestrator(self, claim: Claim, now: float,
+                         target: str = hierarchy_mod.MAIN) -> None:
+        """A hold whose holder (an agent, a project orchestrator) is gone:
+        ``target``'s now (main by default), until the same time, and it is
+        woken with the same line."""
         gone = claim.holder_name
-        claim.holder, claim.holder_path = HOLDER, ""
+        if target == hierarchy_mod.MAIN:
+            claim.holder, claim.holder_path = HOLDER, ""
+            slot = None
+        else:
+            claim.holder = hierarchy_mod.ref(target)
+            claim.holder_path = hierarchy_mod.session_key(target)
+            slot = (claim.holder_path, "")
         until = time.strftime("%H:%M", time.localtime(claim.until))
+        the = "the " if slot is None else ""
         self._engine.overlay.add(claim.key, "delegate", "engine",
-                                 f"{gone} is gone: held by the orchestrator until {until}")
+                                 f"{gone} is gone: held by {the}{claim.holder_name} until {until}")
         self._wakes = [w for w in self._wakes if w.key != claim.key]
         text = hold_wake_text(claim, f"{gone}, which held it ({claim.note}), is gone")
-        self._wakes.append(_Wake(claim.key, text, now))
+        self._wakes.append(_Wake(claim.key, text, now, slot))
         self._engine.events.emit(HOLD_CREATED, {"hold": claim.to_dict()})
         self._changed()
 

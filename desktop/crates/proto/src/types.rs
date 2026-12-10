@@ -775,7 +775,7 @@ pub struct OrchestratorCreated {
     pub worker: Option<ProjectWorker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_error: Option<String>,
-    /// Params accepted but not applied yet (`limits`, until H2b).
+    /// Params accepted but not applied (none since H2b applies `limits`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignored: Option<Vec<String>>,
 }
@@ -851,6 +851,17 @@ pub struct OrchestratorList {
 pub struct HierarchyLimits {
     pub max_projects: u32,
     pub max_parts_per_project: u32,
+    /// Each project's share of the spawn caps (`[hierarchy.shares]`, phase
+    /// H2b); a project's `limits` only lower it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shares: Option<HierarchyShares>,
+}
+
+/// `[hierarchy.shares]`: a project's caps (0: off).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HierarchyShares {
+    pub max_concurrent_agents: u32,
+    pub max_spawns_per_day: u32,
 }
 
 /// One orchestrator in `orchestrator_list`.
@@ -898,6 +909,9 @@ pub struct OrchestratorCounts {
     pub worktrees: u32,
     pub running_agents: u32,
     pub open_briefs: u32,
+    /// Items whose PR has red CI or a conflict (phase H2b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red: Option<u32>,
     pub balls: OrchestratorBalls,
     /// The most urgent ball among its items; None: none.
     pub ball: Option<String>,

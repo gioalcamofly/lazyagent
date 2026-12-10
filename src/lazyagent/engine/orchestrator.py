@@ -51,6 +51,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from lazyagent.engine import hierarchy as hierarchy_mod
+from lazyagent.engine.hierarchy import MAIN
 from lazyagent.engine.overlay import one_line
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 
@@ -109,6 +111,18 @@ KEPT = "kept for you"
 def wake_text(record: dict[str, Any]) -> str:
     kind = "question" if record.get("source") == "question" else "decision"
     return f"Item {record['key']}: {kind} {record['id']}. Read it with status_list / decision_get."
+
+
+def holder_id(record: dict[str, Any]) -> str:
+    """The orchestrator holding a routed ``record``: ``routed.holder_id``
+    (phase H2b, with ``[hierarchy] enabled``), else main."""
+    return (record.get("routed") or {}).get("holder_id") or MAIN
+
+
+def actor(orch_id: str) -> str:
+    """The timeline actor of an orchestrator: ``orchestrator`` (main),
+    ``orch:<id>``."""
+    return "orchestrator" if orch_id == MAIN else hierarchy_mod.ref(orch_id)
 
 
 def answer_action(record: dict[str, Any]) -> str | None:
@@ -249,7 +263,7 @@ class Mailbox:
         if state is None:
             return False
         idle = set(_IDLE)
-        if path != ORCHESTRATOR_KEY:
+        if hierarchy_mod.session_orch(path) is None:
             # A worker at a question waits for exactly this.
             idle.add("waiting_for_user")
         return state.status.value in idle or state.at_prompt_on_background
@@ -331,22 +345,33 @@ class FirstResponder:
 
     # --- Mandate ---
 
-    def away_allowed(self) -> tuple[str, ...]:
+    def away_allowed(self, orch_id: str = MAIN) -> tuple[str, ...]:
+        """What ``orch_id`` may do alone while the user is away: ``[orchestrator]
+        away_allow``, and for a project orchestrator also ``[hierarchy.mandate.project]
+        away_allow`` (a child's list is a subset of its parent's)."""
         allow = self._config.away_allow
-        return AWAY_ACTIONS if allow is None else tuple(a for a in AWAY_ACTIONS if a in allow)
+        out = AWAY_ACTIONS if allow is None else tuple(a for a in AWAY_ACTIONS if a in allow)
+        if orch_id != MAIN:
+            project = self._engine.config.hierarchy.project_away_allow
+            if project is not None:
+                out = tuple(a for a in out if a in project)
+        return out
 
-    def mandate(self, key: str, now: float | None = None) -> str:
+    def mandate(self, key: str, now: float | None = None, orch_id: str = MAIN) -> str:
         """``none`` (kept for the user), ``claim`` (passed to the
-        orchestrator), else the presence: ``present`` or ``away``."""
+        orchestrator: main's only), else the presence: ``present`` or
+        ``away``."""
         if key in self._engine.overlay.kept:
             return "none"
-        if self._engine.claims.get(key) is not None:
+        if orch_id == MAIN and self._engine.claims.get(key) is not None:
             return "claim"
         return self.presence.effective(self.clock() if now is None else now)
 
-    def verdict(self, action: str, key: str, now: float | None = None) -> tuple[str, str]:
-        """``(allow | propose | refuse, mandate)`` for ``action`` on ``key``."""
-        mandate = self.mandate(key, now)
+    def verdict(self, action: str, key: str, now: float | None = None,
+                orch_id: str = MAIN) -> tuple[str, str]:
+        """``(allow | propose | refuse, mandate)`` for ``action`` on ``key``
+        by ``orch_id`` (main by default)."""
+        mandate = self.mandate(key, now, orch_id)
         if action in NEVER_ALONE or mandate == "none":
             return "refuse", mandate
         if action in OUTWARD_KINDS:
@@ -354,7 +379,7 @@ class FirstResponder:
         if mandate == "claim":
             claim = self._engine.claims.get(key) or {}
             return ("allow" if action in claim.get("allowed", ()) else "propose"), mandate
-        if action not in self.away_allowed():
+        if action not in self.away_allowed(orch_id):
             return "propose", mandate
         if mandate == "away" or action in PRESENT_ACTIONS:
             return "allow", mandate
@@ -375,9 +400,19 @@ class FirstResponder:
         today = self._today(now)
         return {"auto_actions": today["auto_actions"], "auto_reverted": today["auto_reverted"]}
 
-    def capped(self, key: str, now: float) -> str | None:
-        """Why the orchestrator may decide nothing more on ``key`` today."""
+    def _counts_of(self, now: float, orch_id: str) -> dict[str, Any]:
+        """Today's decision counts of ``orch_id``: main's are the day's own
+        (as before the hierarchy), the others' under ``orchs``."""
         today = self._today(now)
+        if orch_id == MAIN:
+            return today
+        mine = today.setdefault("orchs", {}).setdefault(orch_id, {"decisions": 0, "items": {}})
+        return mine
+
+    def capped(self, key: str, now: float, orch_id: str = MAIN) -> str | None:
+        """Why ``orch_id`` may decide nothing more on ``key`` today (the
+        caps apply per orchestrator)."""
+        today = self._counts_of(now, orch_id)
         per_item = self._config.max_decisions_per_item_day
         per_day = self._config.max_decisions_day
         if per_item and today["items"].get(key, 0) >= per_item:
@@ -387,15 +422,16 @@ class FirstResponder:
         return None
 
     def _count(self, now: float, *, key: str | None = None, decision: bool = False,
-               reverted: bool = False) -> None:
+               reverted: bool = False, orch_id: str = MAIN) -> None:
         today = self._today(now)
         if reverted:
             today["auto_reverted"] += 1
         else:
             today["auto_actions"] += 1
         if decision and key is not None:
-            today["decisions"] += 1
-            today["items"][key] = today["items"].get(key, 0) + 1
+            mine = self._counts_of(now, orch_id)
+            mine["decisions"] += 1
+            mine["items"][key] = mine["items"].get(key, 0) + 1
         self._engine.overlay.changed()
 
     # --- Routing ---
@@ -403,7 +439,11 @@ class FirstResponder:
     def route(self, record: dict[str, Any], now: float) -> None:
         """Called for a new brief before it is announced: hold it for the
         orchestrator when the rules allow, else leave it to the user (a
-        capped one in To sit down with)."""
+        capped one in To sit down with). With ``[hierarchy] enabled``: for
+        the nearest alive orchestrator on the item's owner chain."""
+        if hierarchy_mod.enabled(self._engine):
+            self._route_chain(record, now)
+            return
         key = record["key"]
         if not self.alive() or self.mandate(key, now) == "none":
             return
@@ -419,14 +459,56 @@ class FirstResponder:
         self.mailbox.post((ORCHESTRATOR_KEY, ""), wake_text(record), tag=f"wake:{record['id']}",
                           key=record["key"])
 
+    def _route_chain(self, record: dict[str, Any], now: float) -> None:
+        """Phase H2b: the first responder is the item's owner, else the
+        nearest alive orchestrator above it; one that reached its caps
+        passes it one hop up at once."""
+        key = record["key"]
+        if self.mandate(key, now) == "none" or answer_action(record) is None:
+            return
+        chain = hierarchy_mod.responders(self._engine, key)
+        if not chain:
+            return
+        oid: str | None = chain[0]
+        capped = None
+        while oid is not None:
+            capped = self.capped(key, now, oid)
+            if capped is None:
+                break
+            oid = hierarchy_mod.next_hop(self._engine, oid)
+        if oid is None:
+            record["class"] = "deep"
+            record["capped"] = capped
+            return
+        self._assign(record, oid, now, hops=0)
+
+    def _assign(self, record: dict[str, Any], oid: str, now: float, *, hops: int) -> None:
+        """Hold ``record`` for ``oid`` and post its wake line."""
+        record["holder"] = "orchestrator"
+        record["routed"] = {
+            "at": now, "mandate": self.mandate(record["key"], now, oid), "holder_id": oid,
+            "hops": hops, "escalates_at": now + hierarchy_mod.window_s(self._engine, oid),
+        }
+        self.mailbox.post((hierarchy_mod.session_key(oid), ""), wake_text(record),
+                          tag=f"wake:{record['id']}", key=record["key"])
+
     def held(self, key: str) -> bool:
         return key in self.held_keys()
 
-    def held_keys(self) -> set[str]:
-        """The keys with an open decision the orchestrator holds (one scan
-        of the decisions, for a status pass over every row)."""
+    def held_keys(self, orch_id: str | None = None) -> set[str]:
+        """The keys with an open decision an orchestrator holds (``orch_id``
+        only, when given); one scan of the decisions, for a status pass
+        over every row."""
         return {
             r["key"] for r in self._engine.overlay.decisions.values()
+            if r["state"] == "open" and r.get("holder") == "orchestrator"
+            and (orch_id is None or holder_id(r) == orch_id)
+        }
+
+    def held_by(self) -> dict[str, str]:
+        """key → the orchestrator holding an open routed item there."""
+        return {
+            r["key"]: holder_id(r) for r in self._engine.overlay.decisions.values()
             if r["state"] == "open" and r.get("holder") == "orchestrator"
         }
 
@@ -455,26 +537,36 @@ class FirstResponder:
             or (r.get("source") == "question" and r["state"] == "answered"
                 and not (r.get("answer") or {}).get("delivered_at"))
         }
-        if alive:
+        chained = hierarchy_mod.enabled(engine)
+        if alive or chained:
             for slot, detail in waiting.items():
                 if slot in covered:
                     continue
                 key = engine.status.key_of(slot[0])
-                if key is None or self.mandate(key, now) == "none" or self.capped(key, now):
+                if key is None or self.mandate(key, now) == "none":
+                    continue
+                if chained:
+                    first = hierarchy_mod.responders(engine, key)
+                    if not first or self.capped(key, now, first[0]):
+                        continue
+                elif self.capped(key, now):
                     continue
                 decisions.question(
                     key=key, worktree_path=slot[0], agent_id=slot[1], detail=detail, now=now
                 )
-        window = self._config.escalate_after_min * 60
-        for record in engine.overlay.decisions.values():
-            if record["state"] != "open" or record.get("holder") != "orchestrator":
-                continue
-            if not alive:
-                self._escalate(record, now, "engine", GONE)
-            elif self.mandate(record["key"], now) == "none":
-                self._escalate(record, now, "engine", KEPT)
-            elif now - record["routed"]["at"] >= window:
-                self._escalate(record, now, "engine", DID_NOT_ANSWER)
+        if chained:
+            self._check_chain(now)
+        else:
+            window = self._config.escalate_after_min * 60
+            for record in engine.overlay.decisions.values():
+                if record["state"] != "open" or record.get("holder") != "orchestrator":
+                    continue
+                if not alive:
+                    self._escalate(record, now, "engine", GONE)
+                elif self.mandate(record["key"], now) == "none":
+                    self._escalate(record, now, "engine", KEPT)
+                elif now - record["routed"]["at"] >= window:
+                    self._escalate(record, now, "engine", DID_NOT_ANSWER)
         self._redeliver()
         engine.explainer.prune(now)
         for record in engine.overlay.decisions.values():
@@ -484,6 +576,50 @@ class FirstResponder:
                 self.mailbox.drop(tag)
         self.mailbox.flush()
 
+    def _check_chain(self, now: float) -> None:
+        """Phase H2b: a routed brief whose holder is gone skips to the next
+        alive orchestrator up; one it did not answer in its level's window
+        climbs one hop; a kept item goes to the user at once."""
+        engine = self._engine
+        for record in list(engine.overlay.decisions.values()):
+            if record["state"] != "open" or record.get("holder") != "orchestrator":
+                continue
+            oid = holder_id(record)
+            if self.mandate(record["key"], now) == "none":
+                self._escalate(record, now, "engine", KEPT)
+            elif not hierarchy_mod.alive(engine, oid):
+                self._hop(record, now, "engine", GONE if oid == MAIN else f"orch:{oid} gone")
+            elif now - record["routed"]["at"] >= hierarchy_mod.window_s(engine, oid):
+                note = DID_NOT_ANSWER if oid == MAIN else f"orch:{oid} did not answer"
+                self._hop(record, now, "engine", note)
+
+    def _hop(self, record: dict[str, Any], now: float, by: str, note: str,
+             suggestion: str | None = None) -> None:
+        """Hand a routed brief one hop up the owner chain (the next alive
+        orchestrator that is not capped), else to the user."""
+        engine = self._engine
+        oid = holder_id(record)
+        via = [*record.get("via", ()), oid]
+        nxt = hierarchy_mod.next_hop(engine, oid)
+        while nxt is not None and self.capped(record["key"], now, nxt) is not None:
+            via.append(nxt)
+            nxt = hierarchy_mod.next_hop(engine, nxt)
+        record["via"] = via
+        if nxt is None:
+            self._escalate(record, now, by, note, suggestion)
+            return
+        self.mailbox.drop(f"wake:{record['id']}")
+        hops = int((record.get("routed") or {}).get("hops") or 0) + 1
+        self._assign(record, nxt, now, hops=hops)
+        if suggestion:
+            record["routed"]["suggestion"] = suggestion
+        text = f"escalated to {hierarchy_mod.label(engine, nxt)}: {note}"
+        if suggestion:
+            text += f" (suggests {suggestion})"
+        engine.overlay.add(record["key"], "decision", by, text, ref=record["id"],
+                           action="escalate" if by != "engine" else None)
+        engine.decisions.changed()
+
     # --- Escalation ---
 
     def _escalate(
@@ -492,32 +628,46 @@ class FirstResponder:
     ) -> None:
         record["holder"] = "user"
         record["escalation"] = {"by": actor, "note": note, "suggestion": suggestion, "at": now}
+        via = list(dict.fromkeys(record.get("via") or ()))
+        if via and via != [MAIN]:
+            # The hops it climbed (phase H2b), owner first.
+            record["escalation"]["via"] = via
         self.mailbox.drop(f"wake:{record['id']}")
         text = f"escalated to you: {note}"
         if suggestion:
             text += f" (suggests {suggestion})"
+        by_orchestrator = actor == "orchestrator" or actor.startswith(hierarchy_mod.REF_PREFIX)
         self._engine.overlay.add(
             record["key"], "decision", actor, text, ref=record["id"],
-            mandate=(record.get("routed") or {}).get("mandate") if actor == "orchestrator" else None,
-            action="escalate" if actor == "orchestrator" else None,
+            mandate=(record.get("routed") or {}).get("mandate") if by_orchestrator else None,
+            action="escalate" if by_orchestrator else None,
         )
         self._engine.decisions.changed()
 
-    def escalate(self, decision_id: str, note: Any, suggestion: Any, now: float) -> dict[str, Any]:
-        """The orchestrator hands a brief it holds to the user."""
-        record = self._held(decision_id)
+    def escalate(self, decision_id: str, note: Any, suggestion: Any, now: float,
+                 orch_id: str = MAIN) -> dict[str, Any]:
+        """The orchestrator hands a brief it holds one hop up: main's goes to
+        the user; with ``[hierarchy] enabled`` a project's goes to main
+        (or the user, ``escalate_via_main`` false, or main not running)."""
+        record = self._held(decision_id, orch_id)
         if not isinstance(note, str):
             raise ValueError("note must be a string")
         note = one_line(note, NOTE_CHARS) or "escalated by the orchestrator"
         if suggestion is not None:
             suggestion = self._choice(record, suggestion)[0]
-        self._escalate(record, now, "orchestrator", note, suggestion)
-        # Escalating hands the item to the user: the orchestrator's hold ends.
-        self._engine.claims.end_hold(record["key"], f"escalated {decision_id} to you")
-        self._engine.status.by(record["key"], "orchestrator")
+        who = actor(orch_id)
+        if hierarchy_mod.enabled(self._engine):
+            self._hop(record, now, who, note, suggestion)
+        else:
+            self._escalate(record, now, who, note, suggestion)
+        # Escalating hands the item on: the orchestrator's hold ends.
+        target = "you" if record.get("holder") == "user" else \
+            hierarchy_mod.label(self._engine, holder_id(record))
+        self._engine.claims.end_hold(record["key"], f"escalated {decision_id} to {target}")
+        self._engine.status.by(record["key"], who)
         return dict(record)
 
-    def _held(self, decision_id: str) -> dict[str, Any]:
+    def _held(self, decision_id: str, orch_id: str = MAIN) -> dict[str, Any]:
         record = self._engine.overlay.decisions.get(decision_id)
         if record is None:
             raise ValueError(f"No decision {decision_id!r}")
@@ -525,6 +675,11 @@ class FirstResponder:
             raise ValueError(f"Decision {decision_id} is {record['state']}")
         if record.get("holder") != "orchestrator":
             raise ValueError(f"Decision {decision_id} is the user's now, not yours")
+        if holder_id(record) != orch_id:
+            raise ValueError(
+                f"Decision {decision_id} is held by "
+                f"{hierarchy_mod.label(self._engine, holder_id(record))}, not by you"
+            )
         return record
 
     # --- Answers ---
@@ -554,6 +709,7 @@ class FirstResponder:
         reason: Any = None,
         by: str,
         now: float,
+        orch_id: str = MAIN,
     ) -> dict[str, Any]:
         """``decision_answer``: by the orchestrator (a brief it holds,
         within the mandate and caps, with a reason) or by the user (any open
@@ -563,7 +719,7 @@ class FirstResponder:
             raise ValueError("comment must be a string")
         comment = one_line(comment or "", COMMENT_CHARS)
         if by == "orchestrator":
-            record = self._held(decision_id)
+            record = self._held(decision_id, orch_id)
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError("reason is required: why this choice (shown to the user)")
             reason = one_line(reason, REASON_CHARS)
@@ -574,16 +730,19 @@ class FirstResponder:
                     f"Decision {decision_id} is not reversible: never yours to answer. "
                     "Call decision_escalate with your suggestion."
                 )
-            verdict, mandate = self.verdict(action, key, now)
+            verdict, mandate = self.verdict(action, key, now, orch_id)
             if verdict != "allow":
                 why = "the user is present" if mandate == "present" else f"mandate {mandate}"
                 raise ValueError(
                     f"Not within your mandate ({why}; {action.replace('_', ' ')}): call "
                     f"decision_escalate(id={decision_id!r}, note, suggestion) instead."
                 )
-            capped = self.capped(key, now)
+            capped = self.capped(key, now, orch_id)
             if capped is not None:
                 raise ValueError(
+                    f"Cap reached ({capped}): call decision_escalate; the rest of today's "
+                    "items on it go one hop up."
+                    if orch_id != MAIN else
                     f"Cap reached ({capped}): call decision_escalate; the rest of today's "
                     "items on it go to the user."
                 )
@@ -620,26 +779,27 @@ class FirstResponder:
                 inverse.append({"kind": "git_reset", "sha": head,
                                 "branch": wt.branch if wt is not None else None})
             record["inverse"] = inverse
-            self._count(now, key=key, decision=True)
+            self._count(now, key=key, decision=True, orch_id=orch_id)
         # Delivered like a review reply: when the agent is idle.
         self._deliver(record)
-        actor = by
+        who_acts = actor(orch_id) if by == "orchestrator" else by
         question = record["brief"]["question"]
-        who = f"orchestrator, {presence}" if by == "orchestrator" else "user"
+        name = "orchestrator" if orch_id == MAIN else f"orch:{orch_id}"
+        who = f"{name}, {presence}" if by == "orchestrator" else "user"
         self._notes(record, f"{_date(now)} · {question} → {choice} ({who}): "
                     f"{reason if by == 'orchestrator' else comment}".rstrip(": "), by)
         timeline = (
-            f"decided by orchestrator ({presence}): {question} → {choice}"
+            f"decided by {name} ({presence}): {question} → {choice}"
             if by == "orchestrator" else f"answered: {question} → {choice}"
         )
         engine.overlay.add(
-            key, "decision", actor, timeline, ref=decision_id,
+            key, "decision", who_acts, timeline, ref=decision_id,
             mandate=mandate, action=action, reason=reason,
             inverse=inverse or None if by == "orchestrator" else None,
         )
-        engine.status.by(key, actor)
+        engine.status.by(key, who_acts)
         # Answered: the agent has what it waited for, the hold is over.
-        engine.claims.end_hold(key, f"{'orchestrator' if by == 'orchestrator' else 'you'} "
+        engine.claims.end_hold(key, f"{name if by == 'orchestrator' else 'you'} "
                                     f"answered {decision_id}")
         engine.events.emit(DECISION_ANSWERED, {"decision": dict(record)})
         engine.decisions.changed()
@@ -707,15 +867,24 @@ class FirstResponder:
 
     # --- Actions on held items ---
 
-    def holds(self, key: str) -> bool:
-        """The orchestrator acts on ``key`` as a delegate: it holds a brief
-        there, or the item was passed to it."""
+    def holds(self, key: str | None, orch_id: str = MAIN) -> bool:
+        """``orch_id`` acts on ``key`` as a delegate: it holds a brief there,
+        or the item was passed to it (main), or it holds it itself (a
+        project orchestrator's hold)."""
+        if key is None:
+            return False
+        if orch_id != MAIN:
+            hold = self._engine.claims.holds.get(key)
+            return key in self.held_keys(orch_id) or (
+                hold is not None and hold.holder == hierarchy_mod.ref(orch_id))
+        if hierarchy_mod.enabled(self._engine):
+            return key in self.held_keys(MAIN) or self._engine.claims.get(key) is not None
         return self.held(key) or self._engine.claims.get(key) is not None
 
-    def check_action(self, action: str, key: str) -> str:
-        """Raise unless the orchestrator may do ``action`` on ``key`` now;
+    def check_action(self, action: str, key: str, orch_id: str = MAIN) -> str:
+        """Raise unless ``orch_id`` may do ``action`` on ``key`` now;
         returns the mandate."""
-        verdict, mandate = self.verdict(action, key)
+        verdict, mandate = self.verdict(action, key, orch_id=orch_id)
         if verdict == "allow":
             return mandate
         if verdict == "propose":
@@ -728,7 +897,7 @@ class FirstResponder:
 
     def record_action(
         self, key: str, action: str, *, mandate: str, inverse: dict[str, Any] | None,
-        text: str, reason: str | None = None,
+        text: str, reason: str | None = None, orch_id: str = MAIN,
     ) -> None:
         """An action the orchestrator took as a delegate: on the timeline,
         counted, and its inverse attached to its latest revertible answer on
@@ -743,7 +912,7 @@ class FirstResponder:
                         latest = record
             if latest is not None:
                 latest.setdefault("inverse", []).append(inverse)
-        engine.overlay.add(key, "action", "orchestrator", text, mandate=mandate,
+        engine.overlay.add(key, "action", actor(orch_id), text, mandate=mandate,
                            action=action, reason=reason, inverse=inverse)
         self._count(now)
         engine.decisions.changed()
