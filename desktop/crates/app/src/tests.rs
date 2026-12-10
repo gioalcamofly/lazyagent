@@ -5830,3 +5830,6 @@ mod h5a;
 // H3: the card sidebar, its keys and the create-orchestrator dialog
 // (proposal 0015).
 mod h3;
+
+// H4: "Move to…" and dragging a worktree onto a card (proposal 0015).
+mod h4;

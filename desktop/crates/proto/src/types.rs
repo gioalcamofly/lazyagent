@@ -780,6 +780,79 @@ pub struct OrchestratorCreated {
     pub ignored: Option<Vec<String>>,
 }
 
+/// `hierarchy_move` (feature `hierarchy`, phase H4): what a move did, or
+/// would do (`dry_run`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HierarchyMoved {
+    /// The work item key, or `orch:<id>`.
+    pub what: String,
+    /// `item` · `part` · `project`.
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub dry_run: bool,
+    pub noop: bool,
+    pub rerouted: Vec<MoveRerouted>,
+    pub holds_ended: Vec<MoveHoldEnded>,
+    pub base_mismatch: Option<BaseMismatch>,
+    pub retarget: Option<MoveRetarget>,
+    pub open_briefs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtree: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveRerouted {
+    pub id: String,
+    pub from: String,
+    /// None: the user's now (or not known yet, on a dry run).
+    pub to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveHoldEnded {
+    pub holder: String,
+}
+
+/// The item's open PR targets `base`; the new owner's items target `want`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaseMismatch {
+    pub pr: u64,
+    pub base: String,
+    pub want: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveRetarget {
+    /// The orchestrator asked, or `user`.
+    pub sent_to: String,
+    pub text: String,
+}
+
+/// `hierarchy.changed`: an orchestrator created or moved, or an item moved;
+/// the app reads `orchestrator_list` again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HierarchyChanged {
+    /// `created` · `moved` · `item_moved` · `retired`.
+    pub change: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+}
+
 /// An orchestrator record: `OrchestratorNode` without counts and children.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrchestratorRecord {
@@ -2235,6 +2308,9 @@ pub enum EngineEvent {
     DecisionExplain(Box<DecisionExplainResult>),
     RulesErrors(RulesErrors),
     GithubUpdated(GithubHealth),
+    /// The orchestrator tree or an item's owner changed (feature
+    /// `hierarchy`).
+    HierarchyChanged(HierarchyChanged),
     /// A known name with a payload we could not read, or an unknown event.
     Other(Event),
 }
@@ -2274,6 +2350,7 @@ pub const KNOWN_EVENTS: &[&str] = &[
     "decision.explain",
     "rules.errors",
     "github.updated",
+    "hierarchy.changed",
 ];
 
 impl EngineEvent {
@@ -2314,6 +2391,7 @@ impl EngineEvent {
             "decision.explain" => de(&event).map(|d| EngineEvent::DecisionExplain(Box::new(d))),
             "rules.errors" => de(&event).map(EngineEvent::RulesErrors),
             "github.updated" => de(&event).map(EngineEvent::GithubUpdated),
+            "hierarchy.changed" => de(&event).map(EngineEvent::HierarchyChanged),
             _ => None,
         };
         parsed.unwrap_or(EngineEvent::Other(event))

@@ -11,7 +11,10 @@
 //!
 //! Keys (sidebar focused): ↑ ↓ (j k) between rows, Tab / ⇧Tab between
 //! cards, ← fold, → unfold, Enter opens, ⇧N new project (a part when a
-//! project is selected).
+//! project is selected), m moves the selected worktree or part (H4).
+//!
+//! Drag a worktree (or a part) onto another card, or onto a part's row, to
+//! move it: the same "Move to…" confirmation as `m` (move_dialog.rs).
 
 use std::collections::HashMap;
 
@@ -19,6 +22,7 @@ use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, Vec2};
 use lazyagent_proto::types::{OrchestratorList, OrchestratorNode, StatusRow};
 
 use crate::app::{Focus, State};
+use crate::move_dialog::DragItem;
 use crate::store::{self, ORCHESTRATOR_KEY};
 use crate::theme::Theme;
 
@@ -468,6 +472,11 @@ enum Act {
     NewPart(String),
     NewProject,
     Spawn(String),
+    /// A worktree or a part dropped on an orchestrator's card or part row:
+    /// the move dialog with that target chosen.
+    Drop(crate::move_dialog::DragItem, String),
+    /// "Move…" on a worktree or a part (the `m` key).
+    Move(String),
 }
 
 /// Draws the cards (inside the sidebar's scroll area).
@@ -513,6 +522,17 @@ pub fn draw(ui: &mut Ui, s: &mut State) {
                 s.selected = Some(path);
                 s.open_dialog(crate::dialogs::Kind::Spawn);
             }
+            Act::Drop(item, to) => {
+                let sel = match item {
+                    crate::move_dialog::DragItem::Worktree(p) => p,
+                    crate::move_dialog::DragItem::Part(id) => orch_key(&id),
+                };
+                s.open_move(&sel, Some(&to));
+            }
+            Act::Move(sel) => {
+                s.selected = Some(sel.clone());
+                s.open_move(&sel, None);
+            }
         }
     }
 }
@@ -526,8 +546,12 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
     let rect_id = ui.scope_id().with(("card-rect", &card.id));
     let last: Option<egui::Rect> = ui.data(|d| d.get_temp(rect_id));
     let hovered = last.is_some_and(|r| ui.rect_contains_pointer(r));
+    let dragging = hovered && egui::DragAndDrop::has_payload_of_type::<DragItem>(ui.ctx());
     let r = ui.scope_builder(egui::UiBuilder::new().id_salt(("card", &card.id)), |ui| {
-        let stroke = if inside && focused {
+        let stroke = if dragging {
+            // A drop target: the move dialog opens with this card chosen.
+            egui::Stroke::new(2.0, t.accent)
+        } else if inside && focused {
             egui::Stroke::new(1.0, t.primary)
         } else if hovered {
             egui::Stroke::new(1.0, band.unwrap_or(t.accent).lerp_to_gamma(t.border, 0.4))
@@ -575,6 +599,13 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
             });
     });
     ui.data_mut(|d| d.insert_temp(rect_id, r.response.rect));
+    // A drop on the card (a part row inside takes its own first).
+    let drop = ui.interact(r.response.rect, rect_id.with("drop"), Sense::hover());
+    if let Some(item) = drop.dnd_release_payload::<DragItem>()
+        && !acts.iter().any(|a| matches!(a, Act::Drop(..)))
+    {
+        acts.push(Act::Drop((*item).clone(), card.id.clone()));
+    }
     if let Some(band) = band {
         let rect = r.response.rect.shrink2(Vec2::new(6.0, 0.0));
         let bar = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.min.y + TOP_BAND));
@@ -591,11 +622,12 @@ fn row_frame<R>(
     key: &str,
     selected: bool,
     indent: f32,
+    sense: Sense,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> egui::Response {
     let fill = if selected { t.current_bg } else { Color32::TRANSPARENT };
     let resp = ui
-        .scope_builder(egui::UiBuilder::new().id_salt(("row", key)).sense(Sense::click()), |ui| {
+        .scope_builder(egui::UiBuilder::new().id_salt(("row", key)).sense(sense), |ui| {
             egui::Frame::new()
                 .fill(fill)
                 .inner_margin(egui::Margin { left: 8 + indent as i8, right: 8, top: 2, bottom: 2 })
@@ -623,7 +655,7 @@ fn header(
 ) {
     let key = card.key();
     let mut fold_clicked = false;
-    let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 0.0, |ui| {
+    let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 0.0, Sense::click(), |ui| {
         let sub = if card.level == "main" {
             format!("{} projects · {} worktrees", card.projects, card.all_worktrees)
         } else if card.kind == "pseudo" {
@@ -695,23 +727,34 @@ fn actions(ui: &mut Ui, card: &Card, acts: &mut Vec<Act>) {
 
 fn part_row(ui: &mut Ui, t: &Theme, p: &PartBlock, selected: Option<&str>, acts: &mut Vec<Act>) {
     let key = orch_key(&p.id);
-    let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 6.0, |ui| {
+    let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 6.0, Sense::click_and_drag(), |ui| {
         ui.horizontal(|ui| {
             icon(ui, "▪", t.muted, "part");
             ui.label(RichText::new(&p.title).color(t.text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| counts(ui, t, p.counts));
         });
     });
-    if resp.clicked() {
+    resp.dnd_set_drag_payload(DragItem::Part(p.id.clone()));
+    if let Some(item) = resp.dnd_release_payload::<DragItem>()
+        && *item != DragItem::Part(p.id.clone())
+    {
+        acts.push(Act::Drop((*item).clone(), p.id.clone()));
+    } else if resp.clicked() {
         acts.push(Act::Select(key));
     }
+    resp.context_menu(|ui| {
+        if ui.button("Move to…  (m)").clicked() {
+            acts.push(Act::Move(orch_key(&p.id)));
+            ui.close();
+        }
+    });
 }
 
 fn wt_row(ui: &mut Ui, s: &State, t: &Theme, w: &WtLine, indent: f32, selected: Option<&str>, acts: &mut Vec<Act>) {
     let is_sel = selected == Some(w.path.as_str());
     let wt = s.store.worktree(&w.path);
     let mut spawn = false;
-    let resp = row_frame(ui, t, &w.path, is_sel, 14.0 + indent, |ui| {
+    let resp = row_frame(ui, t, &w.path, is_sel, 14.0 + indent, Sense::click_and_drag(), |ui| {
         ui.horizontal(|ui| {
             if w.integration {
                 icon(ui, "🔧", t.muted, "integration worktree");
@@ -743,11 +786,19 @@ fn wt_row(ui: &mut Ui, s: &State, t: &Theme, w: &WtLine, indent: f32, selected: 
             });
         });
     });
+    // Drag it onto another card (or a part) to move it.
+    resp.dnd_set_drag_payload(DragItem::Worktree(w.path.clone()));
     if spawn {
         acts.push(Act::Spawn(w.path.clone()));
     } else if resp.clicked() {
         acts.push(Act::Open(w.path.clone()));
     }
+    resp.context_menu(|ui| {
+        if ui.button("Move to…  (m)").clicked() {
+            acts.push(Act::Move(w.path.clone()));
+            ui.close();
+        }
+    });
 }
 
 /// The page of a project or a part (its header selected): what it is and

@@ -40,7 +40,7 @@ fn node(
 /// main; billing (a real project with its integration worktree, a
 /// worktree waiting for the user, and the part billing.api with a done
 /// and a red worktree); bugs (pseudo, one running fix).
-fn tree() -> serde_json::Value {
+pub(super) fn tree() -> serde_json::Value {
     let part = node("billing.api", "part", Some("billing"), "billing.api", "pseudo", vec![]);
     let billing = node("billing", "project", Some("main"), "billing", "project", vec![part]);
     let bugs = node("bugs", "project", Some("main"), "bugs", "pseudo", vec![]);
@@ -60,7 +60,7 @@ fn owner(id: &str) -> serde_json::Value {
     json!({"id": id, "level": level, "title": id, "path": path})
 }
 
-fn worktrees() -> Vec<serde_json::Value> {
+pub(super) fn worktrees() -> Vec<serde_json::Value> {
     let mut docs = worktree("/r/repo-billing-docs", "billing-docs", vec![agent("a5", "", "waiting_for_user", "s5")]);
     docs["git_status"] = json!({"dirty_count": 0, "ahead": 0, "behind": 0});
     vec![
@@ -74,7 +74,7 @@ fn worktrees() -> Vec<serde_json::Value> {
     ]
 }
 
-fn rows(tx: &mpsc::Sender<Msg>) {
+pub(super) fn rows(tx: &mpsc::Sender<Msg>) {
     let send = |name: &str, own: &str, f: &dyn Fn(&mut serde_json::Value)| {
         let mut r = status_row(name, "in_flight", None, "agent", "working", 60.0);
         r["owner"] = owner(own);
@@ -354,7 +354,7 @@ fn a_refused_create_stays_in_the_dialog_as_an_error() {
 
 // --- Screenshots ---------------------------------------------------------------
 
-fn shots_dir() -> std::path::PathBuf {
+pub(super) fn shots_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/design/desktop-screenshots")
 }
 
