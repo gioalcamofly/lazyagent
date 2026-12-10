@@ -287,7 +287,9 @@ impl State {
             .top
             .as_ref()
             .and_then(|t| t.decision_id.clone())
-            .or_else(|| line.decided.as_ref().map(|d| d.id.clone()));
+            .or_else(|| line.decided.as_ref().map(|d| d.id.clone()))
+            // A brief behind the line's top item (a Review with an open brief).
+            .or_else(|| line.open_brief().map(|(id, _)| id));
         match id {
             Some(id) => {
                 self.open_decision(&id, &line.key);

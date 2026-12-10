@@ -41,8 +41,11 @@ use crate::theme::Theme;
 
 mod card;
 mod detail;
+mod pane;
 #[cfg(test)]
 pub use detail::split_texts;
+#[cfg(test)]
+pub use pane::{doubt_on_brief as pane_doubt_on_brief, note_sections as pane_note_sections};
 
 /// Park until…: a time from now, or an event the engine watches.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -180,6 +183,10 @@ enum Act {
     FocusToggle,
     /// Compact or comfortable cards.
     Density,
+    /// The line's open brief in the decision view (View brief, v).
+    BriefOpen(Line),
+    /// The detail pane's agent notes, shown or hidden (its card's sel).
+    PaneNotes(String),
 }
 
 /// `1h 40m`, `25m`: how long is left.
@@ -445,8 +452,15 @@ impl State {
         } else if take(Modifiers::NONE, Key::O) {
             self.open_line(&line);
         } else if take(Modifiers::NONE, Key::N) {
-            self.open_line(&line);
-            self.notes_open = true;
+            // In the detail pane, its agent's notes show there; else (or
+            // with none written) the terminal and its notes panel.
+            let in_pane = self.home.pane_on && self.home.expanded.as_deref() == Some(line.sel().as_str());
+            if in_pane && self.line_notes(&line).is_some() {
+                self.toggle_pane_notes(&line.sel());
+            } else {
+                self.open_line(&line);
+                self.notes_open = true;
+            }
         } else if take(Modifiers::SHIFT, Key::P) {
             // ⇧P before p: a shortcut without Shift also takes Shift.
             match line.task_url() {
@@ -1743,6 +1757,10 @@ impl App {
         }
         let focused = focused.map(|(l, _)| l);
         let pane_on = !focus_mode && ui.available_width() >= PANE_MIN_WIDTH;
+        self.state.home.pane_on = pane_on;
+        if pane_on {
+            self.state.fetch_pane_notes();
+        }
         let selected = self.state.home.current(folded).map(|l| l.sel());
         let home = &self.state.home;
         let forms = Forms {
@@ -1771,6 +1789,10 @@ impl App {
         let stale_group: Vec<Line> = home.stale_group().into_iter().cloned().collect();
         let stale_open = home.stale_open;
         let pane_line = forms.expanded.as_ref().and_then(|k| home.get(k)).cloned();
+        let pane_notes = pane_line.as_ref().and_then(|l| {
+            let doc = self.state.line_notes(l)?;
+            Some((doc.clone(), home.pane_notes.as_deref() == Some(l.sel().as_str())))
+        });
         let (focus_at, inbox_n) = (home.focus_at, if focus_mode { home.inbox_lines().len() } else { 0 });
         let s = &self.state;
         let counts = s.status_counts;
@@ -1863,7 +1885,8 @@ impl App {
                         egui::ScrollArea::vertical().id_salt("home-detail").auto_shrink([false, false]).show(
                             ui,
                             |ui| {
-                                pane_ui(ui, &ctx, pane_line.as_ref(), &mut forms_out, &mut acts);
+                                let notes = pane_notes.as_ref().map(|(n, open)| (n, *open));
+                                pane::pane_ui(ui, &ctx, pane_line.as_ref(), notes, &mut forms_out, &mut acts);
                             },
                         );
                     });
@@ -2092,6 +2115,12 @@ impl App {
                     s.open_line(&l);
                     s.notes_open = true;
                 }
+                Act::BriefOpen(l) => {
+                    if !s.open_line_decision(&l) {
+                        s.toast(Severity::Info, "No brief on this line.");
+                    }
+                }
+                Act::PaneNotes(sel) => s.toggle_pane_notes(&sel),
                 Act::Pr(url) => s.url_to_open = Some(url),
                 Act::Dismiss(l) => s.dismiss_line(&l),
                 Act::ParkMenu(k) => {
@@ -3507,40 +3536,6 @@ fn toolbar(ui: &mut Ui, c: &LineCtx, acts: &mut Vec<Act>) {
                 acts.push(Act::FocusToggle);
             }
         });
-    });
-}
-
-/// The open card, in the pane on the right of a wide Home: its head, then
-/// what it asks (a brief and its options), its problems (CI), the
-/// timeline and every action, as under the card on a narrow one.
-fn pane_ui(ui: &mut Ui, c: &LineCtx, line: Option<&Line>, forms: &mut Forms, acts: &mut Vec<Act>) {
-    let t = c.t;
-    let Some(l) = line else {
-        ui.add_space(24.0);
-        ui.label(RichText::new("Open a card (a click, or Enter) to see it here.").color(t.muted));
-        ui.label(
-            RichText::new("Its brief and options, the CI's failure, the timeline and every action.")
-                .small()
-                .color(t.muted),
-        );
-        return;
-    };
-    let shown = if l.ghost.is_some() { Zone::Deep } else { l.zone };
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(zone_name(shown)).small().strong().color(t.muted));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button(RichText::new("Close  (Esc)").small()).clicked() {
-                acts.push(Act::Toggle(l.sel()));
-            }
-        });
-    });
-    let mut cut = false;
-    card::surface(ui, c, l, ("home-pane", l.sel()), false, |ui, _| {
-        card::head(ui, c, l, shown, &mut cut);
-    });
-    ui.scope_builder(egui::UiBuilder::new().id_salt(("home-pane-details", l.sel())), |ui| {
-        details(ui, c, l, cut, forms, acts);
     });
 }
 

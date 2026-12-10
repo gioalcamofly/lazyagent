@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Desktop Home's detail pane is a schematic page: a header (the kind as a
+  tag, the title large, the PR's title, the PR's way from commits to merge
+  with the current step marked), a NEXT STEP box with what to do now and
+  its main action, the facts as a label/value grid, and the other actions
+  with their keys. `n` there shows the agent's session notes in the pane
+  (goal, decisions, doubts, pending, don't touch); `v` opens a brief behind
+  the card's top item too
 - Desktop Home as cards by zone: each line is a compact card with its
   feeder project's colour on the left edge, the action (or who has it)
   first, the fact and its age, and PR, CI and a running agent as icons
