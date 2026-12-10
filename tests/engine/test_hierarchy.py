@@ -76,6 +76,35 @@ def test_the_store_round_trips_across_a_restart(tmp_path):
     assert data["version"] == 1 and MAIN not in [r["id"] for r in data["orchestrators"]]
 
 
+def test_projects_get_distinct_colours_and_keep_them(tmp_path):
+    """Each project takes the lowest palette index no other active project
+    holds (H8); parts and main have none; a retired project's frees up."""
+    path = tmp_path / "h.json"
+    store = _tree(path)
+    colors = {r.id: r.color for r in store.records.values()}
+    assert colors == {MAIN: None, "billing": 0, "billing.api": None, "billing.ui": None, "bugs": 1}
+    store.update("billing", state="retired")
+    store.create("onboarding", level="project", title="Onboarding")
+    assert store.get("onboarding").color == 0
+    again = Hierarchy()
+    again.attach(path)
+    assert {r.id: r.color for r in again.records.values() if r.level == "project"} == {
+        "billing": 0, "bugs": 1, "onboarding": 0}
+
+
+def test_projects_from_before_colours_get_one_oldest_first(tmp_path):
+    path = tmp_path / "h.json"
+    path.write_text(json.dumps({"version": 1, "owners": {}, "moves": [], "orchestrators": [
+        {"id": "onboarding", "level": "project", "parent": MAIN, "title": "O", "created_at": 30.0},
+        {"id": "billing", "level": "project", "parent": MAIN, "title": "B", "created_at": 10.0},
+        {"id": "bugs", "level": "project", "parent": MAIN, "title": "Bu", "created_at": 20.0, "color": 0},
+        {"id": "bugs.x", "level": "part", "parent": "bugs", "title": "X", "color": 9}]}))
+    store = Hierarchy()
+    store.attach(path)
+    assert {r.id: r.color for r in store.records.values() if r.id != MAIN} == {
+        "bugs": 0, "billing": 1, "onboarding": 2, "bugs.x": None}
+
+
 def test_a_bad_file_is_left_alone_and_main_stays(tmp_path):
     path = tmp_path / "h.json"
     path.write_text("{not json")
