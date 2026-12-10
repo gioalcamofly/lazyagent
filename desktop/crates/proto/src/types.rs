@@ -749,6 +749,50 @@ pub struct StatusRow {
     /// proposal 0015): on every row with `[hierarchy] enabled`, else absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<RowOwner>,
+    /// The item's open brief climbed to the user through a project or part
+    /// orchestrator (feature `hierarchy`, phase H5); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated: Option<RowEscalated>,
+}
+
+/// Who escalated a row's brief to the user (`status_row.escalated`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RowEscalated {
+    /// The orchestrator that escalated it first.
+    pub by: String,
+    /// Every hop it climbed, owner first.
+    #[serde(default)]
+    pub via: Vec<String>,
+}
+
+/// One orchestrator on Home's strip (`status_list.orchestrators`, feature
+/// `hierarchy`, phase H5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorLine {
+    pub id: String,
+    /// `main` · `project` · `part`.
+    pub level: String,
+    pub title: String,
+    pub path: Vec<String>,
+    /// Its session runs.
+    pub alive: bool,
+    #[serde(default)]
+    pub report: Option<OrchestratorReport>,
+    /// Its passes and holds in force.
+    #[serde(default)]
+    pub holds: Vec<OrchestratorHeld>,
+    /// The briefs it answered today.
+    #[serde(default)]
+    pub today: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorHeld {
+    pub key: String,
+    pub kind: String,
+    #[serde(default)]
+    pub note: String,
+    pub until: f64,
 }
 
 /// A row's owner orchestrator (`status_row.owner`).
@@ -1163,6 +1207,10 @@ pub struct StatusList {
     /// The orchestrator's report and queue (I4e; older engines: absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator: Option<OrchestratorStatus>,
+    /// Every active orchestrator, for Home's strip (feature `hierarchy`,
+    /// H5): only with `[hierarchy] enabled`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orchestrators: Vec<OrchestratorLine>,
     /// Whether GitHub answers (feature `github_health`; older engines: absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<GithubHealth>,

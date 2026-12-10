@@ -547,6 +547,20 @@ fn facts_ui(ui: &mut Ui, c: &LineCtx, l: &Line, acts: &mut Vec<Act>) -> bool {
             }),
         ));
     }
+    if let Some(o) = &r.owner {
+        // The orchestrator that owns it (feature hierarchy): its path and
+        // title, in its project's colour.
+        let (text, color) = match o.path.first() {
+            None => ("main".to_string(), t.cyan),
+            Some(top) => (format!("{} · {}", o.path.join(" › "), o.title), t.project_color(top)),
+        };
+        rows.push(("Owner", Box::new(move |ui, _| value(ui, text, color))));
+    }
+    if let Some(e) = &r.escalated {
+        let text =
+            if e.via.len() > 1 { format!("by {} · {}", e.by, e.via.join(" › ")) } else { format!("by {}", e.by) };
+        rows.push(("Escalated", Box::new(move |ui, _| value(ui, text, t.yellow))));
+    }
     if let Some(p) = &r.project {
         rows.push(("Project", Box::new(move |ui, _| value(ui, &p.title, t.project_color(&p.id)))));
     }

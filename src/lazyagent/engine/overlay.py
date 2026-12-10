@@ -266,6 +266,9 @@ class Overlay:
         self.spawned: dict[str, dict[str, Any]] = {}
         self.delegations: dict[str, dict[str, Any]] = {}
         self.orchestrator_report: dict[str, Any] | None = None
+        # A project or part orchestrator's own last report (proposal 0015
+        # H5): orch id → {note, at}. Saved only when there is one.
+        self.orch_reports: dict[str, dict[str, Any]] = {}
         self.attestations: dict[str, dict[str, Any]] = {}
         self.next_attestation = 1
         self.owner_approvals: dict[str, dict[str, Any]] = {}
@@ -342,6 +345,13 @@ class Overlay:
         if isinstance(report, dict) and isinstance(report.get("note"), str) \
                 and isinstance(report.get("at"), (int, float)):
             self.orchestrator_report = {"note": report["note"], "at": report["at"]}
+        reports = data.get("orch_reports")
+        if isinstance(reports, dict):
+            self.orch_reports = {
+                k: {"note": r["note"], "at": r["at"]} for k, r in reports.items()
+                if isinstance(k, str) and isinstance(r, dict) and isinstance(r.get("note"), str)
+                and isinstance(r.get("at"), (int, float))
+            }
         next_decision = data.get("next_decision")
         if type(next_decision) is int and next_decision > 0:
             self.next_decision = next_decision
@@ -381,7 +391,8 @@ class Overlay:
             }
             | ({"attestations": self.attestations, "next_attestation": self.next_attestation}
                if self.attestations or self.next_attestation > 1 else {})
-            | ({"owner_approvals": self.owner_approvals} if self.owner_approvals else {}),
+            | ({"owner_approvals": self.owner_approvals} if self.owner_approvals else {})
+            | ({"orch_reports": self.orch_reports} if self.orch_reports else {}),
             indent=1,
             sort_keys=True,
         )
@@ -676,6 +687,12 @@ class Overlay:
         self.orchestrator_report = {"note": one_line(note, NOTE_CHARS), "at": now}
         self.changed()
         return dict(self.orchestrator_report)
+
+    def report_project(self, orch_id: str, note: str, now: float) -> dict[str, Any]:
+        """A project or part orchestrator says what it is doing now."""
+        self.orch_reports[orch_id] = {"note": one_line(note, NOTE_CHARS), "at": now}
+        self.changed()
+        return dict(self.orch_reports[orch_id])
 
     def clear_gesture(self, key: str) -> dict[str, Any] | None:
         g = self.gestures.pop(key, None)

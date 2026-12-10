@@ -394,9 +394,10 @@ remove = "git worktree remove ../{name}"
 # own workers' briefs within its mandate, and parts of a project
 # (orchestrator_create level="part": by the user, main or that project), each a
 # session in a folder under its project's that owns its own worktrees. The TUI's
-# and the desktop's sidebars group the rows in one card per orchestrator. Off
-# (the default): no owner on the rows, nothing is recorded, and everything
-# routes to main as before.
+# and the desktop's sidebars group the rows in one card per orchestrator, and
+# the desktop's Home groups by owner project, with a filter chip per project and
+# a strip of orchestrators. Off (the default): no owner on the rows, nothing is
+# recorded, and everything routes to main as before.
 # enabled = false
 # max_projects = 6
 # max_parts_per_project = 2

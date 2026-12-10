@@ -393,6 +393,8 @@ def project_prompt(engine: Engine, record: Orchestrator) -> str:
         f"{record.id}\", title=..., scope=...)` starts a part orchestrator under you "
         f"(at most {engine.hierarchy.max_parts(record.id)}); it draws from your share and "
         "escalates to you.\n"
+        "- `status_report(note)`: say what you are doing now in one line whenever "
+        "that changes; the user sees it on Home's orchestrator strip.\n"
         + worker
     )
 

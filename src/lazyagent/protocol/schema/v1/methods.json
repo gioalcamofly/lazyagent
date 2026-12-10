@@ -935,6 +935,15 @@
             "hops": {"type": "integer", "minimum": 0, "description": "How many hops it climbed."},
             "escalates_at": {"type": ["number", "null"], "description": "When it climbs one hop on its own."}
           }
+        },
+        "escalated": {
+          "type": "object",
+          "description": "The item's open brief climbed to the user through a project or part orchestrator (feature hierarchy, H5): only with [hierarchy] enabled. Home shows '⇡ escalated by <by>'. A brief only main passed on is not one.",
+          "required": ["by", "via"],
+          "properties": {
+            "by": {"type": "string", "description": "The orchestrator that escalated it first (a project's or a part's id)."},
+            "via": {"type": "array", "items": {"type": "string"}, "description": "Every hop it climbed, owner first (main included when it passed through it)."}
+          }
         }
       }
     },
@@ -1119,6 +1128,37 @@
         },
         "presence": {"$ref": "#/$defs/presence"},
         "github": {"$ref": "#/$defs/github_health"},
+        "orchestrators": {
+          "type": "array",
+          "description": "Home's orchestrator strip (feature hierarchy, H5): only with [hierarchy] enabled. One entry per active orchestrator, main first, then by path.",
+          "items": {
+            "type": "object",
+            "required": ["id", "level", "title", "path", "alive", "report", "holds", "today"],
+            "properties": {
+              "id": {"type": "string"},
+              "level": {"enum": ["main", "project", "part"]},
+              "title": {"type": "string"},
+              "path": {"type": "array", "items": {"type": "string"}, "description": "Short names from the project down: [] for main."},
+              "alive": {"type": "boolean", "description": "Its session runs."},
+              "report": {"oneOf": [{"type": "object", "required": ["note", "at"], "properties": {"note": {"type": "string"}, "at": {"type": "number"}}}, {"type": "null"}], "description": "Its last status_report: what it says it is doing now."},
+              "holds": {
+                "type": "array",
+                "description": "Its passes and holds in force, soonest until first.",
+                "items": {
+                  "type": "object",
+                  "required": ["key", "kind", "note", "until"],
+                  "properties": {
+                    "key": {"type": "string"},
+                    "kind": {"enum": ["pass", "hold"]},
+                    "note": {"type": "string"},
+                    "until": {"type": "number"}
+                  }
+                }
+              },
+              "today": {"type": "integer", "minimum": 0, "description": "The briefs it answered today."}
+            }
+          }
+        },
         "orchestrator": {
           "type": "object",
           "description": "The orchestrator as Home shows it (feature orchestrator_activity).",

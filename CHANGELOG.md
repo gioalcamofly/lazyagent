@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Desktop Home by owner (`[hierarchy] enabled`): each card names its owner
+  path (`billing › api`) and, when its brief climbed a project's or a
+  part's orchestrator to you, `⇡ escalated by <orch>`; In flight groups by
+  the owner's top-level project instead of the feeder's; a chip per
+  project ("only billing") narrows every zone (the keyboard walks only what
+  shows); the card's colour is its owner project's, as on the sidebar card;
+  the detail pane's FACTS adds Owner and Escalated. A strip of
+  orchestrators, folded by default (kept per repo), has one line per
+  running one: what it says it does, what it holds, the briefs it answered
+  today. Off, Home is as it was
+- `status_list` with `[hierarchy] enabled`: rows carry `escalated` (`by`,
+  the orchestrator that passed the brief up first, and `via`, its hops) and
+  the result carries `orchestrators` (each active one: running or not, its
+  last report, its passes and holds, its answers today). A project
+  orchestrator may now `status_report` a note too
 - Model per agent for Codex and Gemini: `spawn_agent`'s `model` now starts
   them with `codex -m <model>` / `gemini -m <alias>`, from their own
   `[agents.models]` tier lists (defaults: Codex's current model ids, Gemini's

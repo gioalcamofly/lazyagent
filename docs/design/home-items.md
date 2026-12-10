@@ -72,6 +72,34 @@ zones, their rules and what a line says are unchanged.
   its PR, brief and agents, its notes open, a minimal card), are checked against
   `docs/design/desktop-screenshots/h5a-*.png`.
 
+## Grouped and routed by owner (proposal 0015, H5)
+
+With `[hierarchy] enabled` (rows carry `owner`), on top of H5a's cards:
+
+- **Owner path**: after the title, the owner's path in its project's
+  colour (`billing › api`); main's items name none. In In flight the
+  group header names the project, so only a part's path stays on the card.
+- **Escalated**: an inbox card whose brief climbed a project's or a part's
+  orchestrator to you adds `⇡ escalated by <orch>` to its fact (the row's
+  `escalated.by`); the pane's FACTS show Owner and Escalated (with the
+  hops, `billing › main`).
+- **Groups**: In flight groups by the owner's top-level project (parts in
+  it), main's items first; the colour on the card's edge is that project's,
+  the hue the sidebar card uses (`Theme::project_color(<project id>)`).
+  Off, the groups and colours are the feeder project's, as before.
+- **Filter chip**: one per project with a line, on Home's toolbar; a click
+  shows only that project's cards in every zone (`only billing ×`; the
+  counts and the keyboard follow), a second click shows all. A chip whose
+  project has no line left lets go.
+- **Orchestrator strip**: under main's strip, folded to one line ("4
+  running · 1 not running · 1 held · 6 answered today"; kept per repo).
+  Unfolded, one line per running orchestrator: its glyph and path, its last
+  `status_report` note and age, `holds N` (the items in its tooltip), its
+  count today. From `status_list.orchestrators`.
+- **Tests**: `desktop/crates/app/src/tests/h5.rs`; screenshots grouped, with
+  the strip open and filtered, dark and light:
+  `docs/design/desktop-screenshots/h5-*.png`.
+
 ## The line: one grid (before H5a)
 
 The same columns in every zone, named once above them: *work item · next ·

@@ -66,6 +66,10 @@ pub struct Saved {
     /// The sidebar's folded cards, by orchestrator id.
     #[serde(default)]
     pub sidebar_folded: std::collections::BTreeSet<String>,
+    /// Home's strip of orchestrators unfolded (feature `hierarchy`; folded
+    /// by default, and left out of the file while folded).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_orchs_open: bool,
 }
 
 impl Saved {
