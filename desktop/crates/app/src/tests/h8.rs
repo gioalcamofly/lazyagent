@@ -1,7 +1,8 @@
 //! Proposal 0015's closing polish (H8) in the desktop: New part for pseudo
 //! projects too, a project's or a part's orchestrator terminal from its
 //! card (a subagent part says it has none), the projects' stored colours,
-//! and a card's actions that never move its rows under the pointer.
+//! the base_sync auto-delegation kind while the hierarchy is on, and a
+//! card's actions that never move its rows under the pointer.
 
 use super::h3::{cards, tree};
 use super::*;
@@ -113,6 +114,34 @@ fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
     };
     let (x, y) = (lum(a), lum(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+#[test]
+fn base_sync_is_offered_only_with_the_hierarchy_on() {
+    for on in [false, true] {
+        let (app, _tx) = engine_home(&["status", "actionables", "gestures", "first_responder", "actions"]);
+        let mut h = harness(app);
+        let calls = fake_engine(&h, |m, _| match m {
+            "inbox_config_get" => Some(json!({"repo": "repo", "auto_delegate": [], "auto_delegate_target": "owner"})),
+            _ => None,
+        });
+        if on {
+            h.state_mut().state.set_hierarchy(serde_json::from_value(tree()).unwrap());
+        }
+        h.run_steps(2);
+        h.get_by_label("Auto-delegation ▾").click();
+        h.run_steps(3);
+        let label = crate::home_view::BASE_SYNC.1;
+        assert_eq!(h.query_by_label(label).is_some(), on, "hierarchy {on}");
+        if on {
+            h.get_by_label(label).click();
+            h.run_steps(2);
+            assert_eq!(
+                calls_of(&calls, "inbox_config_set"),
+                [json!({"repo": "repo", "auto_delegate": ["base_sync"], "auto_delegate_target": "owner"})]
+            );
+        }
+    }
 }
 
 #[test]
