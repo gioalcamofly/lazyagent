@@ -70,6 +70,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   starts at the config's values) are applied and can only lower them.
   `orchestrator_list` gives the shares and a `red` count (red CI or a
   conflict) per node
+- Auto-delegation for project items (`[hierarchy] enabled`): a mechanical
+  fix (red CI, conflict, dead agent) on an item a project owns runs on
+  behalf of its orchestrator. A spawn takes from the project's share as well
+  as the global caps (a project at its share waits for a free slot, it is
+  never over-spawned) and needs `spawn_worker` in the project's mandate; the
+  spawned agent's finished turns are held for the project orchestrator.
+  What fails twice is routed to the project orchestrator like a worker's
+  brief (it answers or escalates one hop at a time), not straight to you.
+  New kind `base_sync` (`[inbox] auto_delegate`): a real project's
+  integration branch behind the repo's base gets a brief to its project
+  worker to merge the base in and push, with no PR. Main's items, and
+  everything with the hierarchy off, are unchanged
 - Desktop sidebar as cards when the orchestrator hierarchy is on and has a
   project: one card per orchestrator (main, then projects by recent
   activity), its parts as blocks inside their project's card, the

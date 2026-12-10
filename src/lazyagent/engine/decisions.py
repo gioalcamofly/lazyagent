@@ -549,11 +549,13 @@ class Decisions:
 
     def engine_brief(
         self, *, key: str, worktree_path: str, agent_id: str, question: str, tried: str,
-        now: float, item_kind: str | None = None,
+        now: float, item_kind: str | None = None, route: bool = False,
     ) -> dict[str, Any]:
         """A brief the engine writes (auto-delegation failed twice): To sit
         down with, the user's. ``item_kind``: the kind of the item it is
-        about (it closes once that clears, autodelegate.py)."""
+        about (it closes once that clears, autodelegate.py). ``route``: a
+        project's item (phase H5b-2): routed to its owner chain first, as an
+        agent's brief is."""
         record = self._new(
             key=key,
             worktree_path=worktree_path,
@@ -574,6 +576,8 @@ class Decisions:
         )
         if item_kind is not None:
             record["item_kind"] = item_kind
+        if route:
+            self._engine.first_responder.route(record, now)
         self._engine.overlay.add(key, "decision", "engine",
                                  f"asked: {record['brief']['question']}", ref=record["id"])
         self._engine.events.emit(DECISION_CREATED, {"decision": dict(record)})
