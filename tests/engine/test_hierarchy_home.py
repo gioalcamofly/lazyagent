@@ -143,3 +143,32 @@ async def test_off_rows_and_the_list_stay_as_they_were():
     result = engine.status.list()
     assert "orchestrators" not in result
     assert all("escalated" not in r for r in result["rows"])
+
+
+@pytest.mark.asyncio
+async def test_an_item_a_project_hands_back_names_it_on_the_row():
+    """Not only briefs climb (H8): a hold a project orchestrator hands back
+    to the user reads "⇡ escalated by" it, as a brief it escalated does."""
+    engine, _ = _engine()
+    _main(engine, "running")
+    _billing(engine, "running")
+    _agent(engine, FEAT_PATH, "a1")
+    methods = EngineMethods(engine)
+    await methods.orchestrator_hold({"key": FEAT_KEY, "note": "verifying", "caller": "tok-billing"})
+    assert "escalated" not in _row(engine)
+    await methods.orchestrator_release({"key": FEAT_KEY, "outcome": "returned",
+                                        "note": "CI red, needs a product call",
+                                        "caller": "tok-billing"})
+    assert _row(engine)["escalated"] == {"by": "billing", "via": ["billing"]}
+
+
+@pytest.mark.asyncio
+async def test_an_item_main_hands_back_is_not_a_climb():
+    engine, _ = _engine()
+    _main(engine, "running")
+    _agent(engine, FIX, "a2")
+    methods = EngineMethods(engine)
+    await methods.orchestrator_hold({"key": FIX_KEY, "note": "verifying", "caller": "tok-main"})
+    await methods.orchestrator_release({"key": FIX_KEY, "outcome": "returned",
+                                        "note": "yours", "caller": "tok-main"})
+    assert "escalated" not in _row(engine, FIX_KEY)

@@ -870,9 +870,11 @@ def add_owner(engine: Engine, rows: dict[str, dict[str, Any]]) -> None:
 
 def escalations(engine: Engine) -> dict[str, dict[str, Any]]:
     """The items whose open brief climbed to the user through a project or
-    part orchestrator (phase H5): ``{key: {by, via}}``, ``by`` the
+    part orchestrator (phase H5), or that such an orchestrator held or was
+    passed and handed back (H8): ``{key: {by, via}}``, ``by`` the
     orchestrator that escalated it first, ``via`` every hop, owner first.
-    A brief only main passed on is not one (as before the hierarchy)."""
+    A brief only main passed on is not one (as before the hierarchy); the
+    newest of a key's escalations wins."""
     out: dict[str, tuple[float, dict[str, Any]]] = {}
     for record in engine.overlay.decisions.values():
         escalation = record.get("escalation")
@@ -890,6 +892,15 @@ def escalations(engine: Engine) -> dict[str, dict[str, Any]]:
         seen = out.get(record["key"])
         if seen is None or at >= seen[0]:
             out[record["key"]] = (at, {"by": climbed[0], "via": via})
+    # An item a project or part held or was passed, back with the user
+    # (returned, its hold lapsed, its session gone) climbed through it too.
+    for key, back in getattr(engine.claims, "returned", {}).items():
+        oid = parse_ref(back.claim.holder)
+        if oid is None or oid == MAIN:
+            continue
+        seen = out.get(key)
+        if seen is None or back.at >= seen[0]:
+            out[key] = (back.at, {"by": oid, "via": [oid]})
     return {key: fact for key, (_, fact) in out.items()}
 
 

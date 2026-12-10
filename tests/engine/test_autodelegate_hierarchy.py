@@ -218,6 +218,42 @@ async def test_what_fails_twice_reaches_the_project_orchestrator_not_the_user():
     [brief] = engine.decisions.list()
     assert brief["holder"] == "user"
     assert brief["escalation"]["note"] == "orch:billing did not answer"
+    # The row names who passed it up, as an agent's brief that climbed.
+    engine.status.flush()
+    row = next(r for r in engine.status.list()["rows"] if r["key"] == FEAT_KEY)
+    assert row["escalated"] == {"by": "billing", "via": ["billing"]}
+
+
+async def test_a_red_ci_that_climbs_through_its_project_says_who_escalated_it():
+    """Home's "CI red · ⇡ escalated by billing": the give-up brief of a red
+    CI climbs billing → main → the user, and the row carries the fact."""
+    gh = FakeGh([run_json(11, "feat", SHA_A)])
+    gh.jobs[11] = jobs_json(("unit", "Run pytest"))
+    gh.logs[11] = failed_log("unit", "Run pytest", ["boom"])
+    engine, clock = _engine(kinds=("ci_red",), conflict=())
+    engine.actions = _hub(gh, clock=clock)
+    await engine.actions.poll(["feat"])
+    _agent(engine, BILLING, "", "running")
+    _agent(engine, ORCHESTRATOR_KEY, "", "running")
+    _agent(engine, FEAT, "a1")
+    await _fail_twice(engine, FEAT, "a1")
+    [brief] = engine.decisions.list()
+    assert brief["routed"]["holder_id"] == "billing"
+    clock.now = brief["routed"]["escalates_at"]
+    await _pass(engine)
+    [brief] = engine.decisions.list()
+    assert brief["routed"]["holder_id"] == MAIN  # one hop: main holds it now
+    engine.status.flush()
+    row = next(r for r in engine.status.list()["rows"] if r["key"] == FEAT_KEY)
+    assert "escalated" not in row  # not the user's yet
+    clock.now = brief["routed"]["escalates_at"]
+    await _pass(engine)
+    [brief] = engine.decisions.list()
+    assert brief["holder"] == "user"
+    engine.status.flush()
+    row = next(r for r in engine.status.list()["rows"] if r["key"] == FEAT_KEY)
+    assert row["state"].startswith("CI red")
+    assert row["escalated"] == {"by": "billing", "via": ["billing", MAIN]}
 
 
 async def test_the_project_orchestrator_can_answer_the_engines_brief():
