@@ -1,0 +1,55 @@
+{
+  "case": "orchestrator_create/real_project",
+  "method": "orchestrator_create",
+  "params": {
+    "base_branch": "billing-rework",
+    "epic": "BILL-1",
+    "id": "billing",
+    "kind": "project",
+    "small_changes": "pr",
+    "title": "Billing rework",
+    "to_default": "database migrations"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "folder": "/srv/projects/repo/billing",
+      "orchestrator": {
+        "base_branch": "billing-rework",
+        "created_at": 1700000000.0,
+        "created_by": "user",
+        "epic": "BILL-1",
+        "folder": "/srv/projects/repo/billing",
+        "id": "billing",
+        "kind": "project",
+        "level": "project",
+        "model": null,
+        "parent": "main",
+        "path": [
+          "billing"
+        ],
+        "ref": "orch:billing",
+        "small_changes": "pr",
+        "state": "active",
+        "title": "Billing rework",
+        "worker_path": "/tmp/repo-billing-rework"
+      },
+      "session": {
+        "agent_id": "",
+        "key": "__orch__:billing",
+        "session_name": "repo-orchestrator-billing"
+      },
+      "worker": {
+        "agent_id": "a1",
+        "worktree_path": "/tmp/repo-billing-rework"
+      },
+      "worktree": {
+        "branch": "billing-rework",
+        "created": true,
+        "key": "repo:billing-rework",
+        "path": "/tmp/repo-billing-rework",
+        "role": "integration"
+      }
+    }
+  }
+}

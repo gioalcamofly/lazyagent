@@ -575,7 +575,9 @@
         "started_at": {"type": "number"},
         "engine_id": {"type": ["string", "null"]},
         "ended_at": {"type": ["number", "null"]},
-        "notes_id": {"type": ["string", "null"], "description": "Its session notes, carried to the restored agent (proposal 0011); null when it has none."}
+        "notes_id": {"type": ["string", "null"], "description": "Its session notes, carried to the restored agent (proposal 0011); null when it has none."},
+        "orch_id": {"type": "string", "description": "The project orchestrator this entry is (kind orchestrator; worktree_path __orch__:<id>) or works for (role project_worker), with [hierarchy] enabled (proposal 0015 H2). Absent otherwise."},
+        "role": {"type": "string", "x-known-values": ["project_worker"], "description": "project_worker: a project's long-lived worker for small changes. Absent otherwise."}
       }
     },
     "restore_ids": {"type": "array", "items": {"type": "string"}, "description": "Default: every restorable agent."},
@@ -2497,6 +2499,79 @@
       }
     },
     "settings_set.result": {"$ref": "#/$defs/settings_get.result"},
+    "orchestrator_create.params": {
+      "type": "object",
+      "description": "Feature hierarchy (proposal 0015 H2): the user, or the main orchestrator's token; refused for any other token, with [hierarchy] enabled false, and past max_projects.",
+      "required": ["title"],
+      "properties": {
+        "title": {"type": "string"},
+        "id": {"type": "string", "description": "A slug: lowercase letters, digits, '-' and '_'. Default: from the title."},
+        "level": {"enum": ["project"], "description": "Parts come in a later phase."},
+        "parent": {"type": "string", "description": "orch:main (the default)."},
+        "kind": {"enum": ["project", "pseudo"], "description": "Default: project when epic or base_branch is given, else pseudo."},
+        "epic": {"type": "string"},
+        "base_branch": {"type": "string", "description": "A real project's base branch; default: the id."},
+        "base_from": {"type": "string", "description": "Where a new base branch (or a pseudo project's worker branch) starts; default: the default branch."},
+        "small_changes": {"enum": ["commit", "pr"], "description": "A real project's mode (default commit), written in MANDATE.md's owner's section."},
+        "to_default": {"type": "string", "description": "Changes that go to the default branch anyway (MANDATE.md)."},
+        "brief": {"type": "string", "description": "BRIEF.md's text (real projects)."},
+        "instruction": {"type": "string", "description": "The orchestrator's first prompt."},
+        "model": {"type": "string", "description": "The orchestrator's model alias ([agents.models]), clamped to the ceiling."},
+        "worker_model": {"type": "string", "description": "The project worker's model alias."},
+        "project_worker": {"type": "boolean", "description": "Default: [hierarchy] project_worker."},
+        "from": {"type": "string", "description": "The create dialog's name for base_from."},
+        "default_branch_changes": {"type": "string", "description": "The create dialog's name for to_default."},
+        "integration_worktree": {"type": "boolean", "description": "A real project's integration worktree (default true); false: none, and no project worker."},
+        "limits": {"type": "object", "description": "The project's shares ({parts, agents, spawns_per_day}): accepted, applied from phase H2b (the result lists it in ignored)."},
+        "caller": {"$ref": "#/$defs/notes_caller"}
+      }
+    },
+    "orchestrator_create.result": {
+      "type": "object",
+      "required": ["orchestrator", "folder", "session", "worktree", "worker"],
+      "properties": {
+        "orchestrator": {"type": "object", "description": "The record (orchestrator_node's fields without counts and children), with ref and path."},
+        "folder": {"type": "string", "description": "The project folder, the session's working directory."},
+        "session": {
+          "type": "object",
+          "required": ["key", "agent_id", "session_name"],
+          "properties": {
+            "key": {"type": "string", "description": "Its registry key: __orch__:<id> (list_agents, send_agent_input, stop_agent take it as worktree_path)."},
+            "agent_id": {"type": "string"},
+            "session_name": {"type": "string"},
+            "model": {"type": "string"}
+          }
+        },
+        "worktree": {
+          "oneOf": [{"type": "null"}, {
+            "type": "object",
+            "required": ["path", "branch", "role", "created", "key"],
+            "properties": {
+              "path": {"type": "string"},
+              "branch": {"type": "string"},
+              "role": {"enum": ["integration", "worker"]},
+              "created": {"type": "boolean", "description": "false: a worktree on that branch was there and is now the project's."},
+              "key": {"type": "string", "description": "Its work item, owned by the project."}
+            }
+          }],
+          "description": "A real project's integration worktree, or a pseudo project's worker worktree; null for a pseudo project without a worker."
+        },
+        "worker": {
+          "oneOf": [{"type": "null"}, {
+            "type": "object",
+            "required": ["worktree_path", "agent_id"],
+            "properties": {
+              "worktree_path": {"type": "string"},
+              "agent_id": {"type": "string"},
+              "model": {"type": "string"}
+            }
+          }],
+          "description": "The long-lived project worker; its finished turns are held for the orchestrator (holder orch:<id>)."
+        },
+        "worker_error": {"type": "string", "description": "Why the worker did not start (the project was created)."},
+        "ignored": {"type": "array", "items": {"type": "string"}, "description": "Params accepted but not applied yet (limits, until H2b). Absent when none."}
+      }
+    },
     "orchestrator_list.params": {
       "type": "object",
       "description": "Feature hierarchy (proposal 0015 H1). Read-only.",
@@ -2536,6 +2611,8 @@
         "created_by": {"type": "string"},
         "created_at": {"type": "number"},
         "state": {"enum": ["active", "paused", "retired"]},
+        "small_changes": {"enum": ["commit", "pr"], "description": "A real project's mode for small changes when it was created (H2; MANDATE.md is the truth afterwards). Absent when unset."},
+        "worker_path": {"type": "string", "description": "The worktree of the project's long-lived worker (H2): the integration worktree of a real project, a dedicated one of a pseudo project. Absent when it has none."},
         "ref": {"type": "string", "description": "orch:<id>."},
         "path": {"type": "array", "items": {"type": "string"}},
         "counts": {"$ref": "#/$defs/orchestrator_counts", "description": "The work items this orchestrator owns itself."},

@@ -81,13 +81,22 @@ class Entry:
     # The model alias it ran on (None: the CLI's default): a restore
     # starts it on the same one.
     model: str | None = None
+    # The orchestrator hierarchy (proposal 0015 H2): the project
+    # orchestrator a session is (kind orchestrator) or works for (role
+    # ``project_worker``). Left out while unset: older entries read the same.
+    orch_id: str | None = None
+    role: str | None = None
 
     @staticmethod
     def new_id() -> str:
         return uuid.uuid4().hex[:12]
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self)
+        for name in ("orch_id", "role"):
+            if out[name] is None:
+                del out[name]
+        return out
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Entry | None:
@@ -103,6 +112,9 @@ class Entry:
             entry.permission_mode = None
         if not isinstance(entry.model, str) or not entry.model:
             entry.model = None
+        for name in ("orch_id", "role"):
+            if not isinstance(getattr(entry, name), str) or not getattr(entry, name):
+                setattr(entry, name, None)
         return entry
 
 

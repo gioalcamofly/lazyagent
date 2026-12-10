@@ -377,11 +377,19 @@ remove = "git worktree remove ../{name}"
 [hierarchy]
 # Orchestrators by project (proposal 0015), being built in phases. Today: each
 # work item gets an owner orchestrator (status_list rows carry `owner`; the
-# orchestrator_list tool shows the tree), kept in the engine's state dir. Off
-# (the default): no owner on the rows and nothing is recorded.
+# orchestrator_list tool shows the tree), kept in the engine's state dir, and
+# the user or the main orchestrator can start project orchestrators
+# (orchestrator_create), each a session in its project folder. Off (the
+# default): no owner on the rows and nothing is recorded.
 # enabled = false
 # max_projects = 6
 # max_parts_per_project = 2
+# Where project folders live (MANDATE.md, BRIEF.md, PLAN.md, NOTES.md,
+# AGENTS.md): default the engine's state dir; a private notes repo works too.
+# projects_dir = "~/notes/lazyagent-projects"
+# One long-lived worker per project for small changes (a real project's in its
+# integration worktree, a pseudo project's in a worktree of its own).
+# project_worker = true
 ```
 
 ### Permission modes

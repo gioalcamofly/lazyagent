@@ -196,6 +196,12 @@ class HierarchyConfig:
     enabled: bool = False
     max_projects: int = 6
     max_parts_per_project: int = 2
+    # Where project folders live (MANDATE.md, BRIEF.md, ...); "" is the
+    # engine's state dir (``<state>/projects``).
+    projects_dir: str = ""
+    # orchestrator_create starts one long-lived worker per project for small
+    # changes.
+    project_worker: bool = True
 
 
 @dataclass
@@ -357,6 +363,10 @@ def _hierarchy_config(data: object) -> HierarchyConfig:
         value = data.get(name)
         if type(value) is int and value >= 0:
             setattr(config, name, value)
+    if isinstance(data.get("projects_dir"), str):
+        config.projects_dir = data["projects_dir"].strip()
+    if isinstance(data.get("project_worker"), bool):
+        config.project_worker = data["project_worker"]
     return config
 
 

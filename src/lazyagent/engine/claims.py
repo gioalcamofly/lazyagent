@@ -226,22 +226,42 @@ class _Wake:
 
 
 AGENT_PREFIX = "agent:"
+# A project (or part) orchestrator's holds (proposal 0015 H2): holder
+# ``orch:<id>``, holder_path its session's registry key (``__orch__:<id>``).
+ORCH_PREFIX = "orch:"
 
 
 def agent_holder(agent_id: str) -> str:
     return AGENT_PREFIX + agent_id
 
 
+def slot_holder(slot: tuple[str, str]) -> tuple[str, str]:
+    """``(holder, holder_path)`` of a caller that is not main: an agent
+    (``agent:<id>``, its worktree) or a project orchestrator's session
+    (``orch:<id>``, its registry key)."""
+    from lazyagent.engine.hierarchy import slot_orchestrator
+
+    project = slot_orchestrator(slot)
+    if project is not None:
+        return ORCH_PREFIX + project, slot[0]
+    return agent_holder(slot[1]), slot[0]
+
+
 def agent_slot(holder: str, path: str) -> tuple[str, str] | None:
-    """``(worktree, agent id)`` of an agent holder; None for the orchestrator."""
+    """``(worktree, agent id)`` of an agent holder, ``(session key, "")``
+    of a project orchestrator's; None for the orchestrator (main)."""
     if holder.startswith(AGENT_PREFIX) and path:
         return path, holder[len(AGENT_PREFIX):]
+    if holder.startswith(ORCH_PREFIX) and path:
+        return path, ""
     return None
 
 
 def holder_name(holder: str) -> str:
     if holder.startswith(AGENT_PREFIX):
         return "agent " + holder[len(AGENT_PREFIX):]
+    if holder.startswith(ORCH_PREFIX):
+        return "orchestrator " + holder[len(ORCH_PREFIX):]
     return holder
 
 

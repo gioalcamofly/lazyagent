@@ -327,6 +327,10 @@ class LazyAgent(App):
 
     async def _show_agent(self, key: str, agent_id: str, kind: str) -> None:
         """Mount the view of an agent the engine has just spawned."""
+        if key.startswith("__orch__:"):
+            # A project orchestrator (proposal 0015): the TUI shows only
+            # main's for now; the desktop's cards come first.
+            return
         session = await self.backend.session(key, agent_id)
         if session is None:
             return  # gone again before its tab could be shown
@@ -352,7 +356,7 @@ class LazyAgent(App):
         if panel is not None:
             await panel.cleanup_agent(data["agent_id"])
         self._publish_view()
-        if data.get("stopped"):
+        if data.get("stopped") or key.startswith("__orch__:"):
             return
         label = "Orchestrator" if key == ORCHESTRATOR_KEY else "Agent"
         self.notify(

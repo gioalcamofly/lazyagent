@@ -324,6 +324,13 @@ pub struct RestorableAgent {
     /// the CLI's default. Absent from older engines.
     #[serde(default)]
     pub model: Option<String>,
+    /// The project orchestrator it is (kind `orchestrator`) or works for
+    /// (role `project_worker`), with the hierarchy on; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orch_id: Option<String>,
+    /// `project_worker`: a project's long-lived worker; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -755,6 +762,81 @@ pub struct RowOwner {
     pub path: Vec<String>,
 }
 
+/// `orchestrator_create` (feature `hierarchy`, phase H2): a project
+/// orchestrator, its folder, session, worktree and worker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorCreated {
+    pub orchestrator: OrchestratorRecord,
+    pub folder: String,
+    pub session: OrchestratorSession,
+    /// The integration worktree (real project) or the worker's (pseudo).
+    pub worktree: Option<ProjectWorktree>,
+    /// The long-lived project worker; None when it has none.
+    pub worker: Option<ProjectWorker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_error: Option<String>,
+    /// Params accepted but not applied yet (`limits`, until H2b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignored: Option<Vec<String>>,
+}
+
+/// An orchestrator record: `OrchestratorNode` without counts and children.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorRecord {
+    pub id: String,
+    pub level: String,
+    pub parent: Option<String>,
+    pub title: String,
+    pub kind: String,
+    #[serde(default)]
+    pub epic: Option<String>,
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub created_by: String,
+    #[serde(default)]
+    pub created_at: f64,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_changes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_path: Option<String>,
+    pub r#ref: String,
+    pub path: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorSession {
+    /// Its registry key, `__orch__:<id>`.
+    pub key: String,
+    pub agent_id: String,
+    pub session_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectWorktree {
+    pub path: String,
+    pub branch: String,
+    /// `integration` · `worker`.
+    pub role: String,
+    pub created: bool,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectWorker {
+    pub worktree_path: String,
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
 /// `orchestrator_list` (feature `hierarchy`): the orchestrator tree.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrchestratorList {
@@ -795,6 +877,12 @@ pub struct OrchestratorNode {
     pub created_at: f64,
     /// `active` · `paused` · `retired`.
     pub state: String,
+    /// A real project's `commit` · `pr` mode at creation; absent when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_changes: Option<String>,
+    /// The worktree of the project's long-lived worker; absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_path: Option<String>,
     /// `orch:<id>`.
     pub r#ref: String,
     pub path: Vec<String>,

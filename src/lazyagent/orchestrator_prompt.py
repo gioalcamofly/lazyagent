@@ -304,11 +304,39 @@ def compose_orchestrator_prompt(config: Config, repo_root: str | Path) -> str:
     if template_section:
         parts.append(template_section)
 
+    hierarchy_section = _format_hierarchy_section(config)
+    if hierarchy_section:
+        parts.append(hierarchy_section)
+
     user_prompt = _load_user_prompt(config, repo_root)
     if user_prompt:
         parts.append(user_prompt)
 
     return "\n".join(parts)
+
+
+HIERARCHY_SECTION = """\
+## Project orchestrators
+
+`[hierarchy]` is on: you are the **main** orchestrator, and you can run a \
+project through an orchestrator of its own. `orchestrator_create(title, kind, \
+...)` (yours and the user's only; at most `max_projects`) starts one: a real \
+project (`kind="project"`: an epic and a base branch, with an integration \
+worktree on it) or a pseudo one (`kind="pseudo"`: "bugs", "misc"; PRs to the \
+default branch). It runs in its project folder with a long-lived worker for \
+small changes; `orchestrator_list` shows the tree and who owns each work item. \
+Pass a project's work to its orchestrator rather than spawning its workers \
+yourself. No orchestrator edits the repo, you included: workers make every \
+change.
+"""
+
+
+def _format_hierarchy_section(config: Config) -> str | None:
+    """The main orchestrator's part in the hierarchy, while it is on."""
+    hierarchy = getattr(config, "hierarchy", None)
+    if getattr(hierarchy, "enabled", False) is not True:
+        return None
+    return HIERARCHY_SECTION
 
 
 def _load_user_prompt(config: Config, repo_root: str | Path) -> str | None:

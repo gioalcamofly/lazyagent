@@ -665,9 +665,10 @@ def _agent(attr: str) -> Getter:
 
 
 def _is_orchestrator(c: ItemContext) -> bool:
-    from lazyagent.engine.registry import ORCHESTRATOR_KEY
+    """Main, or a project orchestrator's session (``__orch__:<id>``)."""
+    from lazyagent.engine.hierarchy import session_orch
 
-    return c.place.path == ORCHESTRATOR_KEY
+    return session_orch(c.place.path) is not None
 
 
 # ----------------------------------------------------------------------

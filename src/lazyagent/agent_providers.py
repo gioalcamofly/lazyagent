@@ -151,6 +151,9 @@ class AgentProvider:
     permission_mode_flag: str | None = None
     # Takes a model alias ([agents.models]); None: no model choice yet.
     model_flag: str | None = None
+    # Gives the session access to another directory (a project
+    # orchestrator, which runs in its folder, to the repo). None: not passed.
+    add_dir_flag: str | None = None
     # Reads what its prompt holds off the screen (agent_prompt.py). None: only
     # the keys the terminal saw say whether a draft is there.
     prompt_reader: Callable[[Any], str | None] | None = None
@@ -185,6 +188,7 @@ class AgentProvider:
         resume_conversation: str | None = None,
         permission_mode: str | None = None,
         model: str | None = None,
+        add_dirs: tuple[str, ...] = (),
     ) -> str:
         """Build the full shell command used to launch this provider.
 
@@ -237,6 +241,11 @@ class AgentProvider:
             parts.extend(["--settings", context.metadata["settings_path"]])
         if "mcp_config_path" in context.metadata:
             parts.extend(["--mcp-config", context.metadata["mcp_config_path"]])
+        if self.add_dir_flag:
+            # Last: Claude's --add-dir takes several values, so before the
+            # instruction it would swallow it.
+            for directory in add_dirs:
+                parts.extend([self.add_dir_flag, directory])
         inner_cmd = " ".join(shlex.quote(p) for p in parts)
         script = (
             f"{env_exports(context.env_overrides, base=env)}"
@@ -361,6 +370,7 @@ PROVIDERS = {
         session_name_flag="--name",
         permission_mode_flag="--permission-mode",
         model_flag="--model",
+        add_dir_flag="--add-dir",
         prompt_reader=read_claude_prompt,
     ),
     "codex": AgentProvider(

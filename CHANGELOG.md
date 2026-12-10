@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Project orchestrators (`[hierarchy] enabled`, off by default):
+  `orchestrator_create` (MCP and IPC; the user or the main orchestrator,
+  at most `max_projects`) starts an orchestrator of its own for a real
+  project (an epic and a base branch, with an integration worktree on it)
+  or a pseudo one ("bugs", "misc"). It runs in a project folder in the
+  state dir (`MANDATE.md` with the no-repo-edits rule and the owner's
+  `small_changes: commit | pr`, `BRIEF.md`, `PLAN.md`, `NOTES.md`,
+  `AGENTS.md`) with the repo as an extra directory, next to one
+  long-lived project worker for small changes. Its spawns and worktrees
+  are the project's, its workers' finished turns are held for it
+  (`orch:<id>`), its approvals reach Home, and `restart --restore` brings
+  it and its worker back
 - Desktop sidebar as cards when the orchestrator hierarchy is on and has a
   project: one card per orchestrator (main, then projects by recent
   activity), its parts as blocks inside their project's card, the

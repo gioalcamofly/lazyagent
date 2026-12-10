@@ -386,7 +386,12 @@ def _id(kind: Kind, rest: str) -> str:
 
 
 def _default_label(path: str, agent_id: str) -> str:
-    return "Orchestrator" if path == ORCHESTRATOR_KEY else f"Agent {agent_id}"
+    from lazyagent.engine.hierarchy import MAIN, session_orch
+
+    orch = session_orch(path)
+    if orch is None:
+        return f"Agent {agent_id}"
+    return "Orchestrator" if orch == MAIN else f"Orchestrator {orch}"
 
 
 def agent_items(snap: Snapshot) -> Iterable[Item]:
@@ -928,6 +933,10 @@ class ActionableQueue:
         # The live agents' labels, for the exit that may come next.
         self._labels = {}
         places = [Place(ORCHESTRATOR_KEY, None, self._agents(ORCHESTRATOR_KEY))]
+        # Project orchestrators' sessions (proposal 0015 H2): their
+        # approvals and questions reach the user like main's.
+        places += [Place(key, None, self._agents(key))
+                   for key in getattr(engine, "orchestrator_sessions", lambda: ())()]
         overlay = getattr(engine, "overlay", None)
         requests_hub = getattr(engine, "review_requests", None)
         me = requests_hub.viewer if requests_hub is not None else None
