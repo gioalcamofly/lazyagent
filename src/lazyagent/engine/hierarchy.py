@@ -30,6 +30,15 @@ skips main) when it escalates, waits past its level's window
 only on its own subtree (:func:`check_scope`), and spawns into a project's
 items take from its share of the caps (:func:`shares`).
 
+**Parts** (phase H6): a part orchestrator (level 2, ``<project>.<part>``)
+is a session under its project, created by the user, main or that project
+(engine/projects.py). It owns the worktrees it creates and spawns within its
+project's share; it creates no orchestrator and moves nothing; its briefs
+climb to its project after ``escalate_after_min.part``. With ``[hierarchy]
+part_mode = "subagent"`` (experimental) a part is only a record, a folder
+and a Claude subagent file in its project's folder: it has no session, so it
+is never alive and its project answers for it (:data:`SUBAGENT`).
+
 Persistence: ``state_dir/hierarchy/<repo-digest>.json`` (:func:`hierarchy_path`),
 written atomically on every change and read on first use. Nothing here
 touches the disk, the rows or the MCP surface while ``[hierarchy] enabled``
@@ -62,6 +71,10 @@ SESSION_PREFIX = "__orch__:"
 SMALL_CHANGES = ("commit", "pr")
 # The manifest role of a project's long-lived worker for small changes.
 PROJECT_WORKER = "project_worker"
+# A part's ``mode`` with ``[hierarchy] part_mode = "subagent"`` (phase H6,
+# experimental): no session of its own; it runs inside its project's.
+SUBAGENT = "subagent"
+PART_MODES = ("session", SUBAGENT)
 LEVELS = ("main", "project", "part")
 KINDS = ("project", "pseudo")
 STATES = ("active", "paused", "retired")
@@ -160,10 +173,13 @@ class Orchestrator:
     # max_parts_per_project (``max_concurrent_agents``,
     # ``max_spawns_per_day``, ``max_parts``); None: the config's.
     limits: dict[str, int] | None = None
+    # Phase H6: a part run as a subagent of its project's session
+    # (``SUBAGENT``); None: a session of its own.
+    mode: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        for name in ("small_changes", "worker_path", "limits"):
+        for name in ("small_changes", "worker_path", "limits", "mode"):
             if out[name] is None:
                 del out[name]
         return out
@@ -189,6 +205,7 @@ class Orchestrator:
                 worker_path=data.get("worker_path")
                 if isinstance(data.get("worker_path"), str) else None,
                 limits=_limits(data.get("limits")),
+                mode=SUBAGENT if data.get("mode") == SUBAGENT else None,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -384,6 +401,7 @@ class Hierarchy:
         created_by: str = USER,
         small_changes: str | None = None,
         limits: dict[str, int] | None = None,
+        mode: str | None = None,
     ) -> Orchestrator:
         """Add a project or a part (the store only: no session, no folder)."""
         self.load()
@@ -402,6 +420,7 @@ class Hierarchy:
             folder=folder, model=model, created_by=created_by, created_at=self.clock(),
             small_changes=small_changes if small_changes in SMALL_CHANGES else None,
             limits=_limits(limits),
+            mode=SUBAGENT if mode == SUBAGENT and level == "part" else None,
         )
         self.records[orch_id] = record
         self.save()
@@ -731,9 +750,10 @@ def _project_of(engine: Engine, key: str) -> str | None:
 
 
 def alive(engine: Engine, orch_id: str) -> bool:
-    """Whether ``orch_id``'s session runs (and it is active)."""
+    """Whether ``orch_id``'s session runs (and it is active). A subagent
+    part has no session: never alive, its project answers for it."""
     record = engine.hierarchy.get(orch_id)
-    if record is None or record.state != "active":
+    if record is None or record.state != "active" or record.mode == SUBAGENT:
         return False
     return engine.has_agent(session_key(record.id))
 
@@ -786,7 +806,7 @@ def check_scope(engine: Engine, orch_id: str, key: str | None, what: str) -> Non
     if not in_scope(engine, orch_id, key):
         raise ValueError(
             f"{key} is not in orch:{orch_id}'s scope (owned by orch:{owner_of(engine, key)}): "
-            "a project orchestrator acts only on its own items, worktrees and agents"
+            "a project or part orchestrator acts only on its own items, worktrees and agents"
         )
 
 

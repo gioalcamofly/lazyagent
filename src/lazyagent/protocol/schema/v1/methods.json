@@ -2511,13 +2511,14 @@
     "settings_set.result": {"$ref": "#/$defs/settings_get.result"},
     "orchestrator_create.params": {
       "type": "object",
-      "description": "Feature hierarchy (proposal 0015 H2): the user, or the main orchestrator's token; refused for any other token, with [hierarchy] enabled false, and past max_projects.",
+      "description": "Feature hierarchy (proposal 0015 H2, parts H6): a project by the user or the main orchestrator's token; a part (level part) by those or its project orchestrator's token; refused for any other token, with [hierarchy] enabled false, past max_projects and past the project's part limit.",
       "required": ["title"],
       "properties": {
         "title": {"type": "string"},
         "id": {"type": "string", "description": "A slug: lowercase letters, digits, '-' and '_'. Default: from the title."},
-        "level": {"enum": ["project"], "description": "Parts come in a later phase."},
-        "parent": {"type": "string", "description": "orch:main (the default)."},
+        "level": {"enum": ["project", "part"], "description": "Default project. part (H6): a part orchestrator under parent; it takes only title, id, scope, instruction and model (its project's kind and base apply). A project orchestrator's token may create parts under itself only; a part's token nothing."},
+        "parent": {"type": "string", "description": "A project: orch:main (the default). A part: its project's id (or orch:<id>); for a project orchestrator's token, itself by default."},
+        "scope": {"type": "string", "description": "A part's scope, one line, written in its MANDATE.md's owner's section."},
         "kind": {"enum": ["project", "pseudo"], "description": "Default: project when epic or base_branch is given, else pseudo."},
         "epic": {"type": "string"},
         "base_branch": {"type": "string", "description": "A real project's base branch; default: the id."},
@@ -2543,14 +2544,27 @@
         "orchestrator": {"type": "object", "description": "The record (orchestrator_node's fields without counts and children), with ref and path."},
         "folder": {"type": "string", "description": "The project folder, the session's working directory."},
         "session": {
+          "oneOf": [{"type": "null"}, {
+            "type": "object",
+            "required": ["key", "agent_id", "session_name"],
+            "properties": {
+              "key": {"type": "string", "description": "Its registry key: __orch__:<id> (list_agents, send_agent_input, stop_agent take it as worktree_path)."},
+              "agent_id": {"type": "string"},
+              "session_name": {"type": "string"},
+              "model": {"type": "string"}
+            }
+          }],
+          "description": "The orchestrator's session; null only for a part with [hierarchy] part_mode = \"subagent\" (H6, experimental)."
+        },
+        "subagent": {
           "type": "object",
-          "required": ["key", "agent_id", "session_name"],
+          "required": ["name", "path", "experimental"],
           "properties": {
-            "key": {"type": "string", "description": "Its registry key: __orch__:<id> (list_agents, send_agent_input, stop_agent take it as worktree_path)."},
-            "agent_id": {"type": "string"},
-            "session_name": {"type": "string"},
-            "model": {"type": "string"}
-          }
+            "name": {"type": "string"},
+            "path": {"type": "string", "description": "The Claude subagent file, in the project's folder (.claude/agents/<name>.md)."},
+            "experimental": {"const": true}
+          },
+          "description": "A part with part_mode = \"subagent\" (H6, experimental): it runs inside its project's session. Absent otherwise."
         },
         "worktree": {
           "oneOf": [{"type": "null"}, {
@@ -2633,6 +2647,7 @@
         "small_changes": {"enum": ["commit", "pr"], "description": "A real project's mode for small changes when it was created (H2; MANDATE.md is the truth afterwards). Absent when unset."},
         "worker_path": {"type": "string", "description": "The worktree of the project's long-lived worker (H2): the integration worktree of a real project, a dedicated one of a pseudo project. Absent when it has none."},
         "limits": {"type": "object", "description": "The project's own caps, lower than the config's (H2b): max_concurrent_agents, max_spawns_per_day, max_parts. Absent when none.", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "mode": {"const": "subagent", "description": "A part run as a subagent of its project's session (H6, [hierarchy] part_mode = \"subagent\", experimental): no session of its own. Absent for a session."},
         "ref": {"type": "string", "description": "orch:<id>."},
         "path": {"type": "array", "items": {"type": "string"}},
         "counts": {"$ref": "#/$defs/orchestrator_counts", "description": "The work items this orchestrator owns itself."},

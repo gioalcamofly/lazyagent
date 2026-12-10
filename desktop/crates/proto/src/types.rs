@@ -768,7 +768,11 @@ pub struct RowOwner {
 pub struct OrchestratorCreated {
     pub orchestrator: OrchestratorRecord,
     pub folder: String,
-    pub session: OrchestratorSession,
+    /// None only for a part run as a subagent (H6, experimental).
+    pub session: Option<OrchestratorSession>,
+    /// A part with `part_mode = "subagent"` (H6, experimental).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<PartSubagent>,
     /// The integration worktree (real project) or the worker's (pseudo).
     pub worktree: Option<ProjectWorktree>,
     /// The long-lived project worker; None when it has none.
@@ -805,8 +809,19 @@ pub struct OrchestratorRecord {
     pub small_changes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_path: Option<String>,
+    /// `subagent`: a part run inside its project's session (H6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub r#ref: String,
     pub path: Vec<String>,
+}
+
+/// A part's Claude subagent file in its project's folder (H6, experimental).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartSubagent {
+    pub name: String,
+    pub path: String,
+    pub experimental: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -894,6 +909,10 @@ pub struct OrchestratorNode {
     /// The worktree of the project's long-lived worker; absent when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_path: Option<String>,
+    /// `subagent`: a part run inside its project's session (H6,
+    /// experimental); absent for a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// `orch:<id>`.
     pub r#ref: String,
     pub path: Vec<String>,

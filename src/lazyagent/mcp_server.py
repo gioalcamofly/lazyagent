@@ -422,12 +422,24 @@ async def orchestrator_create(
     brief: str | None = None,
     model: str | None = None,
     worker_model: str | None = None,
+    level: str | None = None,
+    parent: str | None = None,
+    scope: str | None = None,
 ) -> dict:
     """Create a project orchestrator: a lazyagent session of its own that
     runs in a project folder (MANDATE.md, BRIEF.md, PLAN.md, NOTES.md,
     AGENTS.md) with the repo as an extra directory, and the project's
     long-lived worker for small changes. Only the user or the main
     orchestrator may call it; at most ``[hierarchy] max_projects`` (6).
+
+    With ``level="part"`` and ``parent`` (a project id): a **part
+    orchestrator** of that project (``<project>.<part>``), a session in a
+    folder under the project's, for a piece of work that owns worktrees and
+    waits on CI or review; it draws from the project's share and escalates
+    to it. The main orchestrator may create one in any project, a project
+    orchestrator only under itself, a part never; at most
+    ``[hierarchy] max_parts_per_project`` (2) per project. A part takes
+    only title, id, scope and model.
 
     When to use: the user asks for a project (an epic with its own base
     branch: ``kind="project"``) or a standing stream ("bugs", "misc":
@@ -449,6 +461,9 @@ async def orchestrator_create(
         brief: The project brief (goal, scope, acceptance) for BRIEF.md.
         model: The orchestrator's model alias (default: the CLI's).
         worker_model: The project worker's model alias.
+        level: "project" (default) or "part".
+        parent: A part's project id.
+        scope: A part's scope, one line (in its MANDATE.md).
 
     Returns:
         Object with ``orchestrator`` (the record), ``folder``, ``session``
@@ -456,10 +471,13 @@ async def orchestrator_create(
         or worker worktree) and ``worker`` (its worktree_path and agent_id;
         ``worker_error`` when it did not start).
     """
-    params: dict = {"title": title, "kind": kind}
+    params: dict = {"title": title}
+    if level != "part":
+        params["kind"] = kind
     for name, value in (("id", id), ("epic", epic), ("base_branch", base_branch),
                         ("small_changes", small_changes), ("to_default", to_default),
-                        ("brief", brief), ("model", model), ("worker_model", worker_model)):
+                        ("brief", brief), ("model", model), ("worker_model", worker_model),
+                        ("level", level), ("parent", parent), ("scope", scope)):
         if value is not None:
             params[name] = value
     return await _get_client().call("orchestrator_create", _add_caller(params))
