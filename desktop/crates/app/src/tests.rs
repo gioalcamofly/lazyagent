@@ -5843,3 +5843,5 @@ mod h3;
 
 // H4: "Move to…" and dragging a worktree onto a card (proposal 0015).
 mod h4;
+// H8: proposal 0015's closing polish in the desktop.
+mod h8;

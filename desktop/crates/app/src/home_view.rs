@@ -39,7 +39,7 @@ use crate::home::{self, LABEL_BALLS, LABEL_CHARS, Label, Line, Zone};
 use crate::store;
 use crate::theme::Theme;
 
-mod card;
+pub(crate) mod card;
 mod detail;
 mod pane;
 #[cfg(test)]

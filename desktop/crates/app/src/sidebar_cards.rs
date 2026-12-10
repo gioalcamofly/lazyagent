@@ -28,6 +28,8 @@ use crate::theme::Theme;
 
 /// The band on top of a project's card (points).
 pub const TOP_BAND: f32 = 3.0;
+/// A card header's line, with or without its action buttons (points).
+pub const HEADER_HEIGHT: f32 = 20.0;
 
 /// A selection key for an orchestrator other than main (main keeps the
 /// orchestrator key, so its terminal opens as before).
@@ -167,6 +169,12 @@ impl Card {
 /// Cards replace the list: the hierarchy is on and has a project.
 pub fn active(list: Option<&OrchestratorList>) -> bool {
     list.is_some_and(|l| l.enabled && l.root.as_ref().is_some_and(|r| !r.children.is_empty()))
+}
+
+/// The projects' stored colours (H8), for [`Theme::project_color`].
+pub fn project_colors(list: &OrchestratorList) -> crate::theme::ProjectColors {
+    let projects = list.root.iter().flat_map(|r| r.children.iter());
+    crate::theme::ProjectColors::new(projects.filter_map(|p| p.color.map(|c| (p.id.as_str(), c))))
 }
 
 /// Owner orchestrator per worktree path, from the rows' `owner` fact.
@@ -360,9 +368,17 @@ impl State {
                 serde_json::from_value::<OrchestratorList>(v)
                     .map_err(|e| lazyagent_proto::ClientError::Decode(e.to_string()))
             }) {
-                s.hierarchy = Some(list);
+                s.set_hierarchy(list);
             }
         });
+    }
+
+    /// A new `orchestrator_list`: the tree, the projects' colours, and the
+    /// agents of each orchestrator's session (its terminal).
+    pub fn set_hierarchy(&mut self, list: OrchestratorList) {
+        self.theme.projects = project_colors(&list);
+        self.store.set_orch_sessions(&list);
+        self.hierarchy = Some(list);
     }
 
     pub fn refresh_hierarchy(&mut self) {
@@ -420,14 +436,17 @@ impl State {
         true
     }
 
-    /// Enter or a click on a row: a worktree or main opens its terminal; a
-    /// project or a part shows its page.
+    /// Enter or a click on a row: a worktree or an orchestrator opens its
+    /// terminal (a project's or a part's under its page's header); a part
+    /// run as a subagent, which has none, shows its page.
     fn open_row(&mut self, key: Option<String>) {
         let Some(key) = key else { return };
         self.leave_home();
         self.selected = Some(key.clone());
-        let terminal = key == ORCHESTRATOR_KEY || !key.starts_with("orch:");
-        self.focus_request = Some(if terminal { Focus::Agent } else { Focus::Sidebar });
+        let subagent = orch_of_key(&key)
+            .and_then(|id| self.orch_node(id))
+            .is_some_and(|n| n.mode.as_deref() == Some("subagent"));
+        self.focus_request = Some(if subagent { Focus::Sidebar } else { Focus::Agent });
     }
 
     /// The orchestrator node of `id` in the last `orchestrator_list`.
@@ -571,10 +590,10 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
             .outer_margin(egui::Margin::symmetric(6, 0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                header(ui, s, t, card, selected, band, acts);
-                if (inside && focused) || hovered {
-                    actions(ui, card, acts);
-                }
+                // The actions sit in the header's own line (it keeps its
+                // height either way): showing them never moves the rows
+                // under the pointer, so a drag starts where it was aimed.
+                header(ui, s, t, card, selected, band, (inside && focused) || hovered, acts);
                 if !card.folded {
                     if card.level == "main" {
                         for a in &s.store.orchestrator {
@@ -644,6 +663,7 @@ fn row_frame<R>(
     resp
 }
 
+#[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut Ui,
     s: &State,
@@ -651,6 +671,7 @@ fn header(
     card: &Card,
     selected: Option<&str>,
     band: Option<Color32>,
+    show_actions: bool,
     acts: &mut Vec<Act>,
 ) {
     let key = card.key();
@@ -671,12 +692,17 @@ fn header(
         // The fold button and the counts first, right to left: the title
         // and its line truncate into what they leave.
         ui.horizontal(|ui| {
+            // One height with or without the action buttons.
+            ui.set_min_height(HEADER_HEIGHT);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (g, name) = if card.folded { ("▸", "unfold") } else { ("▾", "fold") };
                 let f = ui.add(egui::Button::new(RichText::new(g).color(t.muted)).frame(false).small());
                 f.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} {}", card.title)));
                 if f.on_hover_text(format!("{} (← →)", if card.folded { "Unfold" } else { "Fold" })).clicked() {
                     fold_clicked = true;
+                }
+                if show_actions {
+                    actions(ui, card, acts);
                 }
                 counts(ui, t, card.counts);
                 if card.level == "main" && card.counts == Counts::default() && s.store.orchestrator.is_empty() {
@@ -703,24 +729,19 @@ fn header(
     }
 }
 
-/// A card's actions, on hover or when the selection is inside it.
+/// A card's actions, on hover or when the selection is inside it: in its
+/// header's line, right to left before the counts (its ▾ folds).
 fn actions(ui: &mut Ui, card: &Card, acts: &mut Vec<Act>) {
-    ui.horizontal(|ui| {
-        ui.add_space(22.0);
-        ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
-        let talk = ui.small_button("Talk").on_hover_text("Open its terminal (Enter)");
-        if talk.clicked() {
-            acts.push(Act::Open(card.key()));
-        }
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(5.0, 0.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
         if card.level == "project"
-            && card.kind == "project"
             && ui.small_button("New part").on_hover_text("A part orchestrator in this project (⇧N)").clicked()
         {
             acts.push(Act::NewPart(card.id.clone()));
         }
-        let (label, fold) = if card.folded { ("Unfold", false) } else { ("Fold", true) };
-        if ui.small_button(label).on_hover_text("Fold to its header and counts (← →)").clicked() {
-            acts.push(Act::Fold(card.id.clone(), fold));
+        if ui.small_button("Talk").on_hover_text("Open its terminal (Enter)").clicked() {
+            acts.push(Act::Open(card.key()));
         }
     });
 }
@@ -802,46 +823,65 @@ fn wt_row(ui: &mut Ui, s: &State, t: &Theme, w: &WtLine, indent: f32, selected: 
 }
 
 /// The page of a project or a part (its header selected): what it is and
-/// its counts. Its terminal arrives with the orchestrator sessions (H2).
-pub fn orch_page(ui: &mut Ui, s: &mut State, id: &str) {
+/// its counts in one header, then its orchestrator's terminal (app.rs), as
+/// main's. True when that terminal follows; a part run as a subagent has
+/// no session: the page says where it runs instead.
+pub fn orch_page(ui: &mut Ui, s: &mut State, id: &str) -> bool {
     let t = s.theme;
     let Some(n) = s.orch_node(id).cloned() else {
         ui.centered_and_justified(|ui| ui.label(RichText::new("This orchestrator is gone").color(t.muted)));
-        return;
+        return false;
     };
-    ui.add_space(10.0);
+    let top = n.path.first().map(String::as_str).unwrap_or(&n.id).to_string();
+    let subagent = n.mode.as_deref() == Some("subagent");
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
-        let color = t.project_color(n.path.first().map(String::as_str).unwrap_or(&n.id));
-        icon(ui, if n.level == "part" { "▪" } else { "■" }, color, &n.level);
-        ui.label(RichText::new(&n.title).strong().size(15.0));
-        ui.label(RichText::new(format!("{} · {} · {}", n.level, n.kind, n.state)).color(t.muted));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if n.level == "project" && ui.button("New part…").on_hover_text("A part orchestrator (⇧N)").clicked() {
+                s.open_new_orch(Some(n.id.clone()));
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                icon(ui, if n.level == "part" { "▪" } else { "■" }, t.project_color(&top), &n.level);
+                ui.add(egui::Label::new(RichText::new(&n.title).strong().size(15.0)).truncate());
+                let mut facts = vec![n.level.clone(), n.kind.clone()];
+                if n.state != "active" {
+                    facts.push(n.state.clone());
+                }
+                if let Some(b) = &n.base_branch {
+                    facts.push(format!("base {b}"));
+                }
+                if let Some(m) = &n.model {
+                    facts.push(m.clone());
+                }
+                facts.push(format!("{} worktrees", n.total.worktrees));
+                facts.push(format!("{} running", n.total.running_agents));
+                if n.total.balls.you > 0 {
+                    facts.push(format!("{} for you", n.total.balls.you));
+                }
+                if n.total.open_briefs > 0 {
+                    facts.push(format!("{} open briefs", n.total.open_briefs));
+                }
+                let line = RichText::new(facts.join(" · ")).color(t.muted).small();
+                let line = ui.add(egui::Label::new(line).truncate());
+                if let Some(e) = &n.epic {
+                    line.on_hover_text(format!("Epic {e}"));
+                }
+            });
+        });
     });
-    ui.add_space(6.0);
-    egui::Grid::new(("orch-page", &n.id)).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-        let mut kv = |k: &str, v: String| {
-            ui.label(RichText::new(k).color(t.muted));
-            ui.label(v);
-            ui.end_row();
-        };
-        if let Some(e) = &n.epic {
-            kv("Epic", e.clone());
-        }
-        if let Some(b) = &n.base_branch {
-            kv("Base", b.clone());
-        }
-        if let Some(m) = &n.model {
-            kv("Model", m.clone());
-        }
-        kv("Worktrees", n.total.worktrees.to_string());
-        kv("Running agents", n.total.running_agents.to_string());
-        kv("Waiting for you", n.total.balls.you.to_string());
-        kv("Open briefs", n.total.open_briefs.to_string());
-    });
-    ui.add_space(10.0);
-    ui.label(
-        RichText::new("Its terminal shows here once project orchestrators run as sessions.").color(t.muted).small(),
-    );
-    if n.level == "project" && n.kind == "project" && ui.button("New part…").clicked() {
-        s.open_new_orch(Some(n.id.clone()));
+    if subagent {
+        let project = s.orch_node(&top).map(|p| p.title.clone()).unwrap_or(top.clone());
+        ui.add_space(20.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new("This part runs as a subagent: it has no session of its own.").color(t.muted));
+            ui.label(RichText::new(format!("It works inside {project}'s orchestrator session.")).small().color(t.muted));
+            ui.add_space(6.0);
+            if ui.button(format!("Open {project}'s terminal")).clicked() {
+                s.selected = Some(orch_key(&top));
+                s.focus_request = Some(Focus::Agent);
+            }
+        });
+        return false;
     }
+    true
 }

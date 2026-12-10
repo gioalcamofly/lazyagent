@@ -9,10 +9,23 @@ use lazyagent_proto::types::{Agent, ConfigView, GitStatus, PrInfo, SidebarState,
 /// The engine's key for the orchestrator (registry.py).
 pub const ORCHESTRATOR_KEY: &str = "__orchestrator__";
 
+/// The registry key of a project's or a part's orchestrator session
+/// (hierarchy.py `session_key`): `__orch__:<id>`.
+pub fn orch_session_key(id: &str) -> String {
+    format!("__orch__:{id}")
+}
+
+fn is_orch_session(path: &str) -> bool {
+    path.starts_with("__orch__:")
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Store {
     pub worktrees: Vec<Worktree>,
     pub orchestrator: Vec<Agent>,
+    /// The project and part orchestrators' sessions (`__orch__:<id>`) and
+    /// their agents, from `orchestrator_list`, kept by the agent events.
+    pub orch_sessions: BTreeMap<String, Vec<Agent>>,
     pub pr_info: BTreeMap<String, Option<PrInfo>>,
     pub git: BTreeMap<String, GitStatus>,
     pub config: Option<ConfigView>,
@@ -25,6 +38,7 @@ impl Store {
     pub fn seed(&mut self, state: SidebarState) {
         self.worktrees = state.worktrees;
         self.orchestrator = state.orchestrator.agents;
+        self.orch_sessions.clear();
         self.pr_info = state.pr_info;
         self.git = state.git_statuses;
         self.cursor = state.cursor;
@@ -35,10 +49,13 @@ impl Store {
         self.worktrees.iter().find(|w| w.path == path)
     }
 
-    /// The agents of a worktree, or of the orchestrator.
+    /// The agents of a worktree, or of an orchestrator.
     pub fn agents(&self, path: &str) -> &[Agent] {
         if path == ORCHESTRATOR_KEY {
             return &self.orchestrator;
+        }
+        if is_orch_session(path) {
+            return self.orch_sessions.get(path).map(Vec::as_slice).unwrap_or(&[]);
         }
         self.worktree(path).map(|w| w.agents.as_slice()).unwrap_or(&[])
     }
@@ -47,11 +64,34 @@ impl Store {
         if path == ORCHESTRATOR_KEY {
             return Some(&mut self.orchestrator);
         }
+        if is_orch_session(path) {
+            return Some(self.orch_sessions.entry(path.to_string()).or_default());
+        }
         self.worktrees.iter_mut().find(|w| w.path == path).map(|w| &mut w.agents)
     }
 
     pub fn agent(&self, path: &str, agent_id: &str) -> Option<&Agent> {
         self.agents(path).iter().find(|a| a.agent_id == agent_id)
+    }
+
+    /// Every project's and part's session as `orchestrator_list` lists it.
+    pub fn set_orch_sessions(&mut self, list: &lazyagent_proto::types::OrchestratorList) {
+        fn walk(n: &lazyagent_proto::types::OrchestratorNode, out: &mut BTreeMap<String, Vec<Agent>>) {
+            if n.level != "main" && n.mode.is_none() {
+                out.insert(orch_session_key(&n.id), n.agents.clone());
+            }
+            for c in &n.children {
+                walk(c, out);
+            }
+        }
+        let mut sessions = BTreeMap::new();
+        if let Some(root) = &list.root {
+            walk(root, &mut sessions);
+        }
+        if sessions != self.orch_sessions {
+            self.orch_sessions = sessions;
+            self.version += 1;
+        }
     }
 
     pub fn agent_count(&self) -> usize {

@@ -124,6 +124,24 @@ fn strip() -> Vec<lazyagent_proto::types::OrchestratorLine> {
     .unwrap()
 }
 
+/// The tree behind the dataset: billing (with its part), bugs and
+/// onboarding, each with the colour the engine stored (H8: distinct, where
+/// their hashed hues were three yellows).
+fn tree() -> serde_json::Value {
+    use super::h3::node;
+    let api = node("billing.api", "part", Some("billing"), "Billing API", "pseudo", vec![]);
+    let mut projects = vec![
+        node("billing", "project", Some("main"), "Billing rework", "project", vec![api]),
+        node("bugs", "project", Some("main"), "Bugs", "pseudo", vec![]),
+        node("onboarding", "project", Some("main"), "Onboarding", "pseudo", vec![]),
+    ];
+    for (i, p) in projects.iter_mut().enumerate() {
+        p["color"] = json!(i);
+    }
+    json!({"enabled": true, "limits": {"max_projects": 6, "max_parts_per_project": 2},
+           "root": node("main", "main", None, "Main", "pseudo", projects)})
+}
+
 fn home(width: f32, height: f32, gpu: bool) -> (Harness<'static, App>, mpsc::Sender<Msg>) {
     let (app, tx) = engine_home(&caps());
     let builder = Harness::builder().with_size([width, height]);
@@ -137,6 +155,7 @@ fn home(width: f32, height: f32, gpu: bool) -> (Harness<'static, App>, mpsc::Sen
     });
     dataset(&tx);
     h.state_mut().state.orchestrators = strip();
+    h.state_mut().state.set_hierarchy(serde_json::from_value(tree()).unwrap());
     h.run_steps(3);
     h.state_mut().state.home.cut(crate::app::unix_now());
     h.state_mut().state.home.parked_open = true;
@@ -146,6 +165,25 @@ fn home(width: f32, height: f32, gpu: bool) -> (Harness<'static, App>, mpsc::Sen
 
 fn names(h: &Harness<'static, App>, zone: Zone) -> Vec<String> {
     h.state().state.home.shown_in(zone).iter().map(|l| l.name.clone()).collect()
+}
+
+#[test]
+fn every_project_has_its_own_colour_in_the_band_and_the_strip() {
+    use crate::theme::{PROJECT_PALETTE_DARK, PROJECT_PALETTE_LIGHT};
+    let (mut h, _tx) = home(1100.0, 1000.0, false);
+    let t = h.state().state.theme;
+    let colours: Vec<_> = ["billing", "bugs", "onboarding"].iter().map(|id| t.project_color(id)).collect();
+    assert_eq!(colours, PROJECT_PALETTE_DARK[..3]);
+    // The band of a card owned by a part is its project's.
+    let red = h.state().state.home.get("repo:refund-api").cloned().unwrap();
+    assert_eq!(crate::home_view::card::band_color(&t, &red), PROJECT_PALETTE_DARK[0]);
+    // Light keeps the assignment with its own shades.
+    let ctx = h.ctx.clone();
+    h.state_mut().state.toggle_theme(&ctx);
+    let t = h.state().state.theme;
+    assert_eq!(t.project_color("onboarding"), PROJECT_PALETTE_LIGHT[2]);
+    // An id the engine gave no colour (a feeder's project): the hashed hue.
+    assert!(!PROJECT_PALETTE_LIGHT.contains(&t.project_color("atlas")));
 }
 
 #[test]

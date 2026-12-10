@@ -182,7 +182,7 @@ fn age_of(c: &LineCtx, l: &Line, shown: Zone) -> String {
 /// The band's colour: the line's project (with the hierarchy, its owner's
 /// top-level project, the sidebar card's colour; else a feeder's), else
 /// neutral.
-pub(super) fn band_color(t: &Theme, l: &Line) -> Color32 {
+pub(crate) fn band_color(t: &Theme, l: &Line) -> Color32 {
     home::group_of(l).map(|g| t.project_color(g.id())).unwrap_or(t.border)
 }
 
