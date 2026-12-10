@@ -2117,7 +2117,9 @@ impl App {
                     ui.add_space(body.height() / 2.0 - 40.0);
                     ui.label(RichText::new("Its session is not running").color(t.muted));
                     ui.label(
-                        RichText::new("It comes back with “Restore agents” after an engine restart.").small().color(t.muted),
+                        RichText::new("It comes back with “Restore agents” after an engine restart.")
+                            .small()
+                            .color(t.muted),
                     );
                 });
                 if self.state.focus_request == Some(Focus::Agent) {

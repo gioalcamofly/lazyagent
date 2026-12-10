@@ -443,9 +443,8 @@ impl State {
         let Some(key) = key else { return };
         self.leave_home();
         self.selected = Some(key.clone());
-        let subagent = orch_of_key(&key)
-            .and_then(|id| self.orch_node(id))
-            .is_some_and(|n| n.mode.as_deref() == Some("subagent"));
+        let subagent =
+            orch_of_key(&key).and_then(|id| self.orch_node(id)).is_some_and(|n| n.mode.as_deref() == Some("subagent"));
         self.focus_request = Some(if subagent { Focus::Sidebar } else { Focus::Agent });
     }
 
@@ -874,7 +873,9 @@ pub fn orch_page(ui: &mut Ui, s: &mut State, id: &str) -> bool {
         ui.add_space(20.0);
         ui.vertical_centered(|ui| {
             ui.label(RichText::new("This part runs as a subagent: it has no session of its own.").color(t.muted));
-            ui.label(RichText::new(format!("It works inside {project}'s orchestrator session.")).small().color(t.muted));
+            ui.label(
+                RichText::new(format!("It works inside {project}'s orchestrator session.")).small().color(t.muted),
+            );
             ui.add_space(6.0);
             if ui.button(format!("Open {project}'s terminal")).clicked() {
                 s.selected = Some(orch_key(&top));
