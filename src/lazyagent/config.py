@@ -202,6 +202,22 @@ class HierarchyConfig:
     # orchestrator_create starts one long-lived worker per project for small
     # changes.
     project_worker: bool = True
+    # Escalation (phase H2b): a project's escalation climbs to main (false:
+    # straight to the user); how long a project (part) orchestrator holds a
+    # routed brief before it climbs one hop on its own (main's window stays
+    # [orchestrator] escalate_after_min).
+    escalate_via_main: bool = True
+    escalate_after_min: dict[str, int] = field(
+        default_factory=lambda: {"project": 10, "part": 5}
+    )
+    # [hierarchy.shares]: each project's share of the spawn caps (agent
+    # tokens only, as the global caps; those still bind). A project's
+    # orchestrator_create ``limits`` can only lower them.
+    share_max_concurrent_agents: int = 6
+    share_max_spawns_per_day: int = 15
+    # [hierarchy.mandate.project] away_allow: shortens, for project
+    # orchestrators, what [orchestrator] away_allow leaves (None: the same).
+    project_away_allow: list[str] | None = None
 
 
 @dataclass
@@ -367,6 +383,27 @@ def _hierarchy_config(data: object) -> HierarchyConfig:
         config.projects_dir = data["projects_dir"].strip()
     if isinstance(data.get("project_worker"), bool):
         config.project_worker = data["project_worker"]
+    if isinstance(data.get("escalate_via_main"), bool):
+        config.escalate_via_main = data["escalate_via_main"]
+    windows = data.get("escalate_after_min")
+    if isinstance(windows, dict):
+        for level in ("project", "part"):
+            value = windows.get(level)
+            if type(value) is int and value > 0:
+                config.escalate_after_min[level] = value
+    shares = data.get("shares")
+    if isinstance(shares, dict):
+        for name in ("max_concurrent_agents", "max_spawns_per_day"):
+            value = shares.get(name)
+            if type(value) is int and value >= 0:
+                setattr(config, f"share_{name}", value)
+    mandate = data.get("mandate")
+    project = mandate.get("project") if isinstance(mandate, dict) else None
+    allow = project.get("away_allow") if isinstance(project, dict) else None
+    if isinstance(allow, list):
+        from lazyagent.engine.orchestrator import AWAY_ACTIONS
+
+        config.project_away_allow = [a for a in allow if a in AWAY_ACTIONS]
     return config
 
 

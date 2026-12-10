@@ -664,7 +664,9 @@ async def decision_answer(decision_id: str, choice: str, reason: str, comment: s
 async def decision_escalate(decision_id: str, note: str, suggestion: str | None = None) -> dict:
     """Hand a brief you hold to the user (orchestrator only): it goes to
     their inbox by class (Now, Round or To sit down with), with your
-    suggestion preselected ("orchestrator suggests B").
+    suggestion preselected ("orchestrator suggests B"). A project
+    orchestrator's goes one hop up instead: to main (with your note and
+    suggestion), which answers or escalates it to the user.
 
     When to use: it is outside your mandate (the user is present and it is
     not a small reversible thing; ``reversible: no``), you are unsure, or

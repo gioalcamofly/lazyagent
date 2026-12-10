@@ -97,6 +97,9 @@ def render_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
     """MANDATE.md: the rendered rules, then ``owner`` (the owner's section,
     its heading included)."""
     caps = engine.config.orchestrator
+    share = hierarchy_mod.shares(engine, record.id)
+    escalation = "main" if engine.config.hierarchy.escalate_via_main else "the user"
+    window = engine.config.hierarchy.escalate_after_min.get("project", 10)
     repo = engine.repo_root
     if record.kind == "project":
         what = (f"real project: epic {record.epic or '(none)'}, base branch "
@@ -126,11 +129,22 @@ def render_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
         "reopening a PR.",
         "- Merging a task PR into the project's base branch: propose it to the owner; "
         "never alone.",
-        f"- Spawns: within the engine's caps ([orchestrator] max_concurrent_agents = "
-        f"{caps.max_concurrent_agents}, max_spawns_per_day = {caps.max_spawns_per_day}, "
-        "shared with every orchestrator). Pick each worker's model (`model`, clamped to "
+        f"- Spawns: this project's share, at most {share['max_concurrent_agents']} agents "
+        f"at once in its worktrees and {share['max_spawns_per_day']} spawns a day (the "
+        "project worker counts as one), within the engine's caps ([orchestrator] "
+        f"max_concurrent_agents = {caps.max_concurrent_agents}, max_spawns_per_day = "
+        f"{caps.max_spawns_per_day}, shared with every orchestrator). A spawn past a cap "
+        "is refused and says which. Pick each worker's model (`model`, clamped to "
         "the ceiling): the lowest tier for mechanical work, the middle for normal tasks, "
         "the ceiling for design-heavy or cross-cutting ones.",
+        "- Scope: you act only on this project's items, worktrees and agents (the engine "
+        "refuses the others). You never remove a worktree: a worker removes its own.",
+        "- Briefs and questions of your workers come to you first. Answer one "
+        "(`decision_answer`, with a reason) only within this mandate and the engine's "
+        "rules: never a `reversible: no` one, only reversible or partly reversible ones "
+        "while the user is away, only quick reversible ones while present. Anything else: "
+        f"`decision_escalate` (it goes to {escalation}). One you leave longer than "
+        f"{window} min climbs on its own.",
         "- Small changes go to the project worker, never to a fresh spawn; spawn a "
         "separate worker for large tasks, tasks that run in parallel with the worker's, "
         "and changes that need their own branch (a task PR into the base branch, a "
@@ -138,7 +152,8 @@ def render_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
         "- `small_changes` (below) is the owner's choice: you never switch it and never "
         "override it on your own. A per-task override needs the owner's word; write it, "
         "and who asked, on the task's line in PLAN.md.",
-        "- Orchestrators: you create none in this phase.",
+        "- Orchestrators: you create none (parts come in a later phase).",
+        "- You never merge, publish or delete: propose it to the owner.",
         "",
     ]
     return "\n".join(lines) + "\n" + owner.rstrip() + "\n"
@@ -274,8 +289,10 @@ def project_prompt(engine: Engine, record: Orchestrator) -> str:
         "their finished turns are held for you.\n"
         "- Use lazyagent's MCP tools (status_list, orchestrator_list, create_worktree, "
         "spawn_agent with `model`, send_agent_input, orchestrator_hold / "
-        "orchestrator_release). Briefs from your workers still reach the main "
-        "orchestrator or the user in this phase; answer the user in your terminal.\n"
+        "orchestrator_release, decision_answer / decision_escalate). Briefs and "
+        "questions of your workers come to you first: answer within MANDATE.md, else "
+        "escalate (one hop: main, then the user). You act only on this project's "
+        "items, worktrees and agents; answer the user in your terminal.\n"
         + worker
     )
 
@@ -342,8 +359,47 @@ def _text(params: dict, name: str, limit: int, default: str = "") -> str:
 
 # The desktop create dialog's names for the same params.
 ALIASES = {"from": "base_from", "default_branch_changes": "to_default"}
-# Accepted, not applied yet: the project's shares of the caps come with H2b.
-LATER = ("limits",)
+LIMIT_ALIASES = {"parts": "max_parts", "agents": "max_concurrent_agents",
+                 "spawns_per_day": "max_spawns_per_day"}
+
+
+def check_limits(engine: Engine, limits: Any) -> dict[str, int] | None:
+    """orchestrator_create's ``limits``: the project's own caps, each a
+    non-negative int no higher than the config's (``[hierarchy.shares]``,
+    ``max_parts_per_project``): a project's limits only lower them. A value
+    equal to the config's is not kept (the project follows the config).
+    The desktop dialog's names (``parts``, ``agents``, ``spawns_per_day``)
+    are accepted."""
+    if limits is None:
+        return None
+    if not isinstance(limits, dict):
+        raise ValueError("limits must be an object")
+    config = engine.config.hierarchy
+    ceilings = {
+        "max_concurrent_agents": (config.share_max_concurrent_agents,
+                                  "[hierarchy.shares] max_concurrent_agents"),
+        "max_spawns_per_day": (config.share_max_spawns_per_day,
+                               "[hierarchy.shares] max_spawns_per_day"),
+        "max_parts": (config.max_parts_per_project, "[hierarchy] max_parts_per_project"),
+    }
+    out: dict[str, int] = {}
+    for given, value in limits.items():
+        name = LIMIT_ALIASES.get(given, given)
+        if name in out:
+            raise ValueError(f"limits: {given} and {name} are the same limit: give one")
+        if name not in ceilings:
+            raise ValueError(f"limits: unknown {name!r} (one of {', '.join(ceilings)})")
+        if type(value) is not int or value < 0:
+            raise ValueError(f"limits.{given} must be a non-negative integer")
+        ceiling, where = ceilings[name]
+        if ceiling and value > ceiling:
+            raise ValueError(f"limits.{given} = {value} is over {where} = {ceiling}: a "
+                             "project's limits only lower the config's")
+        if ceiling and value == ceiling:
+            # The config's own value: the project follows the config.
+            continue
+        out[name] = value
+    return out or None
 
 
 def check_params(engine: Engine, params: dict) -> dict[str, Any]:
@@ -357,9 +413,7 @@ def check_params(engine: Engine, params: dict) -> dict[str, Any]:
     integration = params.get("integration_worktree", True)
     if not isinstance(integration, bool):
         raise ValueError("integration_worktree must be a boolean")
-    limits = params.get("limits")
-    if limits is not None and not isinstance(limits, dict):
-        raise ValueError("limits must be an object")
+    limits = check_limits(engine, params.get("limits"))
     level = params.get("level", "project")
     if level == "part":
         raise ValueError("Part orchestrators come in a later phase: create a project")
@@ -418,7 +472,7 @@ def check_params(engine: Engine, params: dict) -> dict[str, Any]:
         "worker_model": params.get("worker_model"),
         "project_worker": worker,
         "integration_worktree": integration if kind == "project" else False,
-        "ignored": [name for name in LATER if params.get(name)],
+        "limits": limits,
     }
 
 
@@ -458,7 +512,7 @@ async def create(engine: Engine, params: dict, *, by: str,
     record = hierarchy.create(
         p["id"], level="project", title=p["title"], kind=p["kind"], epic=p["epic"],
         base_branch=p["base_branch"], folder=str(folder), model=p["model"],
-        created_by=by, small_changes=p["small_changes"],
+        created_by=by, small_changes=p["small_changes"], limits=p["limits"],
     )
     worktree: dict[str, Any] | None = None
     try:
@@ -500,9 +554,6 @@ async def create(engine: Engine, params: dict, *, by: str,
         "worktree": worktree,
         "worker": None,
     }
-    if p["ignored"]:
-        # Accepted for the create dialog; applied from phase H2b.
-        result["ignored"] = p["ignored"]
     if p["project_worker"] and worktree is not None:
         try:
             result["worker"] = await start_worker(engine, record, p["worker_model"], caps=caps)
@@ -521,7 +572,7 @@ async def start_worker(engine: Engine, record: Orchestrator, model: str | None =
     path = record.worker_path
     if not path or engine.worktree(path) is None:
         raise ValueError(f"project {record.id!r} has no worker worktree")
-    reserved = caps.reserve(engine) if caps is not None else None
+    reserved = caps.reserve(engine, record.id) if caps is not None else None
     try:
         info = await engine.spawn_agent(
             path, worker_instruction(record), label="Project worker",
@@ -533,7 +584,7 @@ async def start_worker(engine: Engine, record: Orchestrator, model: str | None =
             caps.release(reserved)
         raise
     if caps is not None:
-        caps.done()
+        caps.done(reserved)
     engine.hold_for_project(path, info.agent_id, record.id)
     return {"worktree_path": path, "agent_id": info.agent_id,
             **({"model": info.model} if info.model else {})}

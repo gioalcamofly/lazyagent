@@ -21,6 +21,15 @@ max_projects``, ``max_parts_per_project``); :meth:`Hierarchy.move` changes
 the store only and logs the move (re-routing briefs and ending holds come
 with ``hierarchy_move`` in a later phase).
 
+**Routing, scope and shares** (phase H2b; the engine's side, below): a
+worker's brief or question goes to the nearest running orchestrator on its
+item's owner chain (:func:`responders`), and climbs one hop at a time
+(:func:`next_hop`: project → main → the user; ``escalate_via_main`` false
+skips main) when it escalates, waits past its level's window
+(:func:`window_s`) or its holder is gone. A project orchestrator's calls act
+only on its own subtree (:func:`check_scope`), and spawns into a project's
+items take from its share of the caps (:func:`shares`).
+
 Persistence: ``state_dir/hierarchy/<repo-digest>.json`` (:func:`hierarchy_path`),
 written atomically on every change and read on first use. Nothing here
 touches the disk, the rows or the MCP surface while ``[hierarchy] enabled``
@@ -147,10 +156,14 @@ class Orchestrator:
     # Left out of the record while unset, so H1 records read the same.
     small_changes: str | None = None
     worker_path: str | None = None
+    # Phase H2b: the project's own caps, lower than [hierarchy.shares] and
+    # max_parts_per_project (``max_concurrent_agents``,
+    # ``max_spawns_per_day``, ``max_parts``); None: the config's.
+    limits: dict[str, int] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        for name in ("small_changes", "worker_path"):
+        for name in ("small_changes", "worker_path", "limits"):
             if out[name] is None:
                 del out[name]
         return out
@@ -175,6 +188,7 @@ class Orchestrator:
                 if data.get("small_changes") in SMALL_CHANGES else None,
                 worker_path=data.get("worker_path")
                 if isinstance(data.get("worker_path"), str) else None,
+                limits=_limits(data.get("limits")),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -185,6 +199,18 @@ class Orchestrator:
     @property
     def active(self) -> bool:
         return self.state != "retired"
+
+
+LIMIT_NAMES = ("max_concurrent_agents", "max_spawns_per_day", "max_parts")
+
+
+def _limits(value: object) -> dict[str, int] | None:
+    """A record's ``limits``, keeping the known non-negative ints."""
+    if not isinstance(value, dict):
+        return None
+    out = {k: v for k, v in value.items()
+           if k in LIMIT_NAMES and type(v) is int and v >= 0}
+    return out or None
 
 
 def _main() -> Orchestrator:
@@ -334,10 +360,11 @@ class Hierarchy:
         elif level == "part":
             if record.level != "project":
                 raise HierarchyError("a part goes under a project")
-            if len(self.children(record.id, level="part")) >= self.max_parts_per_project:
+            cap = self.max_parts(record.id)
+            if len(self.children(record.id, level="part")) >= cap:
                 raise LimitError(
-                    f"project {record.id!r} has {self.max_parts_per_project} parts already "
-                    "([hierarchy] max_parts_per_project)"
+                    f"project {record.id!r} has {cap} parts already "
+                    f"({self._parts_source(record.id)})"
                 )
         else:
             raise HierarchyError(f"level must be project or part, not {level!r}")
@@ -356,6 +383,7 @@ class Hierarchy:
         model: str | None = None,
         created_by: str = USER,
         small_changes: str | None = None,
+        limits: dict[str, int] | None = None,
     ) -> Orchestrator:
         """Add a project or a part (the store only: no session, no folder)."""
         self.load()
@@ -373,6 +401,7 @@ class Hierarchy:
             kind=kind, epic=epic, base_branch=base_branch if kind == "project" else None,
             folder=folder, model=model, created_by=created_by, created_at=self.clock(),
             small_changes=small_changes if small_changes in SMALL_CHANGES else None,
+            limits=_limits(limits),
         )
         self.records[orch_id] = record
         self.save()
@@ -408,6 +437,28 @@ class Hierarchy:
         self.owners[key] = {"owner": parse_ref(orch_id) or orch_id, "by": by,
                             "at": self.clock(), "how": "created"}
         self.save()
+
+    def max_parts(self, project_id: str) -> int:
+        """The project's part limit: its own ``limits.max_parts`` when lower
+        than ``[hierarchy] max_parts_per_project``."""
+        record = self.records.get(project_id)
+        own = (record.limits or {}).get("max_parts") if record is not None else None
+        return min(own, self.max_parts_per_project) if own is not None \
+            else self.max_parts_per_project
+
+    def _parts_source(self, project_id: str) -> str:
+        record = self.records.get(project_id)
+        if record is not None and (record.limits or {}).get("max_parts") is not None \
+                and record.limits["max_parts"] < self.max_parts_per_project:
+            return "its limits.max_parts"
+        return "[hierarchy] max_parts_per_project"
+
+    def project_of(self, orch_id: str) -> str | None:
+        """The project ``orch_id`` is, or is a part of; None for main."""
+        for record in self.ancestors(orch_id):
+            if record.level == "project":
+                return record.id
+        return None
 
     def ancestors(self, orch_id: str) -> list[Orchestrator]:
         """``orch_id`` and its parents up to main, nearest first."""
@@ -552,9 +603,9 @@ class Hierarchy:
         if dest.level != "project":
             return False, "a part moves only to a project"
         if dest.id != record.parent and \
-                len(self.children(dest.id, level="part")) >= self.max_parts_per_project:
-            return False, (f"project {dest.id!r} has {self.max_parts_per_project} parts "
-                           "already ([hierarchy] max_parts_per_project)")
+                len(self.children(dest.id, level="part")) >= self.max_parts(dest.id):
+            return False, (f"project {dest.id!r} has {self.max_parts(dest.id)} parts "
+                           f"already ({self._parts_source(dest.id)})")
         return True, "part"
 
     def move(self, by: str, what: str, to: str, project_id: str | None = None,
@@ -614,35 +665,59 @@ def caller_orchestrator(engine: Engine, slot: tuple[str, str] | None) -> str:
 
 def slot_orchestrator(slot: tuple[str, str] | None) -> str | None:
     """The project (or part) orchestrator whose session is ``slot``; None
-    for main, an agent or no slot. Its calls act as an agent's (a project
-    agent's) in phase H2a; scope checks per level come with H2b."""
+    for main, an agent or no slot. Its token's role is ``agent``; the
+    methods it may call as an orchestrator check its scope (its subtree)
+    and its mandate per level (phase H2b, engine/methods.py)."""
     oid = session_orch(slot[0] if slot is not None else None)
     return oid if oid not in (None, MAIN) else None
+
+
+def creation_owner(engine: Engine, role: str, slot: tuple[str, str] | None) -> str:
+    """Who would own an item created now by ``role`` / ``slot``: an
+    orchestrator → itself; an agent → the owner of that agent's own work
+    item; the user → main."""
+    project = slot_orchestrator(slot)
+    if role == "orchestrator" or project is not None:
+        return project or caller_orchestrator(engine, slot)
+    if role == "agent" and slot is not None:
+        parent_key = engine.status.key_of(slot[0])
+        if parent_key is not None:
+            return engine.hierarchy.owner_id(parent_key, _project_of(engine, parent_key))
+    return MAIN
 
 
 def record_creation(engine: Engine, key: str | None, role: str,
                     slot: tuple[str, str] | None) -> None:
     """Default ``key``'s owner from who created its worktree or spawned its
-    first agent: an orchestrator → itself; an agent → the owner of that
-    agent's own work item; the user → main. Nothing while disabled."""
+    first agent (:func:`creation_owner`). Nothing while disabled."""
     if key is None or not enabled(engine):
         return
     from lazyagent.engine.overlay import actor_of
 
-    hierarchy = engine.hierarchy
     project = slot_orchestrator(slot)
-    if role == "orchestrator" or project is not None:
-        owner = project or caller_orchestrator(engine, slot)
-    elif role == "agent" and slot is not None:
-        parent_key = engine.status.key_of(slot[0])
-        owner = hierarchy.owner_id(parent_key, _project_of(engine, parent_key)) \
-            if parent_key is not None else MAIN
-    else:
-        owner = MAIN
+    owner = creation_owner(engine, role, slot)
     by = ref(project) if project is not None else \
         actor_of(role, slot[1] if slot is not None else "")
-    hierarchy.default_owner(key, owner, by)
+    engine.hierarchy.default_owner(key, owner, by)
     engine.status.mark_dirty()
+
+
+def owner_of(engine: Engine, key: str) -> str:
+    """``key``'s owner (the feeder's project counted)."""
+    return engine.hierarchy.owner_id(key, _project_of(engine, key))
+
+
+def prospective_owner(engine: Engine, key: str | None, role: str,
+                      slot: tuple[str, str] | None) -> str:
+    """``key``'s owner, or the one a creation by ``role`` / ``slot`` would
+    record for it (no owner stored yet)."""
+    if key is None:
+        return creation_owner(engine, role, slot)
+    if key in engine.hierarchy.owners:
+        return owner_of(engine, key)
+    if _project_of(engine, key):
+        return owner_of(engine, key)
+    return creation_owner(engine, role, slot)
 
 
 def _project_of(engine: Engine, key: str) -> str | None:
@@ -650,6 +725,96 @@ def _project_of(engine: Engine, key: str) -> str | None:
     facts = engine.status.facts(key)
     project = (facts.feeder or {}).get("project") if facts is not None else None
     return project.get("id") if isinstance(project, dict) else None
+
+
+# --- Routing, scope and shares (phase H2b) ---
+
+
+def alive(engine: Engine, orch_id: str) -> bool:
+    """Whether ``orch_id``'s session runs (and it is active)."""
+    record = engine.hierarchy.get(orch_id)
+    if record is None or record.state != "active":
+        return False
+    return engine.has_agent(session_key(record.id))
+
+
+def responders(engine: Engine, key: str) -> list[str]:
+    """The alive orchestrators on ``key``'s owner chain, nearest first."""
+    return [oid for oid in engine.hierarchy.chain(key, _project_of(engine, key))
+            if alive(engine, oid)]
+
+
+def next_hop(engine: Engine, orch_id: str) -> str | None:
+    """Where a brief ``orch_id`` holds climbs: its nearest alive ancestor;
+    None is the user (main's escalation, or a project's with ``[hierarchy]
+    escalate_via_main`` false)."""
+    via_main = engine.config.hierarchy.escalate_via_main
+    for record in engine.hierarchy.ancestors(orch_id)[1:]:
+        if record.id == MAIN and not via_main:
+            return None
+        if alive(engine, record.id):
+            return record.id
+    return None
+
+
+def window_s(engine: Engine, orch_id: str) -> float:
+    """How long ``orch_id`` holds a routed brief before it climbs."""
+    record = engine.hierarchy.get(orch_id)
+    if record is None or record.level == "main":
+        return engine.config.orchestrator.escalate_after_min * 60.0
+    windows = engine.config.hierarchy.escalate_after_min
+    return float(windows.get(record.level) or engine.config.orchestrator.escalate_after_min) * 60
+
+
+def label(engine: Engine, orch_id: str) -> str:
+    """How rows and lines name an orchestrator: ``orchestrator`` for main,
+    its id for the others."""
+    return "orchestrator" if orch_id == MAIN else orch_id
+
+
+def in_scope(engine: Engine, orch_id: str, key: str | None) -> bool:
+    """Whether the work item ``key`` is in ``orch_id``'s subtree."""
+    if key is None:
+        return False
+    return engine.hierarchy.in_subtree(orch_id, key, _project_of(engine, key))
+
+
+def check_scope(engine: Engine, orch_id: str, key: str | None, what: str) -> None:
+    """Raise unless ``key`` is in project ``orch_id``'s scope."""
+    if key is None:
+        raise ValueError(f"orch:{orch_id} acts only on its own work items: {what} is none")
+    if not in_scope(engine, orch_id, key):
+        raise ValueError(
+            f"{key} is not in orch:{orch_id}'s scope (owned by orch:{owner_of(engine, key)}): "
+            "a project orchestrator acts only on its own items, worktrees and agents"
+        )
+
+
+def shares(engine: Engine, project_id: str) -> dict[str, int]:
+    """A project's caps: ``[hierarchy.shares]``, lowered by its ``limits``."""
+    config = engine.config.hierarchy
+    out = {"max_concurrent_agents": config.share_max_concurrent_agents,
+           "max_spawns_per_day": config.share_max_spawns_per_day}
+    record = engine.hierarchy.get(project_id)
+    for name, value in ((record.limits or {}) if record is not None else {}).items():
+        if name in out and value < out[name]:
+            out[name] = value
+    return out
+
+
+def project_agents(engine: Engine, project_id: str) -> int:
+    """The agents running in the worktrees the project's subtree owns (its
+    orchestrator's own session not counted)."""
+    nodes = set(engine.hierarchy.subtree(project_id))
+    count = 0
+    for wt in engine.worktrees:
+        ids = engine.agent_ids(wt.path)
+        if not ids:
+            continue
+        key = engine.status.key_of(wt.path)
+        if key is not None and owner_of(engine, key) in nodes:
+            count += len(ids)
+    return count
 
 
 def row_project(row: dict[str, Any]) -> str | None:
@@ -663,8 +828,19 @@ def add_owner(engine: Engine, rows: dict[str, dict[str, Any]]) -> None:
     if not enabled(engine):
         return
     hierarchy = engine.hierarchy
+    routed = {r["key"]: r["routed"] for r in engine.overlay.decisions.values()
+              if r["state"] == "open" and r.get("holder") == "orchestrator"
+              and isinstance(r.get("routed"), dict)}
     for key, row in rows.items():
         row["owner"] = hierarchy.fact(key, row_project(row))
+        info = routed.get(key)
+        if info is not None and info.get("holder_id"):
+            # Who holds its routed brief, and until when (phase H2b).
+            holder = info["holder_id"]
+            row["routed"] = {"holder_id": holder, "hops": int(info.get("hops") or 0),
+                             "escalates_at": info.get("escalates_at")}
+            if holder != MAIN and row.get("state") == "orchestrator · looking":
+                row["state"] = f"{holder} · looking"
     hierarchy.forget(rows)
 
 
@@ -691,6 +867,9 @@ def orchestrator_list(engine: Engine) -> dict[str, Any]:
         ball = row.get("ball")
         if ball in counts["balls"]:
             counts["balls"][ball] += 1
+        pr = row.get("pr") if isinstance(row.get("pr"), dict) else {}
+        if pr.get("ci") == "red" or pr.get("mergeable") == "CONFLICTING":
+            counts["red"] += 1
 
     def node(record: Orchestrator) -> dict[str, Any]:
         children = [node(c) for c in sorted(hierarchy.children(record.id), key=lambda r: r.id)]
@@ -708,20 +887,25 @@ def orchestrator_list(engine: Engine) -> dict[str, Any]:
     return {
         "enabled": True,
         "limits": {"max_projects": hierarchy.max_projects,
-                   "max_parts_per_project": hierarchy.max_parts_per_project},
+                   "max_parts_per_project": hierarchy.max_parts_per_project,
+                   "shares": {
+                       "max_concurrent_agents":
+                           engine.config.hierarchy.share_max_concurrent_agents,
+                       "max_spawns_per_day": engine.config.hierarchy.share_max_spawns_per_day,
+                   }},
         "root": node(hierarchy.records[MAIN]),
     }
 
 
 def _zero() -> dict[str, Any]:
-    return {"worktrees": 0, "running_agents": 0, "open_briefs": 0,
+    return {"worktrees": 0, "running_agents": 0, "open_briefs": 0, "red": 0,
             "balls": dict.fromkeys(BALL_ORDER, 0)}
 
 
 def _sum(parts: list[dict[str, Any]]) -> dict[str, Any]:
     out = _zero()
     for part in parts:
-        for name in ("worktrees", "running_agents", "open_briefs"):
+        for name in ("worktrees", "running_agents", "open_briefs", "red"):
             out[name] += part[name]
         for ball in BALL_ORDER:
             out["balls"][ball] += part["balls"][ball]

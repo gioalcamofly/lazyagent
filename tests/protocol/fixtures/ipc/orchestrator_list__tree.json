@@ -8,7 +8,11 @@
       "enabled": true,
       "limits": {
         "max_parts_per_project": 2,
-        "max_projects": 6
+        "max_projects": 6,
+        "shares": {
+          "max_concurrent_agents": 6,
+          "max_spawns_per_day": 15
+        }
       },
       "root": {
         "base_branch": null,
@@ -28,6 +32,7 @@
                     "you": 0
                   },
                   "open_briefs": 0,
+                  "red": 0,
                   "running_agents": 1,
                   "worktrees": 1
                 },
@@ -56,6 +61,7 @@
                     "you": 0
                   },
                   "open_briefs": 0,
+                  "red": 0,
                   "running_agents": 1,
                   "worktrees": 1
                 }
@@ -70,6 +76,7 @@
                 "you": 1
               },
               "open_briefs": 0,
+              "red": 0,
               "running_agents": 0,
               "worktrees": 1
             },
@@ -97,6 +104,7 @@
                 "you": 1
               },
               "open_briefs": 0,
+              "red": 0,
               "running_agents": 1,
               "worktrees": 2
             }
@@ -113,6 +121,7 @@
                 "you": 0
               },
               "open_briefs": 0,
+              "red": 0,
               "running_agents": 0,
               "worktrees": 0
             },
@@ -140,6 +149,7 @@
                 "you": 0
               },
               "open_briefs": 0,
+              "red": 0,
               "running_agents": 0,
               "worktrees": 0
             }
@@ -154,6 +164,7 @@
             "you": 1
           },
           "open_briefs": 0,
+          "red": 0,
           "running_agents": 0,
           "worktrees": 2
         },
@@ -179,6 +190,7 @@
             "you": 2
           },
           "open_briefs": 0,
+          "red": 0,
           "running_agents": 1,
           "worktrees": 4
         }

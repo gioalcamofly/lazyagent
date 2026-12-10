@@ -129,27 +129,40 @@ class SpawnCapRefused(ValueError):
 class SpawnCaps:
     """``[orchestrator] max_spawns_per_day`` / ``max_concurrent_agents``,
     applied to the spawns asked for with an agent token. One per engine:
-    every server's methods share it."""
+    every server's methods share it. With ``[hierarchy] enabled``, a spawn
+    into a project's item also takes from that project's share
+    (``[hierarchy.shares]``, lowered by the project's ``limits``)."""
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.clock = clock
         self._spawns: list[float] = []
         # Spawns checked but not started yet: they count as running.
         self._pending = 0
+        # Per project: its spawns' times and its pending ones.
+        self._project_spawns: dict[str, list[float]] = {}
+        self._project_pending: dict[str, int] = {}
+        self._reserved: dict[float, str] = {}
 
-    def reserve(self, engine: Engine) -> float:
-        """Take one spawn from the caps, or raise :class:`SpawnCapRefused`
-        (a ``ValueError``: a VALIDATION_ERROR) saying which one is full.
-        Give it back with :meth:`release` when the spawn fails, :meth:`done`
-        when it starts."""
-        full = self.full(engine)
+    def reserve(self, engine: Engine, project: str | None = None) -> float:
+        """Take one spawn from the caps (and from ``project``'s share), or
+        raise :class:`SpawnCapRefused` (a ``ValueError``: a
+        VALIDATION_ERROR) saying which one is full. Give it back with
+        :meth:`release` when the spawn fails, :meth:`done` when it starts."""
+        full = self.full(engine, project)
         if full is not None:
             raise SpawnCapRefused(full)
-        self._spawns.append(self.clock())
+        at = self.clock()
+        while at in self._reserved:
+            at += 1e-6
+        self._spawns.append(at)
         self._pending += 1
-        return self._spawns[-1]
+        if project is not None:
+            self._project_spawns.setdefault(project, []).append(at)
+            self._project_pending[project] = self._project_pending.get(project, 0) + 1
+            self._reserved[at] = project
+        return at
 
-    def full(self, engine: Engine) -> str | None:
+    def full(self, engine: Engine, project: str | None = None) -> str | None:
         """Why a spawn would be refused now (which cap is full), or None;
         takes nothing."""
         config = engine.config.orchestrator
@@ -172,15 +185,48 @@ class SpawnCaps:
                 f"(max_concurrent_agents = {cap} in [orchestrator] of "
                 ".lazyagent.toml). Stop one first, or ask the user."
             )
+        if project is not None:
+            return self._project_full(engine, project, now)
         return None
 
-    def done(self) -> None:
+    def _project_full(self, engine: Engine, project: str, now: float) -> str | None:
+        share = hierarchy_mod.shares(engine, project)
+        spawns = [t for t in self._project_spawns.get(project, ()) if now - t < _DAY]
+        self._project_spawns[project] = spawns
+        cap = share["max_spawns_per_day"]
+        if cap and len(spawns) >= cap:
+            return (
+                f"spawn refused: project {project!r} spawned {len(spawns)} agents in the "
+                f"last 24 h (its share: max_spawns_per_day = {cap}, [hierarchy.shares] or "
+                "the project's limits). Ask the user to spawn it."
+            )
+        cap = share["max_concurrent_agents"]
+        running = self._project_pending.get(project, 0) + \
+            hierarchy_mod.project_agents(engine, project)
+        if cap and running >= cap:
+            return (
+                f"spawn refused: project {project!r} runs {running} agents (its share: "
+                f"max_concurrent_agents = {cap}, [hierarchy.shares] or the project's "
+                "limits). Stop one of them first, or ask the user."
+            )
+        return None
+
+    def done(self, reserved: float | None = None) -> None:
         self._pending -= 1
+        project = self._reserved.pop(reserved, None) if reserved is not None else None
+        if project is not None:
+            self._project_pending[project] -= 1
 
     def release(self, reserved: float) -> None:
         self._pending -= 1
         if reserved in self._spawns:
             self._spawns.remove(reserved)
+        project = self._reserved.pop(reserved, None)
+        if project is not None:
+            self._project_pending[project] -= 1
+            spawns = self._project_spawns.get(project, [])
+            if reserved in spawns:
+                spawns.remove(reserved)
 
 
 # status_list {fields}: the opt-in row fields (proposal 0014, Q-R20).
@@ -326,6 +372,51 @@ class EngineMethods:
             self._engine, f"{repo_name(self._engine)}:{branch}", role, slot
         )
 
+    def _project_caller(self, slot: tuple[str, str] | None) -> str | None:
+        """The project orchestrator a call comes from (its session's
+        token), with ``[hierarchy] enabled``; None otherwise."""
+        if not hierarchy_mod.enabled(self._engine):
+            return None
+        return hierarchy_mod.slot_orchestrator(slot)
+
+    def _scoped(self, params: dict, worktree_path: str) -> str | None:
+        """For a project orchestrator's call: raise unless ``worktree_path``
+        is one of its items; returns its id (None for anyone else)."""
+        try:
+            _, slot = self._caller(params)
+        except ValueError:
+            return None
+        acting = self._project_caller(slot)
+        if acting is not None:
+            hierarchy_mod.check_scope(
+                self._engine, acting, self._engine.status.key_of(worktree_path), worktree_path)
+        return acting
+
+    def _owner_base(self, params: dict) -> str | None:
+        """A real project's base branch, for a worktree its orchestrator
+        (or one of its agents) creates with no base_branch."""
+        if not hierarchy_mod.enabled(self._engine):
+            return None
+        try:
+            role, slot = self._caller(params)
+        except ValueError:
+            return None
+        owner = hierarchy_mod.creation_owner(self._engine, role, slot)
+        project = self._engine.hierarchy.get(owner)
+        if project is None or project.level == "main" or project.kind != "project":
+            return None
+        return project.base_branch
+
+    def _spawn_project(self, worktree_path: str, kind: str, role: str,
+                       slot: tuple[str, str] | None) -> str | None:
+        """The project whose share a spawn takes from (``[hierarchy]
+        enabled``): the project that owns, or will own, its work item."""
+        if kind != AGENT_KIND or not hierarchy_mod.enabled(self._engine):
+            return None
+        key = self._engine.status.key_of(worktree_path)
+        owner = hierarchy_mod.prospective_owner(self._engine, key, role, slot)
+        return self._engine.hierarchy.project_of(owner)
+
     async def list_worktrees(self, params: dict) -> Any:
         """List all worktrees with agent status and git status."""
         return self._engine.worktrees_payload()
@@ -361,6 +452,8 @@ class EngineMethods:
         base_branch = params.get("base_branch") or None
         extra = params.get("extra", "")
         env = check_env(params.get("env"))
+        if base_branch is None:
+            base_branch = self._owner_base(params)
 
         created = await self._engine.create_worktree(
             branch, base_branch, extra, env=env
@@ -410,7 +503,13 @@ class EngineMethods:
         if type(custom) is not bool:
             raise ValueError("custom must be a boolean")
         env = check_env(params.get("env"))
-        role, _ = self._caller(params)
+        role, slot = self._caller(params)
+        acting = self._project_caller(slot)
+        if acting is not None:
+            raise ValueError(
+                f"orch:{acting} never deletes: a worker removes its own worktree, or ask "
+                "main or the user"
+            )
         if role == ORCHESTRATOR_BY:
             await self._engine.first_responder.check_remove(worktree_path)
 
@@ -492,7 +591,18 @@ class EngineMethods:
         role, caller_slot = self._caller(params)
         responder = self._engine.first_responder
         held_key = None
-        if role == ORCHESTRATOR_BY and kind == AGENT_KIND:
+        acting = self._project_caller(caller_slot)
+        if acting is not None:
+            if kind != AGENT_KIND:
+                raise ValueError("A project orchestrator starts workers only, not orchestrators")
+            # Its own items only; on one it holds, as a delegate: the
+            # project mandate decides.
+            key = self._engine.status.key_of(worktree_path)
+            hierarchy_mod.check_scope(self._engine, acting, key, worktree_path)
+            if responder.holds(key, acting):
+                held_key = key
+                mandate = responder.check_action("spawn_worker", key, acting)
+        elif role == ORCHESTRATOR_BY and kind == AGENT_KIND:
             # On an item it holds (a routed brief, a claim) the orchestrator
             # acts as a delegate: the mandate decides.
             key = self._engine.status.key_of(worktree_path)
@@ -500,7 +610,8 @@ class EngineMethods:
                 held_key = key
                 mandate = responder.check_action("spawn_worker", key)
         caps = self._engine.spawn_caps if role != USER_BY else None
-        reserved = caps.reserve(self._engine) if caps is not None else 0.0
+        reserved = caps.reserve(self._engine, self._spawn_project(
+            worktree_path, kind, role, caller_slot)) if caps is not None else 0.0
 
         # Before the spawn, so every event of the new agent is after it.
         cursor = self._engine.events.cursor
@@ -527,7 +638,7 @@ class EngineMethods:
                 caps.release(reserved)
             raise
         if caps is not None:
-            caps.done()
+            caps.done(reserved)
         if role != USER_BY and kind == AGENT_KIND and caller_slot is not None:
             # Its workers' finished work is held for it first (claims.py):
             # the orchestrator's, or an agent's (addressed by its worktree).
@@ -547,7 +658,7 @@ class EngineMethods:
             )
         if held_key is not None:
             responder.record_action(
-                held_key, "spawn_worker", mandate=mandate,
+                held_key, "spawn_worker", mandate=mandate, orch_id=acting or hierarchy_mod.MAIN,
                 inverse={"kind": "stop_agent", "worktree_path": worktree_path,
                          "agent_id": info.agent_id},
                 text=f"spawned agent {info.agent_id}",
@@ -577,6 +688,7 @@ class EngineMethods:
         notes = params.get("notes", "delete")
         if notes not in ("delete", "keep"):
             raise ValueError(f"notes must be 'delete' or 'keep', not {notes!r}")
+        self._scoped(params, worktree_path)
 
         agent_ids = self._engine.agent_ids(worktree_path)
         if not agent_ids:
@@ -628,6 +740,7 @@ class EngineMethods:
         num_lines = params.get("lines", 50)
         if not worktree_path:
             raise ValueError("worktree_path is required")
+        self._scoped(params, worktree_path)
 
         agent_ids = self._engine.agent_ids(worktree_path)
         if not agent_ids:
@@ -657,6 +770,7 @@ class EngineMethods:
         text = params.get("text", "")
         if not worktree_path:
             raise ValueError("worktree_path is required")
+        self._scoped(params, worktree_path)
         if not text:
             raise ValueError("text is required and must not be empty")
 
@@ -810,14 +924,39 @@ class EngineMethods:
         mode = params.get("permission_mode")
         if mode is not None:
             check_permission_mode(mode)
+        self._scoped_restorable(params)
         return await self._engine.restore_agents(
             self._ids(params), env=env, permission_mode=mode
         )
 
     async def dismiss_restorable(self, params: dict) -> Any:
         """Stop offering restorable agents (all of them without ``ids``)."""
+        self._scoped_restorable(params)
         return {"dismissed": self._engine.dismiss_restorable(
             self._ids(params), by=self._actor(params))}
+
+    def _scoped_restorable(self, params: dict) -> None:
+        """A project orchestrator names the restorable agents (``ids``), and
+        each is in one of its worktrees."""
+        try:
+            _, slot = self._caller(params)
+        except ValueError:
+            return
+        acting = self._project_caller(slot)
+        if acting is None:
+            return
+        ids = self._ids(params)
+        if not ids:
+            raise ValueError(f"orch:{acting}: name the agents (ids): only its own are its to "
+                             "restore or dismiss")
+        entries = {e.id: e for e in self._engine.list_restorable()}
+        for entry_id in ids:
+            entry = entries.get(entry_id)
+            if entry is None:
+                continue
+            hierarchy_mod.check_scope(self._engine, acting,
+                                      self._engine.status.key_of(entry.worktree_path),
+                                      entry.worktree_path)
 
     # ------------------------------------------------------------------
     # Session notes (proposal 0011)
@@ -1097,6 +1236,12 @@ class EngineMethods:
         false. Creates the folder, the integration worktree (real) or the
         worker's worktree (pseudo), the session and the project worker."""
         role, slot = self._caller(params)
+        acting = self._project_caller(slot)
+        if acting is not None:
+            raise ValueError(
+                f"orch:{acting} creates no orchestrators: only the user or the main "
+                "orchestrator creates a project orchestrator"
+            )
         if role == AGENT_BY:
             raise ValueError(
                 "Only the user or the main orchestrator creates a project orchestrator"
@@ -1736,6 +1881,21 @@ class EngineMethods:
             raise ValueError("Only the orchestrator holds items (its token)")
         key = self._key(params)
         claims = self._engine.claims
+        acting = self._project_caller(slot)
+        if acting is not None:
+            # Phase H2b: a project orchestrator holds its own items.
+            hierarchy_mod.check_scope(self._engine, acting, key, key)
+            holder, holder_path = slot_holder(slot)
+            held = claims.holds.get(key)
+            if held is not None and (held.holder, held.holder_path) != (holder, holder_path):
+                raise ValueError(
+                    f"{key} is held by {held.holder_name}: only it renews it")
+            kept = {"by": held.by, "items": held.items, "agent": held.agent} \
+                if held is not None else {}
+            hold = claims.hold(key, params.get("note"), ttl_s=params.get("ttl_s"),
+                               holder=holder, holder_path=holder_path, **kept)
+            self._engine.status.flush()
+            return {"key": key, "hold": hold.to_dict()}
         if role == AGENT_BY:
             assert slot is not None
             holder, holder_path = slot_holder(slot)
@@ -1772,8 +1932,9 @@ class EngineMethods:
         holds, within its mandate and caps; no token is the user (any open
         brief). The answer reaches the agent when it is idle and is logged
         in its notes (Decisions)."""
-        role, _ = self._caller(params)
-        if role == AGENT_BY:
+        role, slot = self._caller(params)
+        acting = self._project_caller(slot)
+        if role == AGENT_BY and acting is None:
             raise ValueError("A worker does not answer briefs: the user or the orchestrator does")
         engine = self._engine
         record = await engine.first_responder.answer(
@@ -1781,8 +1942,9 @@ class EngineMethods:
             params.get("choice"),
             comment=params.get("comment"),
             reason=params.get("reason"),
-            by=role,
+            by=ORCHESTRATOR_BY if acting is not None else role,
             now=engine.status.clock(),
+            orch_id=acting or hierarchy_mod.MAIN,
         )
         engine.status.flush()
         return {"decision": record}
@@ -1790,13 +1952,14 @@ class EngineMethods:
     async def decision_escalate(self, params: dict) -> Any:
         """The orchestrator hands a brief it holds to the user. Params: id,
         note, suggestion? (an option's key), caller (its token)."""
-        role, _ = self._caller(params)
-        if role != ORCHESTRATOR_BY:
+        role, slot = self._caller(params)
+        acting = self._project_caller(slot)
+        if role != ORCHESTRATOR_BY and acting is None:
             raise ValueError("Only the orchestrator escalates (its token)")
         engine = self._engine
         record = engine.first_responder.escalate(
             _decision_id(params), params.get("note", ""), params.get("suggestion"),
-            engine.status.clock(),
+            engine.status.clock(), orch_id=acting or hierarchy_mod.MAIN,
         )
         engine.status.flush()
         return {"decision": record}
@@ -1833,7 +1996,8 @@ class EngineMethods:
         ``key``, within its mandate, action ``attest_ci``)."""
         role, slot = self._caller(params)
         engine = self._engine
-        if role == ORCHESTRATOR_BY:
+        acting = self._project_caller(slot)
+        if role == ORCHESTRATOR_BY or acting is not None:
             key = params.get("key")
             if not isinstance(key, str) or not key:
                 raise ValueError("key is required: the work item you attest for")
@@ -1842,14 +2006,17 @@ class EngineMethods:
 
                 if engine.status.path_of(f"{repo_name(engine)}:{key}") is not None:
                     key = f"{repo_name(engine)}:{key}"
-            mandate = engine.first_responder.check_action("attest_ci", key)
+            if acting is not None:
+                hierarchy_mod.check_scope(engine, acting, key, key)
+            orch_id = acting or hierarchy_mod.MAIN
+            mandate = engine.first_responder.check_action("attest_ci", key, orch_id)
             assert slot is not None
             out = await engine.attestations.attest(
                 params, key=key, actor=ORCHESTRATOR_BY, path=slot[0], agent_id=slot[1])
             engine.first_responder.record_action(
                 key, "attest_ci", mandate=mandate, inverse=None,
                 text=f"attested {out['name']} unrelated ({out['id']})",
-                reason=out["evidence"]["reason"])
+                reason=out["evidence"]["reason"], orch_id=orch_id)
             return out
         path, agent_id, key = self._worker(params, "ci_attest")
         return await engine.attestations.attest(params, key=key, actor=AGENT_BY, path=path,
@@ -1878,7 +2045,7 @@ class EngineMethods:
         (the head the user saw: refused when it moved), source (home | cli)."""
         role, _ = self._caller(params)
         approvals = self._engine.owner_approvals
-        if role == ORCHESTRATOR_BY:
+        if role == ORCHESTRATOR_BY or self._project_caller(self._caller(params)[1]):
             raise ValueError("owner_approve is the owner's: the orchestrator cannot approve")
         if role == AGENT_BY:
             _, agent_id, key = self._worker(params, "owner_approve")

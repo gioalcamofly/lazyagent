@@ -925,7 +925,17 @@
         "waits_on": {"type": "array", "items": {"$ref": "#/$defs/work_item_dependency"}, "description": "Of those, the ones still open or in review: 'waits on <title>'."},
         "feeder": {"$ref": "#/$defs/work_item", "description": "The feeder work item linked by the branch (its ticket key or its branch); absent when none is. On a review request's row, also the one whose URL is the PR's, or whose ticket is the key in the PR's title."},
         "review_request": {"$ref": "#/$defs/review_request", "description": "The open request for the user's review on the row's PR (feature review_requests); absent when there is none."},
-        "owner": {"$ref": "#/$defs/row_owner", "description": "The orchestrator that owns the work item (feature hierarchy, proposal 0015): on every row with [hierarchy] enabled, absent when it is off."}
+        "owner": {"$ref": "#/$defs/row_owner", "description": "The orchestrator that owns the work item (feature hierarchy, proposal 0015): on every row with [hierarchy] enabled, absent when it is off."},
+        "routed": {
+          "type": "object",
+          "description": "Who holds the item's routed brief or question (feature hierarchy, H2b): only with [hierarchy] enabled and an open routed one. The row's state then reads '<id> · looking' for a project.",
+          "required": ["holder_id", "hops", "escalates_at"],
+          "properties": {
+            "holder_id": {"type": "string", "description": "The orchestrator holding it (main or a project id)."},
+            "hops": {"type": "integer", "minimum": 0, "description": "How many hops it climbed."},
+            "escalates_at": {"type": ["number", "null"], "description": "When it climbs one hop on its own."}
+          }
+        }
       }
     },
     "row_owner": {
@@ -2522,7 +2532,7 @@
         "from": {"type": "string", "description": "The create dialog's name for base_from."},
         "default_branch_changes": {"type": "string", "description": "The create dialog's name for to_default."},
         "integration_worktree": {"type": "boolean", "description": "A real project's integration worktree (default true); false: none, and no project worker."},
-        "limits": {"type": "object", "description": "The project's shares ({parts, agents, spawns_per_day}): accepted, applied from phase H2b (the result lists it in ignored)."},
+        "limits": {"type": "object", "description": "The project's own caps (H2b), each no higher than the config's: max_concurrent_agents, max_spawns_per_day ([hierarchy.shares]) and max_parts (max_parts_per_project); the dialog's names agents, spawns_per_day and parts too. A value equal to the config's is not kept.", "additionalProperties": {"type": "integer", "minimum": 0}},
         "caller": {"$ref": "#/$defs/notes_caller"}
       }
     },
@@ -2569,7 +2579,7 @@
           "description": "The long-lived project worker; its finished turns are held for the orchestrator (holder orch:<id>)."
         },
         "worker_error": {"type": "string", "description": "Why the worker did not start (the project was created)."},
-        "ignored": {"type": "array", "items": {"type": "string"}, "description": "Params accepted but not applied yet (limits, until H2b). Absent when none."}
+        "ignored": {"type": "array", "items": {"type": "string"}, "description": "Params accepted but not applied. Absent when none (none since H2b)."}
       }
     },
     "orchestrator_list.params": {
@@ -2589,7 +2599,16 @@
           "required": ["max_projects", "max_parts_per_project"],
           "properties": {
             "max_projects": {"type": "integer", "minimum": 0},
-            "max_parts_per_project": {"type": "integer", "minimum": 0}
+            "max_parts_per_project": {"type": "integer", "minimum": 0},
+            "shares": {
+              "type": "object",
+              "description": "[hierarchy.shares]: each project's caps (H2b; 0: off); a project's limits only lower them.",
+              "required": ["max_concurrent_agents", "max_spawns_per_day"],
+              "properties": {
+                "max_concurrent_agents": {"type": "integer", "minimum": 0},
+                "max_spawns_per_day": {"type": "integer", "minimum": 0}
+              }
+            }
           }
         },
         "root": {"oneOf": [{"$ref": "#/$defs/orchestrator_node"}, {"type": "null"}], "description": "orch:main, with its projects and their parts."}
@@ -2613,6 +2632,7 @@
         "state": {"enum": ["active", "paused", "retired"]},
         "small_changes": {"enum": ["commit", "pr"], "description": "A real project's mode for small changes when it was created (H2; MANDATE.md is the truth afterwards). Absent when unset."},
         "worker_path": {"type": "string", "description": "The worktree of the project's long-lived worker (H2): the integration worktree of a real project, a dedicated one of a pseudo project. Absent when it has none."},
+        "limits": {"type": "object", "description": "The project's own caps, lower than the config's (H2b): max_concurrent_agents, max_spawns_per_day, max_parts. Absent when none.", "additionalProperties": {"type": "integer", "minimum": 0}},
         "ref": {"type": "string", "description": "orch:<id>."},
         "path": {"type": "array", "items": {"type": "string"}},
         "counts": {"$ref": "#/$defs/orchestrator_counts", "description": "The work items this orchestrator owns itself."},
@@ -2627,6 +2647,7 @@
         "worktrees": {"type": "integer", "minimum": 0},
         "running_agents": {"type": "integer", "minimum": 0},
         "open_briefs": {"type": "integer", "minimum": 0},
+        "red": {"type": "integer", "minimum": 0, "description": "Items whose PR has red CI or a conflict (H2b)."},
         "balls": {
           "type": "object",
           "required": ["you", "stalled", "agent", "others"],

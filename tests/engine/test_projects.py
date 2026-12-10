@@ -240,7 +240,7 @@ async def test_only_the_user_or_main_creates(pty):
 
     # A project orchestrator may not (no orchestrator one level sideways).
     engine._tokens["tok-billing"] = (BILLING_KEY, "")
-    with pytest.raises(ValueError, match="Only the user or the main orchestrator"):
+    with pytest.raises(ValueError, match="orch:billing creates no orchestrators"):
         await methods.orchestrator_create({"title": "Bugs", "caller": "tok-billing"})
     assert set(engine.hierarchy.records) == {MAIN, "billing"}
 
@@ -346,9 +346,9 @@ async def test_a_project_orchestrators_spawns_are_its_own(pty):
     assert engine.hierarchy.owner_id(key) == "billing"
     assert engine.hierarchy.owners[key]["by"] == "orch:billing"
     assert engine.overlay.spawners(key) == {out["agent_id"]: ("orch:billing", BILLING_KEY)}
-    # Its calls are an agent's in H2a (no main powers): it answers no brief.
-    with pytest.raises(ValueError, match="A worker does not answer briefs"):
-        await methods.decision_answer({"decision_id": "d1", "choice": "A", "reason": "r",
+    # It answers only briefs it holds (phase H2b).
+    with pytest.raises(ValueError, match="No decision 'd1'"):
+        await methods.decision_answer({"id": "d1", "choice": "A", "reason": "r",
                                        "caller": "tok-billing"})
 
 
@@ -455,15 +455,19 @@ async def test_a_retired_projects_session_is_not_restorable(tmp_path, pty):
 @pytest.mark.asyncio
 async def test_the_create_dialogs_names(pty):
     """The desktop dialog's names: from, default_branch_changes,
-    integration_worktree and limits (accepted, applied from H2b)."""
+    integration_worktree and limits (applied from H2b: only what lowers the
+    config's is kept)."""
     engine = _engine()
     result = await EngineMethods(engine).orchestrator_create({
         **_real(), "from": "develop", "default_branch_changes": "database migrations",
         "limits": {"parts": 2, "agents": 4, "spawns_per_day": 15}})
     assert engine.world.created == [(BILLING, "develop")]
-    assert "to_default: database migrations" in (
-        Path(result["folder"]) / "MANDATE.md").read_text()
-    assert result["ignored"] == ["limits"]
+    mandate = (Path(result["folder"]) / "MANDATE.md").read_text()
+    assert "to_default: database migrations" in mandate
+    assert "at most 4 agents at once" in mandate and "15 spawns a day" in mandate
+    assert "ignored" not in result
+    assert result["orchestrator"]["limits"] == {"max_concurrent_agents": 4}
+    assert engine.hierarchy.get("billing").limits == {"max_concurrent_agents": 4}
     none = await EngineMethods(engine).orchestrator_create(
         {"title": "Docs", "kind": "project", "integration_worktree": False})
     assert none["worktree"] is None and none["worker"] is None

@@ -220,7 +220,7 @@ project_worker = true        # one long-lived worker per project for small chang
 # per project, in MANDATE.md (owner's section): small_changes = commit | pr   (the owner's choice; the orchestrator never changes it)
 
 [hierarchy.shares]           # per project, out of [orchestrator] caps
-max_concurrent_agents = 4    # global max_concurrent_agents (8) still binds
+max_concurrent_agents = 6    # global max_concurrent_agents (8) still binds; was 4 (see the H2 checks)
 max_spawns_per_day = 15
 
 [agents]
@@ -706,7 +706,7 @@ Phases marked **∥** depend on nothing and can start now, in parallel with each
 | H5b-1 ∥ | `hierarchy-h5b-autodelegate-skips` | — | auto-delegation: U1 (skip parked items, approved PRs, owner-approved non-draft PRs), U2 (a spawn refused by the caps is not an attempt) | a parked item and an approved PR are not delegated; a refused spawn leaves the attempt count unchanged |
 | H5a ∥ | `hierarchy-h5a-home-cards` | — | Home as cards by zone (project colour from today's feeder project, icons, compact), focus mode on `f`, the detail pane on wide windows | Home screenshots per zone, light/dark; focus-mode keys; the pane appears past the width threshold |
 | H1 ∥ | `hierarchy-h1-store` | — | `engine/hierarchy.py`: records, ownership, persistence, `orchestrator_list`, `owner` fact; ownership defaulted from creator; no new sessions yet | `status_list` rows carry `owner`; ownership survives an engine restart |
-| H2 | `hierarchy-h2-projects` | H1 | project orchestrators as sessions: `orchestrator_create` (user, main), folders, MANDATE.md (no-repo-edits rule, `small_changes` mode), integration worktree, the long-lived project worker, registry keys, roles, restore; routing to the owner chain; per-level mandate and caps; holds by `orch:<id>`; the two H2 checks | a worker's brief in project X reaches X's orchestrator, not main; escalation climbs one hop; a restart restores X and its project worker; a small change sent to the project worker lands without a new spawn |
+| H2 | `hierarchy-h2-projects` | H1 | project orchestrators as sessions: `orchestrator_create` (user, main), folders, MANDATE.md (no-repo-edits rule, `small_changes` mode), integration worktree, the long-lived project worker, registry keys, roles, restore; routing to the owner chain; per-level mandate and caps (project shares: 15 spawns a day, **6** agents by default, configurable); holds by `orch:<id>`; the two H2 checks | a worker's brief in project X reaches X's orchestrator, not main; escalation climbs one hop; a restart restores X and its project worker; a small change sent to the project worker lands without a new spawn |
 | H3 | `hierarchy-h3-sidebar` | H1 (in parallel with H2) | the **card** sidebar: a card per orchestrator, parts inside, compact, icons, project colour band, counts, fold, hover/focus actions, keyboard navigation; create dialog | screenshot tests per card state, light/dark; Tab/↑↓ navigation |
 | H4 | `hierarchy-h4-move` | H2, H3 | `hierarchy_move`; drag a worktree onto a card and the `m` dialog; re-route, holds, base mismatch | moving an item moves its open brief; a project cannot move an item into another project |
 | H5 | `hierarchy-h5-home` | H2, H5a | Home by owner: owner path and `⇡ escalated by`, In flight grouped by owner, filter chip, one strip per orchestrator | grouped Home screenshots |
@@ -717,6 +717,7 @@ Phases marked **∥** depend on nothing and can start now, in parallel with each
 - **Can start now, in parallel:** H0, H5b-1 (U1/U2), H5a (the Home cards on today's data) and H1. They touch different files (the spawn path, `autodelegate.py`, the desktop Home view, a new engine module).
 - **After H1:** H2 and H3 can run in parallel.
 - **After H2:** H4, H5, H5b-2 and H6, in any order. H2 is the big one; it can split into H2a (store + create + sessions) and H2b (routing + mandate).
+- **H2 as built (2026-12-10):** H2a (store, create, sessions, folders, the project worker, holds by `orch:<id>`, restore) and H2b (routing to the owner chain, one-hop escalation, per-level mandate and scope, per-project shares). The concurrent-agent share defaults to **6**, not 4 (the H2a measurement below), and is configurable: `[hierarchy.shares] max_concurrent_agents`, lowered per project by `orchestrator_create`'s `limits`. H2b's choices: a project orchestrator never removes a worktree (a worker removes its own); its reads stay free, its acting calls are scoped to its subtree; `escalate_after_min` applies to project and part, main keeps `[orchestrator] escalate_after_min`; the `hierarchy.changed` event is left for H4 (moves are its first real producer).
 
 ## Value / Effort
 
@@ -751,7 +752,7 @@ Phases marked **∥** depend on nothing and can start now, in parallel with each
 | 2026-12-07 | A project orchestrator never merges into its own base branch alone: it proposes, the owner approves. |
 | 2026-12-07 | Pseudo projects get their own session; `kind: group` (no session) stays a cheap variant. |
 | 2026-12-07 | Project folders live in the engine's state dir; `projects_dir` may point to a private notes repo. |
-| 2026-12-07 | Limits: 6 projects, 2 parts per project; per project 4 agents and 15 spawns a day (global caps still bind). Model ceiling: the CLI default at spawn time; above it is clamped, never refused. |
+| 2026-12-07 | Limits: 6 projects, 2 parts per project; per project 4 agents and 15 spawns a day (global caps still bind). Model ceiling: the CLI default at spawn time; above it is clamped, never refused. **Revised 2026-12-10 (H2b):** the agents share defaults to 6, configurable, after the H2a measurement. |
 | 2026-12-07 | A short branch per small change in the worker's worktree (`pr` mode in real projects; pseudo projects). |
 | 2026-12-07 | Sidebar: cards (mock 4), compact density, icon badges; kept on top: project colour, hover/focus actions, drag to move with `m` as the keyboard path, keyboard navigation. |
 | 2026-12-07 | Home: cards by zone (mock 1); focus mode on `f` (mock 4); the detail pane on wide windows (mock 6). |
@@ -771,3 +772,4 @@ No owner decisions remain open. Checks for phase H2 (technical, not owner decisi
   - 4 concurrent agents per project would have refused 5 spawns on 3 days, counting only active agents, or 26 on 6 days, counting idle restored ones too. Every refusal was in the two largest multi-ticket projects, run as fan-outs.
   - In the busiest repo more than 8 agents already ran at once. The caps refuse only spawns asked for with an agent token, so the user's own spawns went past the global cap.
   - Shares come with H2b. Recommendation for it: keep 15 spawns a day, and make the default concurrent share **6**, or count a project's idle restored workers outside the share.
+  - **Applied in H2b:** 15 spawns a day and **6** concurrent agents per project by default (`[hierarchy.shares]`), configurable; a project's `limits` only lower them.

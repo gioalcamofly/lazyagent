@@ -379,8 +379,9 @@ remove = "git worktree remove ../{name}"
 # work item gets an owner orchestrator (status_list rows carry `owner`; the
 # orchestrator_list tool shows the tree), kept in the engine's state dir, and
 # the user or the main orchestrator can start project orchestrators
-# (orchestrator_create), each a session in its project folder. Off (the
-# default): no owner on the rows and nothing is recorded.
+# (orchestrator_create), each a session in its project folder that answers its
+# own workers' briefs within its mandate. Off (the default): no owner on the
+# rows, nothing is recorded, and everything routes to main as before.
 # enabled = false
 # max_projects = 6
 # max_parts_per_project = 2
@@ -390,6 +391,30 @@ remove = "git worktree remove ../{name}"
 # One long-lived worker per project for small changes (a real project's in its
 # integration worktree, a pseudo project's in a worktree of its own).
 # project_worker = true
+# Routing: a worker's brief or question, and the finished work the engine holds,
+# go to the orchestrator that owns its item (its project's, else the nearest
+# running one above it). Escalation climbs one hop: project, then main, then
+# you; false sends a project's escalation straight to you.
+# escalate_via_main = true
+# How long a project (part) orchestrator holds a routed brief before it climbs
+# on its own (minutes); main's is [orchestrator] escalate_after_min. Each
+# orchestrator has its own max_decisions_per_item_day / max_decisions_day.
+# escalate_after_min = { project = 10, part = 5 }
+
+[hierarchy.shares]
+# Each project's share of the [orchestrator] spawn caps (those still bind),
+# applied to spawns into its items made with an agent token: running agents in
+# its worktrees (its long-lived worker counts as one) and spawns a day. A spawn
+# past one is refused and says which. A project's own limits (the create
+# dialog, orchestrator_create `limits`) can only lower them. 0 turns one off.
+# max_concurrent_agents = 6
+# max_spawns_per_day = 15
+
+[hierarchy.mandate.project]
+# Shortens, for project orchestrators, what [orchestrator] away_allow leaves.
+# A project orchestrator acts only on its own items, worktrees and agents,
+# creates no orchestrator, and never merges, publishes or removes a worktree.
+# away_allow = ["answer_quick", "relay"]
 ```
 
 ### Permission modes

@@ -7,6 +7,7 @@ use eframe::egui::{self, Align, Key, Layout, Modifiers, RichText, TextEdit, Ui};
 use serde_json::json;
 
 use crate::app::{Severity, State};
+use lazyagent_proto::types::HierarchyLimits;
 
 /// The engine method this dialog calls.
 pub const METHOD: &str = "orchestrator_create";
@@ -32,6 +33,9 @@ pub struct NewOrch {
     pub parts: u32,
     pub agents: u32,
     pub spawns: u32,
+    /// The highest parts, agents and spawns a day the engine takes (its
+    /// config's); 0 in the config means no cap.
+    pub ceilings: [u32; 3],
     pub busy: bool,
     pub error: Option<String>,
     focused: bool,
@@ -39,6 +43,17 @@ pub struct NewOrch {
 
 impl NewOrch {
     pub fn new(parent: Option<String>, from: String) -> NewOrch {
+        NewOrch::with_limits(parent, from, None)
+    }
+
+    /// A new dialog whose limits start at the engine's (`orchestrator_list`
+    /// limits: parts per project and the shares); a project's own limits
+    /// only lower them.
+    pub fn with_limits(parent: Option<String>, from: String, limits: Option<&HierarchyLimits>) -> NewOrch {
+        let parts = limits.map_or(2, |l| l.max_parts_per_project);
+        let shares = limits.and_then(|l| l.shares.as_ref());
+        let agents = shares.map_or(6, |s| s.max_concurrent_agents);
+        let spawns = shares.map_or(15, |s| s.max_spawns_per_day);
         NewOrch {
             parent,
             real: true,
@@ -51,9 +66,10 @@ impl NewOrch {
             default_branch_changes: String::new(),
             scope: String::new(),
             model: "default",
-            parts: 2,
-            agents: 4,
-            spawns: 15,
+            parts,
+            agents,
+            spawns,
+            ceilings: [parts, agents, spawns],
             busy: false,
             error: None,
             focused: false,
@@ -108,7 +124,8 @@ impl State {
 
     pub fn open_new_orch(&mut self, parent: Option<String>) {
         let from = crate::dialogs::default_base(self.store.config.as_ref(), &self.store.worktrees);
-        self.new_orch = Some(NewOrch::new(parent, from));
+        let limits = self.hierarchy.as_ref().and_then(|l| l.limits.as_ref());
+        self.new_orch = Some(NewOrch::with_limits(parent, from, limits));
     }
 }
 
@@ -207,11 +224,13 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                 if part.is_none() {
                     field(ui, "Limits", |ui| {
                         ui.label("parts ≤");
-                        ui.add(egui::DragValue::new(&mut d.parts).range(0..=6));
+                        let top = |c: u32, open: u32| if c == 0 { open } else { c };
+                        let [parts, agents, spawns] = d.ceilings;
+                        ui.add(egui::DragValue::new(&mut d.parts).range(0..=parts));
                         ui.label("agents ≤");
-                        ui.add(egui::DragValue::new(&mut d.agents).range(1..=20));
+                        ui.add(egui::DragValue::new(&mut d.agents).range(1..=top(agents, 20)));
                         ui.label("spawns/day ≤");
-                        ui.add(egui::DragValue::new(&mut d.spawns).range(1..=100));
+                        ui.add(egui::DragValue::new(&mut d.spawns).range(1..=top(spawns, 100)));
                     });
                 }
             });
@@ -286,4 +305,24 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
 
 fn ok_enter(ui: &Ui) -> bool {
     ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lazyagent_proto::types::HierarchyShares;
+
+    #[test]
+    fn limits_start_at_the_engines_shares() {
+        let plain = NewOrch::new(None, "main".into());
+        assert_eq!(plain.params()["limits"], json!({"parts": 2, "agents": 6, "spawns_per_day": 15}));
+        let limits = HierarchyLimits {
+            max_projects: 6,
+            max_parts_per_project: 1,
+            shares: Some(HierarchyShares { max_concurrent_agents: 3, max_spawns_per_day: 9 }),
+        };
+        let d = NewOrch::with_limits(None, "main".into(), Some(&limits));
+        assert_eq!(d.params()["limits"], json!({"parts": 1, "agents": 3, "spawns_per_day": 9}));
+        assert_eq!(d.ceilings, [1, 3, 9]);
+    }
 }
