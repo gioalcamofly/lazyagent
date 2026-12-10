@@ -35,6 +35,7 @@ from lazyagent import diagnostics as diag
 from lazyagent.agent_models import (
     MODEL_DEFAULT,
     ModelChoice,
+    ceiling_for,
     choose_model,
     cli_default_model,
 )
@@ -1249,10 +1250,11 @@ class Engine:
             )
         agent = self.config.agent
         tiers = agent.models.get(provider_name, [])
+        ceiling = ceiling_for(agent.model_ceiling, provider_name)
         default = None
-        if agent.model_ceiling == MODEL_DEFAULT:
+        if ceiling == MODEL_DEFAULT:
             default = cli_default_model(provider_name, env=env)
-        return choose_model(model, tiers, agent.model_ceiling, default)
+        return choose_model(model, tiers, ceiling, default)
 
     def _restore_model(self, entry: Entry) -> tuple[str | None, str | None]:
         """The model a restore asks for: the recorded one, or None (the
@@ -1529,6 +1531,7 @@ class Engine:
                 cross_session_inbound=self.config.agent.cross_session_inbound,
                 agent_token=agent_token,
                 notes_path=notes_path,
+                env=env,
             )
         command = provider.build_command(
             cwd,

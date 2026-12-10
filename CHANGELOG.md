@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Model per agent for Codex and Gemini: `spawn_agent`'s `model` now starts
+  them with `codex -m <model>` / `gemini -m <alias>`, from their own
+  `[agents.models]` tier lists (defaults: Codex's current model ids, Gemini's
+  `flash-lite`, `flash`, `pro`). The `"default"` ceiling reads each CLI's own
+  default (Codex's `config.toml` `model`; Gemini's `GEMINI_MODEL`, else
+  `model.name` in its settings), and that model (with Codex's reasoning
+  effort) is copied into the config home lazyagent starts them with, so
+  their default stays the user's. `[agents] model_ceiling` also takes a
+  table per provider. A restore relaunches them on the same model.
 - Project orchestrators (`[hierarchy] enabled`, off by default):
   `orchestrator_create` (MCP and IPC; the user or the main orchestrator,
   at most `max_projects`) starts an orchestrator of its own for a real

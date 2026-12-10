@@ -719,6 +719,27 @@ Phases marked **∥** depend on nothing and can start now, in parallel with each
 - **After H2:** H4, H5, H5b-2 and H6, in any order. H2 is the big one; it can split into H2a (store + create + sessions) and H2b (routing + mandate).
 - **H2 as built (2026-12-10):** H2a (store, create, sessions, folders, the project worker, holds by `orch:<id>`, restore) and H2b (routing to the owner chain, one-hop escalation, per-level mandate and scope, per-project shares). The concurrent-agent share defaults to **6**, not 4 (the H2a measurement below), and is configurable: `[hierarchy.shares] max_concurrent_agents`, lowered per project by `orchestrator_create`'s `limits`. H2b's choices: a project orchestrator never removes a worktree (a worker removes its own); its reads stay free, its acting calls are scoped to its subtree; `escalate_after_min` applies to project and part, main keeps `[orchestrator] escalate_after_min`; the `hierarchy.changed` event is left for H4 (moves are its first real producer).
 
+### H7 note: Codex as a project orchestrator (assessment, 2026-12-10)
+
+H7 shipped model choice for Codex (`codex -m <model>`) and Gemini (`gemini -m <alias>`): per-provider tier lists and ceilings, with restore on the same model. It did not ship Codex orchestrators.
+
+**Verdict: not yet.** Codex can become a project orchestrator, but only after its status signal moves from the screen to hooks. That is one phase of its own (H7b), not a flag.
+
+- **Status signal today.** lazyagent judges a Codex session from its screen: the scan, hang detection, and the `Yes … (y)` approval pattern. The app-server log its observer tails is never written by an interactive `codex`, and no `notify` program is configured. Screen reading is good enough for a worker a human watches. It is not good enough for an orchestrator, which wakes only on events: idle detection decides when the engine may type a letter into it (`notices.deliver`), and a misread "idle" either drops a turn or types into a running one.
+- **Status signal possible.** Codex hooks are now stable and on by default (`$CODEX_HOME/hooks.json` or `[hooks]` in `config.toml`). The events are `SessionStart` (with `session_id`, so the conversation id for restore), `UserPromptSubmit`, `PreToolUse`/`PostToolUse`, `PermissionRequest` (approvals) and `Stop` (with `last_assistant_message`). lazyagent already writes the `CODEX_HOME` Codex starts with, so a `hooks.json` there with the same log script Claude uses would give Codex the hooks observation mode Claude has. `notify` (only `agent-turn-complete`) is a weaker fallback.
+- **Receiving messages.** Claude's `SendMessage` is Claude-only, so a Codex session cannot be messaged by other sessions natively. lazyagent's own path does not need it: the engine types briefs and letters into the orchestrator's prompt when it is idle. With hooks, that path is as reliable for Codex as for Claude. `codex app-server` (`turn/start`, `turn/steer` on a thread) would be a structured inbox, but it is marked experimental and needs the TUI attached with `--remote`. Not worth it yet.
+- **Other gaps.**
+  - **Repo access.** The orchestrator runs in its folder with the repo as an extra directory. Codex's `add_dir_flag` is unset in lazyagent (to be checked against `codex --help`), and Codex reads outside its cwd anyway.
+  - **Prompt and folder.** There is no system-prompt flag, so the orchestrator prompt goes before the instruction, as for workers today. The folder's `AGENTS.md` is read natively.
+  - **Notes re-injection.** Possible through `SessionStart`'s additional context, the way Claude's notes hook works.
+  - **Messaging guidance.** The orchestrator prompt must tell a Codex orchestrator to reach workers with `send_agent_input`, never `SendMessage`.
+- **What H7b would need.**
+  - A Codex hooks observer: `hooks.json` in lazyagent's `CODEX_HOME`, mapping `Stop`, `PermissionRequest`, `UserPromptSubmit`, `SessionStart` and `SessionEnd` to the events Claude's map to.
+  - The conversation id from `SessionStart`.
+  - `orchestrator_create` and its restore checked with `[agents] provider = "codex"`.
+  - The prompt's messaging line made provider-aware.
+- **Gemini** stays behind. Its CLI was replaced for most users by a successor CLI in June 2026. It is still maintained for paid API and enterprise users, so model flags are as far as this phase goes.
+
 ## Value / Effort
 
 | Value | Effort |
