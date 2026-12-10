@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Desktop Home's card list fills the width up to the detail pane (or
+  Home's edge without it) instead of stopping at 1100 points, which left a
+  wide empty gap on large windows. Focus mode's single card keeps the cap.
 - An engine restart no longer ends passes and holds silently. A pass to the
   orchestrator and the orchestrator's, the engine's and a project agent's
   holds still end with the engine (they are not kept), but the engine now

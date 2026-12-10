@@ -77,7 +77,9 @@ pub const LEGACY_PARKS: &[(&str, Park)] = &[
 /// User input is reported to the engine at most this often (seconds).
 pub const PRESENCE_EVERY: f64 = 60.0;
 
-/// The list stops growing past this width: ages stay next to their state.
+/// Focus mode's single open card stops growing past this width, so its
+/// prose stays readable on a wide window. The Home list has no cap: it
+/// fills Home up to the detail pane (or Home's edge without the pane).
 pub const CONTENT_MAX: f32 = 1100.0;
 
 /// An Undo is offered this long after a gesture (seconds).
@@ -1890,7 +1892,7 @@ impl App {
                     });
             }
             egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(ui.available_width().min(CONTENT_MAX));
+            ui.set_max_width(ui.available_width());
             toolbar(ui, &ctx, &mut acts);
             if let Some(text) = &github {
                 // gh's error on hover; the rows keep their last PR data.
