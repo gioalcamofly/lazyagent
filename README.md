@@ -385,8 +385,10 @@ remove = "git worktree remove ../{name}"
 # orchestrator_list tool shows the tree), kept in the engine's state dir, and
 # the user or the main orchestrator can start project orchestrators
 # (orchestrator_create), each a session in its project folder that answers its
-# own workers' briefs within its mandate. Off (the default): no owner on the
-# rows, nothing is recorded, and everything routes to main as before.
+# own workers' briefs within its mandate. The desktop's Home then groups by
+# owner project, with a filter chip per project and a strip of orchestrators.
+# Off (the default): no owner on the rows, nothing is recorded, and
+# everything routes to main as before.
 # enabled = false
 # max_projects = 6
 # max_parts_per_project = 2

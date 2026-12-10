@@ -409,6 +409,13 @@ class FirstResponder:
         mine = today.setdefault("orchs", {}).setdefault(orch_id, {"decisions": 0, "items": {}})
         return mine
 
+    def decisions_today(self, now: float, orch_id: str = MAIN) -> int:
+        """How many briefs ``orch_id`` answered today (read only)."""
+        today = self._today(now)
+        if orch_id == MAIN:
+            return int(today.get("decisions") or 0)
+        return int(((today.get("orchs") or {}).get(orch_id) or {}).get("decisions") or 0)
+
     def capped(self, key: str, now: float, orch_id: str = MAIN) -> str | None:
         """Why ``orch_id`` may decide nothing more on ``key`` today (the
         caps apply per orchestrator)."""

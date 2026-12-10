@@ -293,6 +293,8 @@ def project_prompt(engine: Engine, record: Orchestrator) -> str:
         "questions of your workers come to you first: answer within MANDATE.md, else "
         "escalate (one hop: main, then the user). You act only on this project's "
         "items, worktrees and agents; answer the user in your terminal.\n"
+        "- `status_report(note)`: say what you are doing now in one line whenever "
+        "that changes; the user sees it on Home's orchestrator strip.\n"
         + worker
     )
 

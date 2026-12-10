@@ -138,7 +138,12 @@ fn fact(c: &LineCtx, l: &Line, shown: Zone) -> String {
         return format!("under its {} in {where_} · {text}", ghost.verb);
     }
     if inbox(shown) {
-        return inbox_text(c, l);
+        let text = inbox_text(c, l);
+        // It climbed the owner chain to you (feature hierarchy).
+        return match home::escalated_by(l) {
+            Some(by) => format!("{text} · ⇡ escalated by {by}"),
+            None => text,
+        };
     }
     if let Some(claim) = &l.claim {
         return format!("looking · {} left", left(claim.until - c.now));
@@ -174,9 +179,23 @@ fn age_of(c: &LineCtx, l: &Line, shown: Zone) -> String {
     home::age(c.now - since)
 }
 
-/// The band's colour: the line's project (a feeder's), else neutral.
+/// The band's colour: the line's project (with the hierarchy, its owner's
+/// top-level project, the sidebar card's colour; else a feeder's), else
+/// neutral.
 pub(super) fn band_color(t: &Theme, l: &Line) -> Color32 {
-    home::project_of(l).map(|p| t.project_color(&p.id)).unwrap_or(t.border)
+    home::group_of(l).map(|g| t.project_color(g.id())).unwrap_or(t.border)
+}
+
+/// What a card names after its title: the owner path (`billing › api`)
+/// with the hierarchy on, else the feeder's project. In flight's group
+/// header names the project already: a part's path still shows there.
+fn project_label(t: &Theme, l: &Line, shown: Zone) -> Option<(String, Color32)> {
+    if let Some(o) = home::owner_of(l) {
+        let color = t.project_color(o.path.first()?);
+        let min = if shown == Zone::Flight { 2 } else { 1 };
+        return (o.path.len() >= min).then(|| (o.path.join(" › "), color));
+    }
+    home::project_of(l).filter(|_| shown != Zone::Flight).map(|p| (p.title.clone(), t.project_color(&p.id)))
 }
 
 /// A card's surface: one click target under the widgets it holds (a
@@ -250,9 +269,7 @@ pub(super) fn head(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, cut: &mut bo
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 // In flight's group header names it already.
-                let project = home::project_of(l)
-                    .filter(|_| shown != Zone::Flight)
-                    .map(|p| (p.title.clone(), t.project_color(&p.id)));
+                let project = project_label(t, l, shown);
                 let font = egui::TextStyle::Small.resolve(ui.style());
                 let pw = project.as_ref().map_or(0.0, |(p, _)| {
                     ui.fonts_mut(|f| f.layout_no_wrap(p.clone(), font.clone(), Color32::WHITE).size().x) + 8.0
@@ -357,5 +374,17 @@ pub(super) fn project_header(ui: &mut Ui, t: &Theme, p: &lazyagent_proto::types:
                 "The orchestrator may start the next task once its dependencies are merged or in review",
             );
         }
+    });
+}
+
+/// An owner project's header inside In flight (feature `hierarchy`): its
+/// colour, its id (the sidebar card's name) and how many cards.
+pub(super) fn owner_header(ui: &mut Ui, t: &Theme, id: &str, n: usize) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(RichText::new("●").small().color(t.project_color(id)));
+        ui.label(RichText::new(id).small().strong().color(t.text));
+        ui.label(RichText::new(format!("· {n}")).small().color(t.muted));
     });
 }

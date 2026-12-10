@@ -828,6 +828,7 @@ def add_owner(engine: Engine, rows: dict[str, dict[str, Any]]) -> None:
     if not enabled(engine):
         return
     hierarchy = engine.hierarchy
+    escalated = escalations(engine)
     routed = {r["key"]: r["routed"] for r in engine.overlay.decisions.values()
               if r["state"] == "open" and r.get("holder") == "orchestrator"
               and isinstance(r.get("routed"), dict)}
@@ -841,7 +842,69 @@ def add_owner(engine: Engine, rows: dict[str, dict[str, Any]]) -> None:
                              "escalates_at": info.get("escalates_at")}
             if holder != MAIN and row.get("state") == "orchestrator · looking":
                 row["state"] = f"{holder} · looking"
+        climbed = escalated.get(key)
+        if climbed is not None:
+            row["escalated"] = climbed
     hierarchy.forget(rows)
+
+
+def escalations(engine: Engine) -> dict[str, dict[str, Any]]:
+    """The items whose open brief climbed to the user through a project or
+    part orchestrator (phase H5): ``{key: {by, via}}``, ``by`` the
+    orchestrator that escalated it first, ``via`` every hop, owner first.
+    A brief only main passed on is not one (as before the hierarchy)."""
+    out: dict[str, tuple[float, dict[str, Any]]] = {}
+    for record in engine.overlay.decisions.values():
+        escalation = record.get("escalation")
+        if record.get("state") != "open" or record.get("holder") == "orchestrator" \
+                or not isinstance(escalation, dict) or not isinstance(record.get("key"), str):
+            continue
+        via = [v for v in escalation.get("via") or () if isinstance(v, str)]
+        climbed = [v for v in via if v != MAIN]
+        if not climbed:
+            by = parse_ref(escalation.get("by") or "")
+            if by is None or by == MAIN:
+                continue
+            climbed, via = [by], [by]
+        at = float(escalation.get("at") or 0.0)
+        seen = out.get(record["key"])
+        if seen is None or at >= seen[0]:
+            out[record["key"]] = (at, {"by": climbed[0], "via": via})
+    return {key: fact for key, (_, fact) in out.items()}
+
+
+def orchestrators(engine: Engine, now: float) -> list[dict[str, Any]]:
+    """``status_list``'s ``orchestrators`` (phase H5, only while enabled):
+    one entry per active orchestrator, main first, then by path: whether
+    its session runs, its last ``status_report`` note, the passes and holds
+    it has in force, and how many briefs it answered today."""
+    responder = engine.first_responder
+    held: dict[str, list[dict[str, Any]]] = {}
+    claims = engine.claims
+    for claim in (*claims.active.values(), *claims.holds.values()):
+        oid = MAIN if claim.holder == "orchestrator" else parse_ref(claim.holder)
+        if oid is not None:
+            held.setdefault(oid, []).append(
+                {"key": claim.key, "kind": claim.kind, "note": claim.note, "until": claim.until})
+    reports = engine.overlay.orch_reports
+    out = []
+    for record in engine.hierarchy.records.values():
+        if not record.active:
+            continue
+        if record.id == MAIN:
+            report = engine.overlay.orchestrator_report
+            running = responder.alive()
+        else:
+            report = reports.get(record.id)
+            running = alive(engine, record.id)
+        out.append({
+            "id": record.id, "level": record.level, "title": record.title,
+            "path": engine.hierarchy.path_of(record.id), "alive": running,
+            "report": dict(report) if report is not None else None,
+            "holds": sorted(held.get(record.id, ()), key=lambda c: (c["until"], c["key"])),
+            "today": responder.decisions_today(now, record.id),
+        })
+    return sorted(out, key=lambda o: (o["id"] != MAIN, o["path"]))
 
 
 def orchestrator_list(engine: Engine) -> dict[str, Any]:

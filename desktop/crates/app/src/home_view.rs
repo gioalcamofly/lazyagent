@@ -165,6 +165,10 @@ enum Act {
     ItemOpen(String, String),
     Undo,
     StripToggle,
+    /// The strip of orchestrators folds or unfolds (feature `hierarchy`).
+    OrchsToggle,
+    /// The filter chip: only this top-level project's lines, or all.
+    Only(Option<String>),
     RevertAction(String),
     ParkedShow,
     DoneFold,
@@ -1744,6 +1748,13 @@ impl App {
         }
         let t = self.state.theme;
         let now = unix_now();
+        // A chip whose project left Home (retired, its items gone) would
+        // hide everything with no chip to undo it: show all again.
+        if let Some(only) = self.state.home.only.clone()
+            && !self.state.home.owner_groups().contains(&only)
+        {
+            self.state.home.only = None;
+        }
         let folded = self.state.saved.home_fold;
         let focus_mode = self.state.home.focus_mode;
         // Focus mode keeps its card selected and open; a card that left
@@ -1837,6 +1848,11 @@ impl App {
         let presence = s.presence.clone();
         let orchestrator = s.orchestrator.clone();
         let actions = s.orchestrator_actions.clone();
+        // The hierarchy's strip and filter chips (empty while it is off).
+        let orchestrators = s.orchestrators.clone();
+        let orchs_open = s.saved.home_orchs_open;
+        let chips = s.home.owner_groups();
+        let only = s.home.only.clone();
         let undo = s.undo.clone().filter(|u| now - u.at < UNDO_FOR);
         let mut acts: Vec<Act> = vec![];
         let mut forms_out = forms.clone();
@@ -1893,7 +1909,7 @@ impl App {
             }
             egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width());
-            toolbar(ui, &ctx, &mut acts);
+            toolbar(ui, &ctx, &chips, only.as_deref(), &mut acts);
             if let Some(text) = &github {
                 // gh's error on hover; the rows keep their last PR data.
                 ui.add(egui::Label::new(RichText::new(text).color(t.yellow)).truncate())
@@ -1908,21 +1924,28 @@ impl App {
             if ctx.first_responder {
                 orchestrator_strip(ui, &ctx, presence.as_ref(), counts, orchestrator.as_ref(), actions.as_deref(), strip_open, &mut acts);
             }
+            if !orchestrators.is_empty() {
+                orchestrators_strip(ui, &ctx, &orchestrators, orchs_open, &mut acts);
+            }
             let zone = |ui: &mut Ui, z: Zone, forms: &mut Forms, acts: &mut Vec<Act>| {
                 let mut group: Option<&str> = None;
                 for (i, l) in lines[z as usize].iter().enumerate() {
-                    // In flight is grouped by project (home::group_by_project).
-                    let project = home::project_of(l).filter(|_| z == Zone::Flight);
-                    if let Some(p) = project
-                        && group != Some(p.id.as_str())
+                    // In flight is grouped by project (home::group_by_project):
+                    // with the hierarchy on, by the owner's top-level project.
+                    let project = home::group_of(l).filter(|_| z == Zone::Flight);
+                    if let Some(g) = project
+                        && group != Some(g.id())
                     {
                         let n = lines[z as usize][i..]
                             .iter()
-                            .take_while(|m| home::project_of(m).is_some_and(|q| q.id == p.id))
+                            .take_while(|m| home::group_of(m).is_some_and(|q| q.id() == g.id()))
                             .count();
-                        card::project_header(ui, &t, p, n);
+                        match g {
+                            home::Group::Owner(id) => card::owner_header(ui, &t, id, n),
+                            home::Group::Feeder(p) => card::project_header(ui, &t, p, n),
+                        }
                     }
-                    group = project.map(|p| p.id.as_str());
+                    group = project.map(|g| g.id());
                     line_ui(ui, &ctx, l, z, false, forms, acts);
                 }
             };
@@ -2199,6 +2222,11 @@ impl App {
                 Act::ItemOpen(sel, id) => s.open_item(sel, id),
                 Act::Undo => s.undo_last(),
                 Act::StripToggle => s.toggle_strip(),
+                Act::OrchsToggle => {
+                    s.saved.home_orchs_open = !s.saved.home_orchs_open;
+                    s.touch_saved();
+                }
+                Act::Only(id) => s.home.only = id,
                 Act::RevertAction(id) => s.revert_from_strip(&id),
             }
         }
@@ -2370,6 +2398,88 @@ fn orchestrator_strip(
                     }
                 }
             }
+        }
+    });
+}
+
+/// The orchestrators on Home (feature `hierarchy`), folded by default to
+/// one line: how many run, hold and answered today. Unfolded, one line per
+/// running orchestrator: what it says it does, what it holds, its count
+/// today.
+fn orchestrators_strip(
+    ui: &mut Ui,
+    c: &LineCtx,
+    list: &[lazyagent_proto::types::OrchestratorLine],
+    open: bool,
+    acts: &mut Vec<Act>,
+) {
+    let t = c.t;
+    let running: Vec<_> = list.iter().filter(|o| o.alive).collect();
+    let holds: usize = running.iter().map(|o| o.holds.len()).sum();
+    let today: u32 = running.iter().map(|o| o.today).sum();
+    ui.add_space(4.0);
+    egui::Frame::new().stroke(egui::Stroke::new(1.0, t.border)).corner_radius(4).inner_margin(6).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let arrow = if open { "▾" } else { "▸" };
+        let mut text = format!("{arrow} Orchestrators · {} running", running.len());
+        let stopped = list.len() - running.len();
+        if stopped > 0 {
+            text.push_str(&format!(" · {stopped} not running"));
+        }
+        text.push_str(&format!(" · {holds} held · {today} answered today"));
+        if ui
+            .add(egui::Button::new(RichText::new(text).small().color(t.text)).frame(false))
+            .on_hover_text(if open { "Fold the orchestrators" } else { "One line per running orchestrator" })
+            .clicked()
+        {
+            acts.push(Act::OrchsToggle);
+        }
+        if !open {
+            return;
+        }
+        if running.is_empty() {
+            ui.label(RichText::new("No orchestrator is running.").small().color(t.muted));
+        }
+        for o in running {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (glyph, color, name) = match o.path.first() {
+                    None => ("◆", t.cyan, "main".to_string()),
+                    Some(top) => (if o.level == "part" { "▪" } else { "■" }, t.project_color(top), o.path.join(" › ")),
+                };
+                ui.label(RichText::new(glyph).small().color(color));
+                ui.label(RichText::new(&name).small().strong().color(t.text)).on_hover_text(&o.title);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{} today", o.today)).small().color(t.muted))
+                        .on_hover_text("Briefs it answered today");
+                    if !o.holds.is_empty() {
+                        let what: Vec<String> = o
+                            .holds
+                            .iter()
+                            .map(|h| {
+                                let key = h.key.split_once(':').map(|x| x.1).unwrap_or(&h.key);
+                                let note = if h.kind == "pass" {
+                                    "passed"
+                                } else if h.note.is_empty() {
+                                    "held"
+                                } else {
+                                    &h.note
+                                };
+                                format!("{key} · {note} · {} left", left(h.until - c.now))
+                            })
+                            .collect();
+                        ui.label(RichText::new(format!("holds {}", o.holds.len())).small().color(t.cyan))
+                            .on_hover_text(what.join("\n"));
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let doing = match &o.report {
+                            Some(r) => format!("{} · {} ago", r.note, home::age(c.now - r.at)),
+                            None => "running; it has said nothing yet".to_string(),
+                        };
+                        ui.add(egui::Label::new(RichText::new(doing).small().color(t.muted)).truncate());
+                    });
+                });
+            });
         }
     });
 }
@@ -3521,8 +3631,24 @@ pub fn focus_keys(c: &KeysCtx, line: Option<&Line>) -> String {
 }
 
 /// Above the zones: focus mode and the cards' density.
-fn toolbar(ui: &mut Ui, c: &LineCtx, acts: &mut Vec<Act>) {
+fn toolbar(ui: &mut Ui, c: &LineCtx, chips: &[String], only: Option<&str>, acts: &mut Vec<Act>) {
     ui.horizontal(|ui| {
+        // A chip per owner project (feature hierarchy): "only billing"
+        // narrows every zone; a second click shows all again.
+        for id in chips {
+            let on = only == Some(id.as_str());
+            let mut text = egui::text::LayoutJob::default();
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let fmt = |color| egui::TextFormat { font_id: font.clone(), color, ..Default::default() };
+            text.append("● ", 0.0, fmt(c.t.project_color(id)));
+            let what = if on { format!("only {id} ×") } else { id.clone() };
+            text.append(&what, 0.0, fmt(if on { c.t.text } else { c.t.muted }));
+            let hover =
+                if on { "Show every project again".to_string() } else { format!("Only {id}'s cards, in every zone") };
+            if ui.selectable_label(on, text).on_hover_text(hover).clicked() {
+                acts.push(Act::Only((!on).then(|| id.clone())));
+            }
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let density = if c.comfortable { "Compact cards" } else { "Comfortable cards" };
             if ui.button(RichText::new(density).small()).on_hover_text("Card density, kept per repo").clicked() {

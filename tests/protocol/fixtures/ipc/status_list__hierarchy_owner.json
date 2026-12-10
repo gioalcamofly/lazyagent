@@ -28,6 +28,55 @@
         "queue": [],
         "report": null
       },
+      "orchestrators": [
+        {
+          "alive": false,
+          "holds": [],
+          "id": "main",
+          "level": "main",
+          "path": [],
+          "report": null,
+          "title": "Main",
+          "today": 0
+        },
+        {
+          "alive": false,
+          "holds": [],
+          "id": "billing",
+          "level": "project",
+          "path": [
+            "billing"
+          ],
+          "report": null,
+          "title": "Billing rework",
+          "today": 0
+        },
+        {
+          "alive": false,
+          "holds": [],
+          "id": "billing.api",
+          "level": "part",
+          "path": [
+            "billing",
+            "api"
+          ],
+          "report": null,
+          "title": "Billing API",
+          "today": 0
+        },
+        {
+          "alive": false,
+          "holds": [],
+          "id": "bugs",
+          "level": "project",
+          "path": [
+            "bugs"
+          ],
+          "report": null,
+          "title": "Bugs",
+          "today": 0
+        }
+      ],
       "presence": {
         "effective": "away",
         "mode": "auto",

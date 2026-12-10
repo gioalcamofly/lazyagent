@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import overlay as overlay_mod
 from lazyagent.engine.hierarchy import add_owner
+from lazyagent.engine.hierarchy import enabled as hierarchy_enabled
+from lazyagent.engine.hierarchy import orchestrators as hierarchy_orchestrators
 from lazyagent.engine.trackers import TrackerFact
 from lazyagent.engine.work_items import EXT_PREFIX
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
@@ -1276,6 +1278,9 @@ class StatusProjection:
         result["counts"].update(responder.counts(now))
         result["presence"] = responder.presence.to_dict(now)
         result["orchestrator"] = responder.report()
+        if hierarchy_enabled(self._engine):
+            # Home's orchestrator strip (proposal 0015 H5).
+            result["orchestrators"] = hierarchy_orchestrators(self._engine, now)
         result["github"] = self._engine.worktree_service.github.to_dict()
         result["generated_at"] = now
         return result

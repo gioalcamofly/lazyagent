@@ -1671,12 +1671,15 @@ class EngineMethods:
         not "agent finished" (it works on in the background).
 
         With the orchestrator's token: only ``note``, what it is doing now
-        (``status_list`` ``orchestrator.report``), tied to no work item."""
-        role, _ = self._caller(params)
+        (``status_list`` ``orchestrator.report``), tied to no work item. A
+        project or part orchestrator's the same, shown on Home's
+        orchestrator strip (``status_list`` ``orchestrators``)."""
+        role, slot = self._caller(params)
         note = params.get("note", "")
         if not isinstance(note, str):
             raise ValueError("note must be a string")
-        if role == ORCHESTRATOR_BY:
+        project = self._project_caller(slot)
+        if role == ORCHESTRATOR_BY or project is not None:
             if params.get("ball") is not None or params.get("needs_user") \
                     or params.get("outward") is not None or params.get("until") is not None:
                 raise ValueError(
@@ -1686,7 +1689,10 @@ class EngineMethods:
             if not note.strip():
                 raise ValueError("note is required: what you are doing now, in one line")
             engine = self._engine
-            report = engine.overlay.report_orchestrator(note, engine.status.clock())
+            if project is not None:
+                report = engine.overlay.report_project(project, note, engine.status.clock())
+            else:
+                report = engine.overlay.report_orchestrator(note, engine.status.clock())
             return {"key": None, "report": report, "outward": None}
         path, agent_id, key = self._worker(params, "status_report")
         ball = params.get("ball")
