@@ -401,7 +401,8 @@ class LazyAgent(App):
             return
         if data != self._hierarchy_cards:
             self._hierarchy_cards = data
-            self._apply_worktrees(self.worktrees)
+            if self.query(WorktreeList):  # not while the app winds down
+                self._apply_worktrees(self.worktrees)
 
     def _apply_worktrees(self, worktrees: list[WorktreeInfo]) -> None:
         wt_list = self.query_one(WorktreeList)
