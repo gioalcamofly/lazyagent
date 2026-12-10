@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import pathlib
 import shlex
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from lazyagent import mcp_server
 from lazyagent.agent_models import (
     DEFAULT_MODEL_TIERS,
+    ceiling_for,
     choose_model,
     cli_default_model,
     tier_of,
@@ -76,6 +78,20 @@ def test_tier_of():
     assert tier_of(None, TIERS) is None
 
 
+def test_tier_of_prefers_the_longest_match():
+    gemini = DEFAULT_MODEL_TIERS["gemini"]
+    assert tier_of("gemini-2.5-flash-lite", gemini) == "flash-lite"
+    assert tier_of("gemini-2.5-flash", gemini) == "flash"
+    assert tier_of("gemini-3-pro-preview", gemini) == "pro"
+    assert tier_of("auto", gemini) is None
+    codex = DEFAULT_MODEL_TIERS["codex"]
+    for model in codex:
+        assert tier_of(model, codex) == model
+        assert tier_of(model.upper(), codex) == model
+    # Two tiers, neither inside the other: ambiguous.
+    assert tier_of("flash-pro", gemini) is None
+
+
 def test_the_cli_default_precedence(tmp_path):
     settings = tmp_path / "claude" / "settings.json"
     settings.parent.mkdir()
@@ -87,7 +103,65 @@ def test_the_cli_default_precedence(tmp_path):
     assert cli_default_model("claude", args=["--model", "opus"], env=env) == "opus"
     assert cli_default_model("claude", args=["--model=opus"], env=env) == "opus"
     assert cli_default_model("claude", env={"HOME": str(tmp_path / "none")}) is None
+    assert cli_default_model("aider", env=env) is None
+
+
+def test_the_codex_cli_default(tmp_path):
+    home = tmp_path / "codex"
+    home.mkdir()
+    env = {"HOME": str(tmp_path / "none"), "CODEX_HOME": str(home)}
     assert cli_default_model("codex", env=env) is None
+    (home / "config.toml").write_text(
+        'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n'
+        '[mcp_servers.x]\nmodel = "not this one"\n'
+    )
+    assert cli_default_model("codex", env=env) == "gpt-6.2-sol"
+    for args in (["-m", "o3"], ["--model", "o3"], ["--model=o3"], ["-c", "model=o3"],
+                 ["-c", 'model="o3"']):
+        assert cli_default_model("codex", args=args, env=env) == "o3", args
+    (home / "config.toml").write_text("not toml [")
+    assert cli_default_model("codex", env=env) is None
+    # Without CODEX_HOME: ~/.codex.
+    (tmp_path / "h" / ".codex").mkdir(parents=True)
+    (tmp_path / "h" / ".codex" / "config.toml").write_text('model = "gpt-6.2-sol"\n')
+    assert cli_default_model("codex", env={"HOME": str(tmp_path / "h")}) == "gpt-6.2-sol"
+
+
+def test_the_gemini_cli_default(tmp_path):
+    home = tmp_path / "g"
+    (home / ".gemini").mkdir(parents=True)
+    settings = home / ".gemini" / "settings.json"
+    env = {"HOME": str(home)}
+    assert cli_default_model("gemini", env=env) is None
+    settings.write_text(json.dumps({"model": {"name": "gemini-2.5-flash"}}))
+    assert cli_default_model("gemini", env=env) == "gemini-2.5-flash"
+    settings.write_text(json.dumps({"model": "gemini-2.5-pro"}))  # not a documented shape
+    assert cli_default_model("gemini", env=env) is None
+    env["GEMINI_MODEL"] = "flash-lite"
+    assert cli_default_model("gemini", env=env) == "flash-lite"
+    assert cli_default_model("gemini", args=["-m", "pro"], env=env) == "pro"
+    assert cli_default_model("gemini", args=["-c", "model=pro"], env=env) == "flash-lite"
+    other = tmp_path / "other"
+    (other / ".gemini").mkdir(parents=True)
+    (other / ".gemini" / "settings.json").write_text(json.dumps({"model": {"name": "pro"}}))
+    assert cli_default_model("gemini", env={"HOME": str(home), "GEMINI_CLI_HOME": str(other)}) == "pro"
+
+
+def test_codex_and_gemini_clamp_to_their_cli_default():
+    codex = DEFAULT_MODEL_TIERS["codex"]
+    choice = choose_model(codex[-1], codex, "default", codex[1])
+    assert (choice.model, choice.clamped_from) == (codex[1], codex[-1])
+    gemini = DEFAULT_MODEL_TIERS["gemini"]
+    choice = choose_model("pro", gemini, "default", "gemini-2.5-flash")
+    assert (choice.model, choice.clamped_from) == ("flash", "pro")
+    assert choose_model("flash-lite", gemini, "default", "gemini-2.5-flash").clamped_from is None
+
+
+def test_ceiling_for():
+    assert ceiling_for("sonnet", "codex") == "sonnet"
+    table = {"claude": "sonnet", "gemini": "flash"}
+    assert ceiling_for(table, "gemini") == "flash"
+    assert ceiling_for(table, "codex") == "default"
 
 
 # --- Config ---------------------------------------------------------------
@@ -107,8 +181,22 @@ def test_config_reads_the_ceiling_and_tiers(tmp_path, caplog):
     agent = load_config(tmp_path).agent
     assert agent.model_ceiling == "sonnet"
     assert agent.models["claude"] == ["haiku", "sonnet", "opus", "mythic"]
-    assert "codex" not in agent.models
+    assert agent.models["codex"] == DEFAULT_MODEL_TIERS["codex"], "a bad list keeps the default"
+    assert agent.models["gemini"] == DEFAULT_MODEL_TIERS["gemini"]
     assert "ignoring [agents.models] codex" in caplog.text
+
+
+def test_config_reads_a_ceiling_per_provider(tmp_path, caplog):
+    (tmp_path / ".lazyagent.toml").write_text(
+        '[agents]\nmodel_ceiling = { claude = "sonnet", gemini = "flash" }\n'
+        '[agents.models]\ngemini = ["flash", "pro"]\n'
+    )
+    agent = load_config(tmp_path).agent
+    assert agent.model_ceiling == {"claude": "sonnet", "gemini": "flash"}
+    assert agent.models["gemini"] == ["flash", "pro"]
+    (tmp_path / ".lazyagent.toml").write_text('[agents]\nmodel_ceiling = { claude = 3 }\n')
+    assert load_config(tmp_path).agent.model_ceiling == "default"
+    assert "ignoring [agents] model_ceiling" in caplog.text
 
 
 # --- Command line ---------------------------------------------------------
@@ -129,6 +217,75 @@ def test_claude_gets_the_model_flag(tmp_path):
     ))
     assert argv[1:3] == ["--resume", "conv-1"]
     assert argv[argv.index("--model") + 1] == "haiku"
+
+
+def test_codex_and_gemini_get_the_model_flag(tmp_path):
+    for name, model in (("codex", "gpt-6.2-sol"), ("gemini", "flash")):
+        provider = get_agent_provider(name)
+        ctx = _ctx(provider, tmp_path)
+        assert "-m" not in _argv(provider.build_command(str(tmp_path), runtime_context=ctx))
+        argv = _argv(provider.build_command(str(tmp_path), runtime_context=ctx, model=model))
+        assert argv[argv.index("-m") + 1] == model, name
+    # A Codex resume: the subcommand first, then the flag.
+    codex = get_agent_provider("codex")
+    argv = _argv(codex.build_command(
+        str(tmp_path), runtime_context=_ctx(codex, tmp_path), model="gpt-6.2-sol",
+        resume_conversation="conv-1",
+    ))
+    assert argv[:3] == ["codex", "resume", "conv-1"]
+    assert argv[argv.index("-m") + 1] == "gpt-6.2-sol"
+    gemini = get_agent_provider("gemini")
+    argv = _argv(gemini.build_command(
+        str(tmp_path), runtime_context=_ctx(gemini, tmp_path), model="pro",
+        resume_conversation="conv-2", instruction="go",
+    ))
+    assert argv[1:3] == ["--resume", "conv-2"]
+    assert argv[argv.index("-m") + 1] == "pro" and argv[-2:] == ["-i", "go"]
+
+
+def test_codex_keeps_the_users_model_in_its_own_home(tmp_path):
+    user = tmp_path / "user-codex"
+    user.mkdir()
+    (user / "config.toml").write_text(
+        'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\napproval_policy = "never"\n'
+    )
+    codex = get_agent_provider("codex")
+    ctx = codex.build_runtime_context(
+        str(tmp_path), socket_path="/tmp/sock", env={"CODEX_HOME": str(user)}
+    )
+    own = ctx.env_overrides["CODEX_HOME"]
+    assert own != str(user)
+    from lazyagent.agent_models import tomllib
+
+    config = tomllib.loads((tmp_path / own / "config.toml").read_text())
+    assert config["model"] == "gpt-6.2-sol"
+    assert config["model_reasoning_effort"] == "high"
+    assert "approval_policy" not in config
+    assert "lazyagent" in json.dumps(config["mcp_servers"])
+    # The ceiling reads the same file.
+    assert cli_default_model("codex", env={"CODEX_HOME": str(user)}) == "gpt-6.2-sol"
+    # Nothing to carry: only the MCP server.
+    bare = codex.build_runtime_context(
+        str(tmp_path), socket_path="/tmp/sock", env={"HOME": str(tmp_path / "none")}
+    )
+    config = tomllib.loads((tmp_path / bare.env_overrides["CODEX_HOME"] / "config.toml").read_text())
+    assert "model" not in config
+
+
+def test_gemini_keeps_the_users_model_in_its_own_home(tmp_path):
+    user = tmp_path / "user"
+    (user / ".gemini").mkdir(parents=True)
+    (user / ".gemini" / "settings.json").write_text(
+        json.dumps({"model": {"name": "gemini-2.5-flash"}, "theme": "x"})
+    )
+    gemini = get_agent_provider("gemini")
+    ctx = gemini.build_runtime_context(
+        str(tmp_path), socket_path="/tmp/sock", env={"HOME": str(user)}
+    )
+    own = pathlib.Path(ctx.env_overrides["GEMINI_CLI_HOME"]) / ".gemini" / "settings.json"
+    settings = json.loads(own.read_text())
+    assert settings["model"] == {"name": "gemini-2.5-flash"}
+    assert "theme" not in settings and "mcpServers" in settings
 
 
 def _ctx(provider, path):
@@ -217,6 +374,24 @@ async def test_a_provider_without_models_refuses_one(engine):  # noqa: F811
 
 
 @pytestmark_asyncio
+async def test_a_codex_spawn_is_clamped_to_its_config_model(engine, tmp_path, monkeypatch):  # noqa: F811
+    _with_model_flag(engine)
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "config.toml").write_text('model = "gpt-6.2-sol"\n')
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    codex = DEFAULT_MODEL_TIERS["codex"]
+    choice = engine.model_choice("codex", codex[-1])
+    assert (choice.model, choice.clamped_from) == ("gpt-6.2-sol", codex[-1])
+    # A per-provider ceiling pins it; claude keeps its own.
+    engine.config.agent.model_ceiling = {"codex": codex[0], "claude": "sonnet"}
+    assert engine.model_choice("codex", codex[1]).model == codex[0]
+    assert engine.model_choice("claude", "opus").model == "sonnet"
+    with pytest.raises(ValueError, match="Unknown model 'opus'.*gpt-"):
+        engine.model_choice("codex", "opus")
+
+
+@pytestmark_asyncio
 async def test_status_rows_show_the_model(engine):  # noqa: F811
     _with_model_flag(engine)
     feat = engine.feat
@@ -277,3 +452,18 @@ async def test_a_restore_with_a_removed_alias_uses_the_cli_default(engine, caplo
     assert _model_flag(engine, feat, agent.agent_id) is None
     assert engine.manifest.get(feat, agent.agent_id).model is None
     assert "restored on the CLI's default" in caplog.text
+
+
+@pytestmark_asyncio
+async def test_a_codex_restore_keeps_the_model(engine):  # noqa: F811
+    _with_model_flag(engine)
+    feat = engine.feat
+    agent = await engine.spawn_agent(feat, provider_name="codex", model="gpt-6-luna")
+    entry = engine.manifest.get(feat, agent.agent_id)
+    assert (entry.provider, entry.model) == ("codex", "gpt-6-luna")
+    engine.stop_agent(feat, agent.agent_id)
+    entry.conversation_id = "conv-codex"
+    engine.manifest.restorable[entry.id] = entry
+    result = await engine.restore_agents(env=None)
+    assert result["failed"] == []
+    assert _model_flag(engine, feat, agent.agent_id) == "gpt-6-luna"

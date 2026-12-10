@@ -14,6 +14,12 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from lazyagent.agent_models import (
+    codex_config_defaults,
+    codex_config_path,
+    gemini_settings_model,
+    gemini_settings_path,
+)
 from lazyagent.agent_prompt import read_claude_prompt
 
 log = logging.getLogger(__name__)
@@ -269,6 +275,7 @@ class AgentProvider:
         cross_session_inbound: str | None = None,
         agent_token: str | None = None,
         notes_path: str | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> ProviderRuntimeContext:
         """Build provider-specific runtime metadata for the spawned session.
 
@@ -278,7 +285,9 @@ class AgentProvider:
         ``IDENTITY_ENV``): how the engine tells which agent calls it (the
         notes tools' "my notes"). ``notes_path`` (the
         agent's notes file) is for Claude's notes hook, the one provider
-        whose hooks can re-inject them.
+        whose hooks can re-inject them. ``env``: the environment the agent
+        starts from (None: this process's), where Codex and Gemini find the
+        user's config whose default model they keep.
         """
         if self.name == "claude":
             return _build_claude_runtime_context(
@@ -291,11 +300,11 @@ class AgentProvider:
             )
         if self.name == "codex":
             return _build_codex_runtime_context(
-                self, worktree_path, socket_path, agent_token
+                self, worktree_path, socket_path, agent_token, env
             )
         if self.name == "gemini":
             return _build_gemini_runtime_context(
-                self, worktree_path, socket_path, agent_token
+                self, worktree_path, socket_path, agent_token, env
             )
         return ProviderRuntimeContext(
             provider_name=self.name,
@@ -384,6 +393,7 @@ PROVIDERS = {
         resume_pick_args=("resume",),
         resume_last_args=("resume", "--last"),
         resume_is_subcommand=True,
+        model_flag="-m",
     ),
     "gemini": AgentProvider(
         name="gemini",
@@ -394,6 +404,7 @@ PROVIDERS = {
         resume_pick_args=("--resume",),
         resume_last_args=("--resume",),
         instruction_flag="-i",
+        model_flag="-m",
     ),
 }
 
@@ -457,6 +468,7 @@ def _build_gemini_runtime_context(
     worktree_path: str,
     socket_path: str | None = None,
     agent_token: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> ProviderRuntimeContext:
     temp_dir = Path(tempfile.mkdtemp(prefix="lazyagent-gemini-telemetry-"))
     telemetry_log_path = temp_dir / "telemetry.jsonl"
@@ -475,7 +487,7 @@ def _build_gemini_runtime_context(
         # than "python3" — for pipx/isolated-venv installs, PATH's
         # `python3` is the system one and doesn't have lazyagent
         # installed, so the MCP server would fail to start.
-        settings = {
+        settings: dict[str, Any] = {
             "mcpServers": {
                 MCP_SERVER_NAME: {
                     "command": sys.executable,
@@ -484,6 +496,11 @@ def _build_gemini_runtime_context(
                 }
             }
         }
+        # The user's model stays the CLI default (agent_models reads the
+        # same one as the model ceiling); a -m of ours still wins.
+        user_model = gemini_settings_model(gemini_settings_path(env))
+        if user_model:
+            settings["model"] = {"name": user_model}
         (gemini_home / ".gemini" / "settings.json").write_text(
             json.dumps(settings), encoding="utf-8"
         )
@@ -507,6 +524,7 @@ def _build_codex_runtime_context(
     worktree_path: str,
     socket_path: str | None = None,
     agent_token: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> ProviderRuntimeContext:
     temp_dir = Path(tempfile.mkdtemp(prefix="lazyagent-codex-events-"))
     app_server_log_path = temp_dir / "app-server-events.jsonl"
@@ -527,8 +545,13 @@ def _build_codex_runtime_context(
         codex_home.mkdir(exist_ok=True)
         # See note in the gemini context builder: sys.executable handles
         # pipx/isolated-venv installs that "python3" misses.
+        # The user's model (and reasoning effort) stay the CLI default
+        # (agent_models reads the same as the model ceiling); top-level keys
+        # come before any table. A -m of ours still wins.
+        carried = codex_config_defaults(codex_config_path(env))
         config_toml = (
-            f'[mcp_servers.{MCP_SERVER_NAME}]\n'
+            "".join(f"{key} = {json.dumps(value)}\n" for key, value in carried.items())
+            + f'[mcp_servers.{MCP_SERVER_NAME}]\n'
             f'command = {json.dumps(sys.executable)}\n'
             f'args = ["-m", "lazyagent.mcp_server"]\n'
             f'\n[mcp_servers.{MCP_SERVER_NAME}.env]\n'

@@ -64,7 +64,8 @@ class AgentConfig:
     permission_mode: str | None = None
     # [agents] model_ceiling: the highest tier spawn_agent's model may ask
     # for; "default" is the CLI's own default at spawn time (agent_models).
-    model_ceiling: str = "default"
+    # A table sets it per provider (a provider it leaves out: "default").
+    model_ceiling: str | dict[str, str] = "default"
     # [agents.models]: per provider, its model aliases lowest tier first.
     models: dict[str, list[str]] = field(
         default_factory=lambda: {k: list(v) for k, v in DEFAULT_MODEL_TIERS.items()}
@@ -379,6 +380,10 @@ def _model_config(agents: object, where: object) -> dict[str, Any]:
     ceiling = agents.get("model_ceiling")
     if isinstance(ceiling, str) and ceiling.strip():
         out["model_ceiling"] = ceiling.strip()
+    elif isinstance(ceiling, dict) and all(
+        isinstance(v, str) and v.strip() for v in ceiling.values()
+    ):
+        out["model_ceiling"] = {k: v.strip() for k, v in ceiling.items()}
     elif ceiling is not None:
         log.warning("%s: ignoring [agents] model_ceiling %r", where, ceiling)
     models = agents.get("models")
