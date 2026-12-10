@@ -373,6 +373,21 @@ impl Line {
     }
 
     /// The item behind the top one with this id.
+    /// The open brief the line carries, its top's or one behind it: its
+    /// decision id, and the brief when the client has it.
+    pub fn open_brief(&self) -> Option<(String, Option<&Decision>)> {
+        if self.ghost.is_some() {
+            return None;
+        }
+        if let Some(id) = self.top.as_ref().filter(|t| t.kind == "decision").and_then(|t| t.decision_id.clone()) {
+            return Some((id, self.brief.as_ref()));
+        }
+        self.under.iter().find_map(|u| {
+            let id = u.top.as_ref().filter(|t| t.kind == "decision")?.decision_id.clone()?;
+            Some((id, u.brief.as_ref()))
+        })
+    }
+
     pub fn under_item(&self, id: &str) -> Option<&Under> {
         self.under.iter().find(|u| u.item.id == id)
     }
@@ -1001,6 +1016,12 @@ pub struct Home {
     /// Where focus mode was in the inbox: when its card leaves (approved,
     /// parked), the next one takes its place.
     pub focus_at: usize,
+    /// The open card shows in the detail pane (Home is wide enough), as
+    /// last drawn: `n` there shows the agent's notes in the pane.
+    pub pane_on: bool,
+    /// The pane shows its card's agent notes (the card's sel); hidden by
+    /// default.
+    pub pane_notes: Option<String>,
     /// The first complete lines came: from then on, nothing reorders
     /// between cut points (before, every update is a cut).
     pub ready: bool,

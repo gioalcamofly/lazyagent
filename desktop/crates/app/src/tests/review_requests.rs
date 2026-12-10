@@ -230,7 +230,9 @@ fn home_review_requests_screenshots() {
         }
         h.key_press(egui::Key::Enter);
         h.run_steps(5);
-        h.get_by_label("Open PR to review  (p)");
+        // The detail pane's buttons say their key after a dot.
+        let pane = width - 200.0 >= crate::home_view::PANE_MIN_WIDTH;
+        h.get_by_label(if pane { "Open PR to review · p" } else { "Open PR to review  (p)" });
         shot(&mut h, &format!("review-requests-expanded-{tag}"));
     }
 }

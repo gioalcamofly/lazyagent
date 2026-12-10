@@ -5582,10 +5582,10 @@ fn home_i4e_screenshots() {
         h.get_by_label("Round (+1 next)");
         h.get_by_label("1 parked needs you ▸");
         h.get_by_label("Approve  (a)");
-        // The list stops at CONTENT_MAX: the age sits near its state.
+        // The list fills Home: the age sits inside the window, right of its state.
         let left = h.get_by_label("In flight").rect().min.x;
         let age = h.get_all_by_label("11m").map(|n| n.rect().max.x).fold(0.0_f32, f32::max);
-        assert!(age > left && age - left <= crate::home_view::CONTENT_MAX + 20.0, "{age} vs {left}");
+        assert!(age > left && age <= width, "{age} vs {left}");
         let out = std::env::temp_dir();
         let shot = |h: &mut Harness<'static, App>, name: &str| match h.render() {
             Ok(image) => {

@@ -15,7 +15,7 @@ const ICON_W: f32 = 16.0;
 pub const QUICK_ACTIONS: usize = 3;
 
 /// The title without the PR number (an icon of its own here).
-fn title(l: &Line) -> String {
+pub(super) fn title(l: &Line) -> String {
     match l.row.as_ref().and_then(|r| r.pr.as_ref()) {
         Some(pr) => l.name.strip_suffix(&format!(" #{}", pr.number)).unwrap_or(&l.name).to_string(),
         None => l.name.clone(),
@@ -64,7 +64,7 @@ fn owner(c: &LineCtx, l: &Line, shown: Zone) -> (&'static str, Color32) {
 }
 
 /// What the line asks of the user (its verb) or who has it.
-fn status_word(c: &LineCtx, l: &Line, shown: Zone) -> (String, Color32) {
+pub(super) fn status_word(c: &LineCtx, l: &Line, shown: Zone) -> (String, Color32) {
     if inbox(shown) {
         return (l.verb().to_string(), zone_color(c.t, shown));
     }
@@ -105,7 +105,7 @@ pub fn owner_glyph(word: &str) -> &'static str {
     }
 }
 
-fn icon_of(c: &LineCtx, l: &Line, shown: Zone) -> (&'static str, Color32, String) {
+pub(super) fn icon_of(c: &LineCtx, l: &Line, shown: Zone) -> (&'static str, Color32, String) {
     let t = c.t;
     if l.ghost.is_some() {
         return ("↳", t.purple, "an item under a quicker line".to_string());
