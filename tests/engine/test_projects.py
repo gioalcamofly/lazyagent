@@ -240,7 +240,7 @@ async def test_only_the_user_or_main_creates(pty):
 
     # A project orchestrator may not (no orchestrator one level sideways).
     engine._tokens["tok-billing"] = (BILLING_KEY, "")
-    with pytest.raises(ValueError, match="orch:billing creates no orchestrators"):
+    with pytest.raises(ValueError, match="orch:billing creates no orchestrators but its own parts"):
         await methods.orchestrator_create({"title": "Bugs", "caller": "tok-billing"})
     assert set(engine.hierarchy.records) == {MAIN, "billing"}
 
@@ -264,7 +264,9 @@ async def test_bad_params_create_nothing(pty):
     for params, match in [
         ({}, "title is required"),
         (_real(small_changes="sometimes"), "small_changes"),
-        ({"title": "API", "level": "part"}, "later phase"),
+        ({"title": "API", "level": "part"}, "needs its project"),
+        ({"title": "API", "level": "part", "parent": "nope"}, "is none"),
+        ({"title": "API", "level": "team"}, "level must be"),
         ({"title": "Billing", "id": "billing.api"}, "no '.'"),
         ({"title": "X", "model": "gigantic"}, "gigantic"),
     ]:

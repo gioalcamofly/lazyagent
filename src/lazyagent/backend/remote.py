@@ -751,6 +751,18 @@ class RemoteBackend(Backend):
         except ValueError:
             return []  # an engine without a restart manifest
 
+    async def hierarchy_cards(self) -> dict[str, Any] | None:
+        from lazyagent.engine.hierarchy import cards_from_payloads
+
+        try:
+            tree = await self.request("orchestrator_list")
+            if not tree.get("enabled"):
+                return None
+            rows = (await self.request("status_list"))["rows"]
+        except (ValueError, KeyError, EngineUnavailable):
+            return None  # an older engine, or none right now
+        return cards_from_payloads(tree, rows)
+
     async def restore_agents(
         self, ids: list[str] | None = None
     ) -> dict[str, list[dict[str, Any]]]:

@@ -326,8 +326,11 @@ worktree on it) or a pseudo one (`kind="pseudo"`: "bugs", "misc"; PRs to the \
 default branch). It runs in its project folder with a long-lived worker for \
 small changes; `orchestrator_list` shows the tree and who owns each work item. \
 Pass a project's work to its orchestrator rather than spawning its workers \
-yourself. No orchestrator edits the repo, you included: workers make every \
-change.
+yourself. A project may have parts (`orchestrator_create(level="part", \
+parent=<project>, title, scope)`, at most `max_parts_per_project`): part \
+orchestrators for a piece of the project that owns worktrees and waits on CI \
+or review; its orchestrator usually creates them. No orchestrator edits the \
+repo, you included: workers make every change.
 
 A project's briefs, questions and finished work go to its orchestrator first; \
 what it escalates comes to you (one hop: "escalated to orchestrator: <note>" \

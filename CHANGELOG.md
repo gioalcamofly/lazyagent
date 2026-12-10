@@ -42,6 +42,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   orchestrator), acts only on its own items, worktrees and agents, creates
   no orchestrator and never removes a worktree; its worktrees start from
   its base branch
+- Part orchestrators (`[hierarchy] enabled`): `orchestrator_create` with
+  `level="part"` and `parent` (the user, main, or that project's own
+  orchestrator; never a part; at most `max_parts_per_project` per project)
+  starts `<project>.<part>`, a session in a folder under its project's
+  (`parts/<part>/`: `MANDATE.md` with its scope, `PLAN.md`, `NOTES.md`,
+  `AGENTS.md`). A part owns the worktrees it creates (they start from its
+  project's base branch) and the workers it spawns, within its project's
+  share; it creates no orchestrator and moves nothing; it answers quick
+  briefs only by default (`[hierarchy.mandate.part] away_allow`); its
+  workers' briefs come to it first and climb to its project after
+  `escalate_after_min.part` (5 min) or on `decision_escalate`.
+  `restart --restore` brings it back. Experimental: `[hierarchy] part_mode
+  = "subagent"` writes a part as a Claude subagent of its project's
+  session (`.claude/agents/<part>.md` in the project folder) instead of a
+  session; the project answers for it
+- TUI sidebar as cards when the orchestrator hierarchy is on and has a
+  project: one bordered card per orchestrator (main, then each project
+  with its parts inside), the level glyph (◆ ■ ▪) and the project's colour
+  on the border, each project's and part's header with its base or kind
+  and its session's state. j/k walk the rows as before; no drag, no
+  dialogs. Off, the flat list it was
 - Per-project shares of the spawn caps (`[hierarchy.shares]`, defaults 6
   running agents and 15 spawns a day; the global caps still bind): a spawn
   into a project's item past one is refused and says which.

@@ -14,6 +14,12 @@ from lazyagent.models import (
     dominant_state,
 )
 from lazyagent.widgets.orchestrator_panel import ORCHESTRATOR_KEY
+from lazyagent.widgets.sidebar_cards import (
+    SESSION_PREFIX,
+    Card,
+    OrchestratorCardItem,
+    frame,
+)
 
 
 def format_agent_status(state: AgentState) -> str:
@@ -119,6 +125,9 @@ class WorktreeListItem(ListItem):
         background: $primary-background-darken-2;
         border-left: tall $primary;
     }
+    WorktreeListItem.-in-part {
+        padding: 0 1 0 3;
+    }
     """
 
     def __init__(
@@ -215,28 +224,70 @@ class WorktreeList(ListView):
         self,
         worktrees: list[WorktreeInfo],
         agent_states: dict[str, dict[str, AgentState]] | None = None,
+        cards: list[Card] | None = None,
     ) -> None:
         """Replace the list contents, restoring per-agent state if provided.
 
         ``agent_states`` is the app's two-level registry: outer key is a
         worktree path (or ``ORCHESTRATOR_KEY``), inner maps agent id to state.
+        ``cards`` (proposal 0015 H6; see sidebar_cards.build_cards) groups
+        the rows by orchestrator; None keeps the flat list.
         """
         removed = self.clear()
         agent_states = agent_states or {}
         orch_states = agent_states.get(ORCHESTRATOR_KEY, {})
         orch_state = dominant_state(orch_states.values()) if orch_states else None
-        mounted = self.extend([
-            OrchestratorListItem(agent_state=orch_state),
-            *(
-                WorktreeListItem(wt, agent_states=agent_states.get(wt.path, {}))
-                for wt in worktrees
-            ),
-        ])
+        if cards is None:
+            items: list[ListItem] = [
+                OrchestratorListItem(agent_state=orch_state),
+                *(
+                    WorktreeListItem(wt, agent_states=agent_states.get(wt.path, {}))
+                    for wt in worktrees
+                ),
+            ]
+        else:
+            items = self._card_items(cards, agent_states, orch_state)
+        mounted = self.extend(items)
         self._rebuild = (removed, mounted)
 
+    @staticmethod
+    def _card_items(
+        cards: list[Card],
+        agent_states: dict[str, dict[str, AgentState]],
+        orch_state: AgentState | None,
+    ) -> list[ListItem]:
+        """The rows of every card, each card framed by its border."""
+        items: list[ListItem] = []
+        for card in cards:
+            rows: list[tuple[ListItem, int]] = []
+            if card.level == "main":
+                rows.append((OrchestratorListItem(agent_state=orch_state), 2))
+            else:
+                header = OrchestratorCardItem(
+                    card, agent_states.get(SESSION_PREFIX + card.id, {}))
+                rows.append((header, 2))
+            for wt in card.worktrees:
+                rows.append((WorktreeListItem(wt, agent_states=agent_states.get(wt.path, {})), 4))
+            for part in card.parts:
+                rows.append((OrchestratorCardItem(
+                    part, agent_states.get(SESSION_PREFIX + part.id, {})), 2))
+                for wt in part.worktrees:
+                    item = WorktreeListItem(wt, agent_states=agent_states.get(wt.path, {}))
+                    item.add_class("-in-part")
+                    rows.append((item, 4))
+            frame(rows, card)
+            items.extend(item for item, _ in rows)
+        return items
+
     def update_agent_states(self, key: str, states: dict[str, AgentState]) -> None:
-        """Update the sidebar item for a worktree path or ORCHESTRATOR_KEY."""
-        if key == ORCHESTRATOR_KEY:
+        """Update the sidebar item for a worktree path, ORCHESTRATOR_KEY or
+        a project's or part's session (``__orch__:<id>``, its card header)."""
+        if key.startswith(SESSION_PREFIX):
+            for child in self.children:
+                if isinstance(child, OrchestratorCardItem) and child.session_key == key:
+                    child.update_agent_states(states)
+                    break
+        elif key == ORCHESTRATOR_KEY:
             state = dominant_state(states.values()) or AgentState()
             for child in self.children:
                 if isinstance(child, OrchestratorListItem):
