@@ -396,6 +396,20 @@
       "required": ["decision"],
       "properties": {"decision": {"$ref": "methods.json#/$defs/decision"}}
     },
+    "hierarchy.changed": {
+      "type": "object",
+      "description": "Feature hierarchy (proposal 0015): the tree or an owner changed: an orchestrator created, an orchestrator moved (a part to another project) or an item moved (hierarchy_move). Read orchestrator_list again.",
+      "required": ["change"],
+      "properties": {
+        "change": {"type": "string", "x-known-values": ["created", "moved", "item_moved", "retired"]},
+        "id": {"type": "string", "description": "The orchestrator created or moved."},
+        "key": {"type": "string", "description": "The work item moved."},
+        "from": {"type": "string", "description": "The owner or parent before."},
+        "to": {"type": "string", "description": "The owner or parent now."},
+        "by": {"type": "string", "description": "user, orchestrator (main) or orch:<id>."},
+        "at": {"type": "number"}
+      }
+    },
     "ui_command_name": {
       "type": "string",
       "description": "Open set: a hosted UI ignores a command it does not know.",

@@ -174,6 +174,7 @@ pub const KEYMAP: &[(&str, &str, &str)] = &[
     ("Ctrl+=  Ctrl+−  Ctrl+0", "Terminal font size: larger, smaller, default", "Anywhere"),
     ("J  K  ↓  ↑", "Next / previous worktree; Enter: its agent", "Sidebar"),
     ("Tab  Shift+Tab", "Next / previous orchestrator card (the hierarchy on)", "Sidebar"),
+    ("m", "Move the selected worktree or part to another orchestrator (the hierarchy on)", "Sidebar"),
     ("←  →", "Fold / unfold the card (header and counts only)", "Sidebar"),
     ("Shift+N", "New project orchestrator (a part when a project is selected)", "Outside a terminal"),
     ("J  K  ↓  ↑  Enter", "Next / previous line; Enter: answer a Now item, else expand", "Home"),

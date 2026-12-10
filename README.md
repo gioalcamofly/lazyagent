@@ -396,8 +396,10 @@ remove = "git worktree remove ../{name}"
 # session in a folder under its project's that owns its own worktrees. The TUI's
 # and the desktop's sidebars group the rows in one card per orchestrator, and
 # the desktop's Home groups by owner project, with a filter chip per project and
-# a strip of orchestrators. Off (the default): no owner on the rows, nothing is
-# recorded, and everything routes to main as before.
+# a strip of orchestrators. hierarchy_move (and `m` or a drag in the desktop's
+# card sidebar) gives an item another owner: its open briefs follow it. Off (the
+# default): no owner on the rows, nothing is recorded, and everything routes to
+# main as before.
 # enabled = false
 # max_projects = 6
 # max_parts_per_project = 2

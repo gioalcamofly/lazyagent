@@ -484,6 +484,54 @@ async def orchestrator_create(
 
 
 @mcp.tool()
+async def hierarchy_move(
+    to: str,
+    key: str | None = None,
+    orch_id: str | None = None,
+    retarget: bool = False,
+    dry_run: bool = False,
+    note: str = "",
+) -> dict:
+    """Move a work item to another owner orchestrator, or a part to another
+    project ([hierarchy] enabled). The new owner answers the item's briefs
+    from now on: its routed open briefs re-route there, a hold of the old
+    owner chain ends, and the worker's next finished turn is held for the
+    new owner.
+
+    Who may: the main orchestrator moves any item, and a part to another
+    project; a project orchestrator moves only items it or its parts own,
+    to itself or one of its parts (it is refused with the rule otherwise);
+    a part or a worker moves nothing.
+
+    When to use: an item is in the wrong project, or a project hands a task
+    to one of its parts. Try dry_run first when unsure: it reports the
+    effects, including a base mismatch (the PR targets another base than
+    the new owner's). The engine never retargets a PR: pass retarget=True
+    to have the new owner's orchestrator asked to tell the worker.
+
+    Args:
+        to: The orchestrator to move it to: "orch:<id>" or "<id>" ("main").
+        key: The work item ("<repo>:<branch>") to move.
+        orch_id: Or a part orchestrator to move to another project.
+        retarget: With a base mismatch, ask the new owner to retarget.
+        dry_run: Report the effects without changing anything.
+        note: Why, one line (timeline and notes).
+
+    Returns:
+        Object with what, from, to, rerouted (briefs and who holds them
+        now), holds_ended, base_mismatch ({pr, base, want} or null),
+        retarget and open_briefs.
+    """
+    params: dict = {"to": to, "retarget": retarget, "dry_run": dry_run}
+    for name, value in (("key", key), ("orch_id", orch_id)):
+        if value is not None:
+            params[name] = value
+    if note:
+        params["note"] = note
+    return await _get_client().call("hierarchy_move", _add_caller(params))
+
+
+@mcp.tool()
 async def rules_explain(key: str) -> dict:
     """Why a work item's row is in its state, from the engine's rules: the
     rule that matched (built-in, or the user's global or repo rules.toml,

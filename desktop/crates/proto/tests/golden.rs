@@ -167,6 +167,8 @@ fn every_success_fixture_of_a_method_we_use_decodes_losslessly() {
             "orchestrator_list" => round_trip::<OrchestratorList>(case, result),
             // The create dialog (proposal 0015 H2; the app's from H3).
             "orchestrator_create" => round_trip::<OrchestratorCreated>(case, result),
+            // The move dialog and drag-and-drop (proposal 0015 H4).
+            "hierarchy_move" => round_trip::<HierarchyMoved>(case, result),
             other => panic!("{case}: a fixture for {other}, which this test does not know: decide"),
         }
         checked += 1;
@@ -241,6 +243,7 @@ const METHODS_USED: &[&str] = &[
     "prompts_apply",
     "settings_get",
     "settings_set",
+    "hierarchy_move",
 ];
 
 /// Events in events.json that the desktop app deliberately ignores.

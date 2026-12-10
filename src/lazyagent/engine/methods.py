@@ -283,6 +283,7 @@ class EngineMethods:
             "status_list": self.status_list,
             "orchestrator_list": self.orchestrator_list,
             "orchestrator_create": self.orchestrator_create,
+            "hierarchy_move": self.hierarchy_move,
             "actionables_list": self.actionables_list,
             "actionables_get": self.actionables_get,
             "actionables_mark": self.actionables_mark,
@@ -1280,6 +1281,20 @@ class EngineMethods:
             projects.create(self._engine, params, by=role, caps=caps),
             timeout=_OP_TIMEOUT * 2,
         )
+
+    async def hierarchy_move(self, params: dict) -> Any:
+        """Move a work item to another owner orchestrator, or a part to
+        another project (proposal 0015 H4). Params: key (a work item) or
+        orch_id (a part), to (``orch:<id>`` or ``<id>``), retarget (with a
+        base mismatch, ask the new owner to have the worker retarget its
+        PR), dry_run (report the effects, change nothing), note. The user
+        and main move anything but main; a project only its own items, to
+        itself or its parts; a part or a worker nothing. Returns the
+        effects: re-routed briefs, ended holds, the base mismatch."""
+        role, slot = self._caller(params)
+        from lazyagent.engine import moves
+
+        return moves.move(self._engine, params, role=role, slot=slot)
 
     async def status_list(self, params: dict) -> Any:
         """The work items (proposal 0013): one row per branch with who has

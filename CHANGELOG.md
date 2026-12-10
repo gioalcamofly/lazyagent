@@ -108,6 +108,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   project orchestrator" (a part with a project selected), which calls
   `orchestrator_create` and says "not available" on engines without it.
   Off, or with main only, the sidebar is the single list it was
+- Moving items between orchestrators (`[hierarchy] enabled`):
+  `hierarchy_move` (MCP and IPC) gives a work item another owner, or puts a
+  part under another project. You and the main orchestrator move any item
+  and any orchestrator but main; a project orchestrator only its own items,
+  to itself or one of its parts; a part or a worker nothing. The item's
+  open briefs routed to an orchestrator re-route to the new owner ("moved
+  to <new>" on the timeline), a hold by the old owner ends, and the
+  worker's next finished turn is held for the new owner. A PR on another
+  base than the new owner's is reported, never retargeted; `retarget` asks
+  the new owner's orchestrator to tell the worker. Each move is a timeline
+  step, a line in both orchestrators' notes, and a `hierarchy.changed`
+  event (also sent when an orchestrator is created); `dry_run` previews it.
+  In the desktop card sidebar, `m` (or "Move to…" in a row's context menu)
+  opens "Move to…" for the selected worktree or part, and dragging a
+  worktree onto another card (or a part's row) opens the same
+  confirmation: the targets you may choose, ⚠ on a base mismatch with
+  "ask the worker to retarget", and a note when an open question moves
 - Desktop Home's detail pane is a schematic page: a header (the kind as a
   tag, the title large, the PR's title, the PR's way from commits to merge
   with the current step marked), a NEXT STEP box with what to do now and
