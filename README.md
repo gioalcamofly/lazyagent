@@ -391,8 +391,12 @@ remove = "git worktree remove ../{name}"
 # orchestrator_list tool shows the tree), kept in the engine's state dir, and
 # the user or the main orchestrator can start project orchestrators
 # (orchestrator_create), each a session in its project folder that answers its
-# own workers' briefs within its mandate. Off (the default): no owner on the
-# rows, nothing is recorded, and everything routes to main as before.
+# own workers' briefs within its mandate, and parts of a project
+# (orchestrator_create level="part": by the user, main or that project), each a
+# session in a folder under its project's that owns its own worktrees. The TUI's
+# and the desktop's sidebars group the rows in one card per orchestrator. Off
+# (the default): no owner on the rows, nothing is recorded, and everything
+# routes to main as before.
 # enabled = false
 # max_projects = 6
 # max_parts_per_project = 2
@@ -411,6 +415,10 @@ remove = "git worktree remove ../{name}"
 # on its own (minutes); main's is [orchestrator] escalate_after_min. Each
 # orchestrator has its own max_decisions_per_item_day / max_decisions_day.
 # escalate_after_min = { project = 10, part = 5 }
+# How a part runs: "session" (its own, restored after a restart) or
+# "subagent" (experimental: a Claude subagent file in its project's folder,
+# run by the project orchestrator; no session, row or terminal of its own).
+# part_mode = "session"
 
 [hierarchy.shares]
 # Each project's share of the [orchestrator] spawn caps (those still bind),
@@ -426,6 +434,12 @@ remove = "git worktree remove ../{name}"
 # A project orchestrator acts only on its own items, worktrees and agents,
 # creates no orchestrator, and never merges, publishes or removes a worktree.
 # away_allow = ["answer_quick", "relay"]
+
+[hierarchy.mandate.part]
+# Shortens it again for part orchestrators. Default: the project's list
+# without answer_reversible and answer_partly (a part answers quick briefs
+# only). A part creates no orchestrator and moves nothing.
+# away_allow = ["answer_quick", "relay", "spawn_worker"]
 ```
 
 ### Permission modes

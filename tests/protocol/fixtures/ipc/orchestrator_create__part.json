@@ -1,0 +1,43 @@
+{
+  "case": "orchestrator_create/part",
+  "method": "orchestrator_create",
+  "params": {
+    "id": "api",
+    "level": "part",
+    "parent": "billing",
+    "scope": "the invoices endpoints",
+    "title": "Invoices API"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "folder": "/srv/projects/repo/billing/parts/api",
+      "orchestrator": {
+        "base_branch": null,
+        "created_at": 1700000000.0,
+        "created_by": "user",
+        "epic": null,
+        "folder": "/srv/projects/repo/billing/parts/api",
+        "id": "billing.api",
+        "kind": "pseudo",
+        "level": "part",
+        "model": null,
+        "parent": "billing",
+        "path": [
+          "billing",
+          "api"
+        ],
+        "ref": "orch:billing.api",
+        "state": "active",
+        "title": "Invoices API"
+      },
+      "session": {
+        "agent_id": "",
+        "key": "__orch__:billing.api",
+        "session_name": "repo-orchestrator-billing.api"
+      },
+      "worker": null,
+      "worktree": null
+    }
+  }
+}
