@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Desktop sidebar as cards when the orchestrator hierarchy is on and has a
+  project: one card per orchestrator (main, then projects by recent
+  activity), its parts as blocks inside their project's card, the
+  integration worktree first. Compact, each line's state as one icon named
+  in its tooltip and to screen readers; the project's colour as the card's
+  top band; needs-you, red and running counts per card, which folds to its
+  header (kept per repo). Actions on hover or keyboard focus. Keys: ↑ ↓
+  between rows, Tab between cards, ← → fold, Enter opens; ⇧N opens "New
+  project orchestrator" (a part with a project selected), which calls
+  `orchestrator_create` and says "not available" on engines without it.
+  Off, or with main only, the sidebar is the single list it was
 - Desktop Home's detail pane is a schematic page: a header (the kind as a
   tag, the title large, the PR's title, the PR's way from commits to merge
   with the current step marked), a NEXT STEP box with what to do now and

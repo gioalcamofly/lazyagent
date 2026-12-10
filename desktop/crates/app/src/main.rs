@@ -19,12 +19,14 @@ mod install;
 mod lifecycle;
 mod notes_view;
 mod notify;
+mod orch_dialog;
 mod pacer;
 mod panes;
 mod persist;
 mod prompts_view;
 mod render;
 mod settings_view;
+mod sidebar_cards;
 mod store;
 mod term_view;
 #[cfg(test)]

@@ -1,0 +1,796 @@
+//! The Worktrees sidebar as cards (proposal 0015, H3): one card per
+//! orchestrator (main first, then each project), its parts as labelled
+//! blocks inside their project's card. Compact; the state of a line or a
+//! card as icons that name themselves (tooltip and screen reader); the
+//! project's colour as a band on top of its card; needs-you, red and
+//! running counts for the whole card, which folds to its header (kept per
+//! repo). Hover or keyboard focus shows a card's actions.
+//!
+//! Only with the engine's `hierarchy` on and at least one project: else
+//! the sidebar is the single list it always was (app.rs).
+//!
+//! Keys (sidebar focused): ↑ ↓ (j k) between rows, Tab / ⇧Tab between
+//! cards, ← fold, → unfold, Enter opens, ⇧N new project (a part when a
+//! project is selected).
+
+use std::collections::HashMap;
+
+use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, Vec2};
+use lazyagent_proto::types::{OrchestratorList, OrchestratorNode, StatusRow};
+
+use crate::app::{Focus, State};
+use crate::store::{self, ORCHESTRATOR_KEY};
+use crate::theme::Theme;
+
+/// The band on top of a project's card (points).
+pub const TOP_BAND: f32 = 3.0;
+
+/// A selection key for an orchestrator other than main (main keeps the
+/// orchestrator key, so its terminal opens as before).
+pub fn orch_key(id: &str) -> String {
+    if id == "main" { ORCHESTRATOR_KEY.to_string() } else { format!("orch:{id}") }
+}
+
+/// The orchestrator id of a selection key, if it is one.
+pub fn orch_of_key(key: &str) -> Option<&str> {
+    if key == ORCHESTRATOR_KEY { Some("main") } else { key.strip_prefix("orch:") }
+}
+
+/// What needs the user, what is red and what runs, for a line or a card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub needs_you: u32,
+    pub red: u32,
+    pub running: u32,
+}
+
+impl Counts {
+    fn add(&mut self, o: Counts) {
+        self.needs_you += o.needs_you;
+        self.red += o.red;
+        self.running += o.running;
+    }
+}
+
+/// A worktree line's single icon, by urgency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Badge {
+    Red,
+    NeedsYou,
+    Running,
+    Done,
+    Idle,
+}
+
+impl Badge {
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Badge::Red => "✖",
+            Badge::NeedsYou => "🚩",
+            Badge::Running => "●",
+            Badge::Done => "✔",
+            Badge::Idle => "○",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Badge::Red => "red CI or conflict",
+            Badge::NeedsYou => "waiting for you",
+            Badge::Running => "running",
+            Badge::Done => "done",
+            Badge::Idle => "idle",
+        }
+    }
+
+    fn color(self, t: &Theme) -> Color32 {
+        match self {
+            Badge::Red => t.red,
+            Badge::NeedsYou => t.accent,
+            Badge::Running => t.green,
+            Badge::Done => t.cyan,
+            Badge::Idle => t.muted,
+        }
+    }
+}
+
+/// A worktree in a card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WtLine {
+    pub path: String,
+    /// The project's integration worktree (on its base branch).
+    pub integration: bool,
+    pub counts: Counts,
+    pub badge: Badge,
+}
+
+/// A part inside its project's card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartBlock {
+    pub id: String,
+    pub title: String,
+    pub counts: Counts,
+    pub worktrees: Vec<WtLine>,
+}
+
+/// One orchestrator's card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub id: String,
+    /// `main` · `project`.
+    pub level: String,
+    pub title: String,
+    /// `project` (real) · `pseudo`.
+    pub kind: String,
+    pub epic: Option<String>,
+    pub base_branch: Option<String>,
+    pub counts: Counts,
+    pub worktrees: Vec<WtLine>,
+    pub parts: Vec<PartBlock>,
+    pub folded: bool,
+    /// Main only: how many projects and worktrees in all.
+    pub projects: usize,
+    pub all_worktrees: usize,
+}
+
+impl Card {
+    pub fn key(&self) -> String {
+        orch_key(&self.id)
+    }
+
+    /// Its rows' selection keys, in order: the header, then (unfolded) its
+    /// worktrees, each part's header and its worktrees.
+    pub fn rows(&self) -> Vec<String> {
+        let mut out = vec![self.key()];
+        if self.folded {
+            return out;
+        }
+        out.extend(self.worktrees.iter().map(|w| w.path.clone()));
+        for p in &self.parts {
+            out.push(orch_key(&p.id));
+            out.extend(p.worktrees.iter().map(|w| w.path.clone()));
+        }
+        out
+    }
+
+    fn holds(&self, key: &str) -> bool {
+        self.key() == key
+            || self.worktrees.iter().any(|w| w.path == key)
+            || self.parts.iter().any(|p| orch_key(&p.id) == key || p.worktrees.iter().any(|w| w.path == key))
+    }
+}
+
+/// Cards replace the list: the hierarchy is on and has a project.
+pub fn active(list: Option<&OrchestratorList>) -> bool {
+    list.is_some_and(|l| l.enabled && l.root.as_ref().is_some_and(|r| !r.children.is_empty()))
+}
+
+/// Owner orchestrator per worktree path, from the rows' `owner` fact.
+fn owners(rows: &std::collections::BTreeMap<String, StatusRow>) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for r in rows.values() {
+        if let (Some(p), Some(o)) = (&r.worktree_path, &r.owner) {
+            out.insert(p.clone(), o.id.clone());
+        }
+    }
+    out
+}
+
+fn line(s: &State, path: &str, base: Option<&str>) -> WtLine {
+    let w = s.store.worktree(path);
+    let rows: Vec<&StatusRow> =
+        s.status_rows.values().filter(|r| r.worktree_path.as_deref() == Some(path) && r.zone != "done").collect();
+    let needs_you = rows.iter().filter(|r| r.zone == "inbox" && r.ball == "you").count() as u32;
+    let row_red = rows.iter().any(|r| r.pr.as_ref().is_some_and(|p| p.ci == "red" || p.mergeable == "CONFLICTING"));
+    let pr = s.store.pr_info.get(path).cloned().flatten();
+    let pr_red = pr.as_ref().is_some_and(|p| store::ci_summary(p) == Some("fail"));
+    let agents = w.map(|w| w.agents.as_slice()).unwrap_or(&[]);
+    let running = agents.iter().filter(|a| store::tone(&a.status) == store::Tone::Running).count() as u32;
+    let waiting = agents.iter().any(|a| store::tone(&a.status) == store::Tone::Waiting);
+    let counts = Counts { needs_you: needs_you.max(waiting as u32), red: (row_red || pr_red) as u32, running };
+    let merged = pr.as_ref().is_some_and(|p| p.state == "MERGED")
+        || rows.iter().any(|r| r.pr.as_ref().is_some_and(|p| p.state == "MERGED"));
+    let done = merged || (!agents.is_empty() && agents.iter().all(|a| a.status == "completed"));
+    let badge = if counts.red > 0 {
+        Badge::Red
+    } else if counts.needs_you > 0 {
+        Badge::NeedsYou
+    } else if counts.running > 0 {
+        Badge::Running
+    } else if done {
+        Badge::Done
+    } else {
+        Badge::Idle
+    };
+    let integration = base.is_some() && w.and_then(|w| w.branch.as_deref()) == base;
+    WtLine { path: path.to_string(), integration, counts, badge }
+}
+
+/// The cards, in order: main, then projects (most recent activity first,
+/// by their newest row change; ties by title).
+pub fn build(s: &State) -> Vec<Card> {
+    let Some(root) = s.hierarchy.as_ref().and_then(|l| l.root.as_ref()) else { return vec![] };
+    let owners = owners(&s.status_rows);
+    // Each orchestrator id → its own worktrees; unknown owners are main's.
+    let mut known: Vec<&OrchestratorNode> = vec![root];
+    let mut i = 0;
+    while i < known.len() {
+        let n = known[i];
+        known.extend(n.children.iter());
+        i += 1;
+    }
+    let mut owned: HashMap<String, Vec<String>> = HashMap::new();
+    for w in &s.store.worktrees {
+        let o = owners.get(&w.path).filter(|o| known.iter().any(|n| &n.id == *o)).cloned();
+        owned.entry(o.unwrap_or_else(|| "main".into())).or_default().push(w.path.clone());
+    }
+    let lines = |id: &str, base: Option<&str>| -> Vec<WtLine> {
+        let mut v: Vec<WtLine> =
+            owned.get(id).map(|ps| ps.iter().map(|p| line(s, p, base)).collect()).unwrap_or_default();
+        // The integration worktree first; the rest as the store lists them.
+        v.sort_by_key(|l| !l.integration);
+        v
+    };
+    let activity = |id: &str| -> f64 {
+        s.status_rows
+            .values()
+            .filter(|r| r.owner.as_ref().is_some_and(|o| o.id == id || o.path.first().map(String::as_str) == Some(id)))
+            .map(|r| r.changed_at)
+            .fold(0.0, f64::max)
+    };
+    let sum = |ls: &[WtLine]| {
+        let mut c = Counts::default();
+        for l in ls {
+            c.add(l.counts);
+        }
+        c
+    };
+    let folded = |id: &str| s.saved.sidebar_folded.contains(id);
+    let mut cards = vec![];
+    let main_lines = lines("main", None);
+    let mut main_counts = sum(&main_lines);
+    main_counts.running +=
+        s.store.orchestrator.iter().filter(|a| store::tone(&a.status) == store::Tone::Running).count() as u32;
+    cards.push(Card {
+        id: "main".into(),
+        level: "main".into(),
+        title: "main".into(),
+        kind: root.kind.clone(),
+        epic: None,
+        base_branch: None,
+        counts: main_counts,
+        worktrees: main_lines,
+        parts: vec![],
+        folded: folded("main"),
+        projects: root.children.len(),
+        all_worktrees: s.store.worktrees.len(),
+    });
+    let mut projects: Vec<&OrchestratorNode> = root.children.iter().filter(|n| n.state != "retired").collect();
+    projects.sort_by(|a, b| activity(&b.id).total_cmp(&activity(&a.id)).then_with(|| a.title.cmp(&b.title)));
+    for p in projects {
+        let base = p.base_branch.as_deref();
+        let own = lines(&p.id, base);
+        let mut counts = sum(&own);
+        let parts: Vec<PartBlock> = p
+            .children
+            .iter()
+            .filter(|c| c.state != "retired")
+            .map(|c| {
+                let ws = lines(&c.id, base);
+                let pc = sum(&ws);
+                counts.add(pc);
+                PartBlock { id: c.id.clone(), title: c.title.clone(), counts: pc, worktrees: ws }
+            })
+            .collect();
+        cards.push(Card {
+            id: p.id.clone(),
+            level: p.level.clone(),
+            title: p.title.clone(),
+            kind: p.kind.clone(),
+            epic: p.epic.clone(),
+            base_branch: p.base_branch.clone(),
+            counts,
+            worktrees: own,
+            parts,
+            folded: folded(&p.id),
+            projects: 0,
+            all_worktrees: 0,
+        });
+    }
+    cards
+}
+
+/// Every selectable row, in order, through the cards.
+pub fn nav_rows(cards: &[Card]) -> Vec<String> {
+    cards.iter().flat_map(Card::rows).collect()
+}
+
+/// The card that holds `key` (a header, a part or a worktree).
+pub fn card_of<'a>(cards: &'a [Card], key: &str) -> Option<&'a Card> {
+    cards.iter().find(|c| c.holds(key))
+}
+
+/// ↑ / ↓: the previous or next row through every card.
+pub fn step(cards: &[Card], selected: Option<&str>, delta: i32) -> Option<String> {
+    let rows = nav_rows(cards);
+    if rows.is_empty() {
+        return None;
+    }
+    let at = selected.and_then(|s| rows.iter().position(|r| r == s));
+    let next = match at {
+        Some(i) => (i as i32 + delta).clamp(0, rows.len() as i32 - 1) as usize,
+        None => 0,
+    };
+    Some(rows[next].clone())
+}
+
+/// Tab / ⇧Tab: the next or previous card's header (wrapping).
+pub fn step_card(cards: &[Card], selected: Option<&str>, delta: i32) -> Option<String> {
+    if cards.is_empty() {
+        return None;
+    }
+    let at = selected.and_then(|s| cards.iter().position(|c| c.holds(s)));
+    let next = match at {
+        Some(i) => (i as i32 + delta).rem_euclid(cards.len() as i32) as usize,
+        None => 0,
+    };
+    Some(cards[next].key())
+}
+
+impl State {
+    /// The card sidebar is on (the hierarchy, with a project).
+    pub fn cards_on(&self) -> bool {
+        self.has("hierarchy") && active(self.hierarchy.as_ref())
+    }
+
+    /// `orchestrator_list` again (on connect, and after rows change: at
+    /// most every two seconds).
+    pub fn fetch_hierarchy(&mut self) {
+        if !self.has("hierarchy") {
+            return;
+        }
+        self.hierarchy_fetched = Some(std::time::Instant::now());
+        self.hierarchy_dirty = false;
+        self.conn.request("orchestrator_list", serde_json::json!({}), |s, reply| {
+            if let Ok(list) = reply.and_then(|v| {
+                serde_json::from_value::<OrchestratorList>(v)
+                    .map_err(|e| lazyagent_proto::ClientError::Decode(e.to_string()))
+            }) {
+                s.hierarchy = Some(list);
+            }
+        });
+    }
+
+    pub fn refresh_hierarchy(&mut self) {
+        let due = self.hierarchy_fetched.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2));
+        if self.hierarchy_dirty && due {
+            self.fetch_hierarchy();
+        }
+    }
+
+    /// Folds or unfolds a card (kept per repo).
+    pub fn fold_card(&mut self, id: &str, fold: bool) {
+        let changed =
+            if fold { self.saved.sidebar_folded.insert(id.to_string()) } else { self.saved.sidebar_folded.remove(id) };
+        if changed {
+            self.touch_saved();
+        }
+    }
+
+    /// The sidebar's keys when it has the keyboard, in card mode. True when
+    /// one was taken.
+    pub fn card_keys(&mut self, take: &dyn Fn(egui::Modifiers, egui::Key) -> bool) -> bool {
+        use egui::{Key, Modifiers};
+        let cards = build(self);
+        let sel = self.selected.clone();
+        let sel = sel.as_deref();
+        let go = |s: &mut State, k: Option<String>| {
+            if let Some(k) = k {
+                s.selected = Some(k);
+            }
+        };
+        if take(Modifiers::NONE, Key::J) || take(Modifiers::NONE, Key::ArrowDown) {
+            go(self, step(&cards, sel, 1));
+        } else if take(Modifiers::NONE, Key::K) || take(Modifiers::NONE, Key::ArrowUp) {
+            go(self, step(&cards, sel, -1));
+        } else if take(Modifiers::SHIFT, Key::Tab) {
+            go(self, step_card(&cards, sel, -1));
+        } else if take(Modifiers::NONE, Key::Tab) {
+            go(self, step_card(&cards, sel, 1));
+        } else if take(Modifiers::NONE, Key::ArrowLeft) {
+            if let Some(c) = sel.and_then(|k| card_of(&cards, k)) {
+                let (id, key) = (c.id.clone(), c.key());
+                self.fold_card(&id, true);
+                self.selected = Some(key);
+            }
+        } else if take(Modifiers::NONE, Key::ArrowRight) {
+            if let Some(c) = sel.and_then(|k| card_of(&cards, k)) {
+                let id = c.id.clone();
+                self.fold_card(&id, false);
+            }
+        } else if take(Modifiers::NONE, Key::Enter) {
+            self.open_row(sel.map(str::to_string));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Enter or a click on a row: a worktree or main opens its terminal; a
+    /// project or a part shows its page.
+    fn open_row(&mut self, key: Option<String>) {
+        let Some(key) = key else { return };
+        self.leave_home();
+        self.selected = Some(key.clone());
+        let terminal = key == ORCHESTRATOR_KEY || !key.starts_with("orch:");
+        self.focus_request = Some(if terminal { Focus::Agent } else { Focus::Sidebar });
+    }
+
+    /// The orchestrator node of `id` in the last `orchestrator_list`.
+    pub fn orch_node(&self, id: &str) -> Option<&OrchestratorNode> {
+        fn find<'a>(n: &'a OrchestratorNode, id: &str) -> Option<&'a OrchestratorNode> {
+            if n.id == id {
+                return Some(n);
+            }
+            n.children.iter().find_map(|c| find(c, id))
+        }
+        find(self.hierarchy.as_ref()?.root.as_ref()?, id)
+    }
+}
+
+/// An icon that names itself (tooltip and screen reader).
+fn icon(ui: &mut Ui, glyph: &str, color: Color32, name: &str) -> egui::Response {
+    let r = ui.add(egui::Label::new(RichText::new(glyph).color(color)).sense(Sense::hover()));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
+    r.on_hover_text(name)
+}
+
+/// A card's counts as icons with numbers, right to left (only what is not
+/// zero): needs you, red, running.
+fn counts(ui: &mut Ui, t: &Theme, c: Counts) {
+    ui.spacing_mut().item_spacing.x = 5.0;
+    for (n, glyph, color, what) in [
+        (c.running, "●", t.green, "running"),
+        (c.red, "✖", t.red, "red CI or conflict"),
+        (c.needs_you, "🚩", t.accent, "waiting for you"),
+    ] {
+        if n > 0 {
+            icon(ui, &format!("{glyph}{n}"), color, &format!("{n} {what}"));
+        }
+    }
+}
+
+/// What the cards ask the app to do after drawing.
+enum Act {
+    Open(String),
+    Select(String),
+    Fold(String, bool),
+    NewPart(String),
+    NewProject,
+    Spawn(String),
+}
+
+/// Draws the cards (inside the sidebar's scroll area).
+pub fn draw(ui: &mut Ui, s: &mut State) {
+    let t = s.theme;
+    let cards = build(s);
+    let selected = s.selected.clone();
+    let focused = s.focus == Focus::Sidebar;
+    let mut acts: Vec<Act> = vec![];
+    ui.spacing_mut().item_spacing.y = 2.0;
+    // Text is not selectable here: a click anywhere on a row is the row's.
+    ui.style_mut().interaction.selectable_labels = false;
+    for card in &cards {
+        card_ui(ui, s, &t, card, selected.as_deref(), focused, &mut acts);
+        ui.add_space(5.0);
+    }
+    let room = s.hierarchy.as_ref().and_then(|l| l.limits.as_ref()).map(|l| l.max_projects as usize);
+    let used = cards.len().saturating_sub(1);
+    let full = room.is_some_and(|r| used >= r);
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        let b = ui.add_enabled(!full, egui::Button::new("+ New project…").frame(false));
+        let b = match room {
+            Some(r) => b.on_hover_text(format!("{used} of {r} projects used  (⇧N)")),
+            None => b.on_hover_text("A project orchestrator  (⇧N)"),
+        };
+        if b.clicked() {
+            acts.push(Act::NewProject);
+        }
+    });
+    for a in acts {
+        match a {
+            Act::Open(k) => s.open_row(Some(k)),
+            Act::Select(k) => {
+                s.leave_home();
+                s.selected = Some(k);
+                s.focus_request = Some(Focus::Sidebar);
+            }
+            Act::Fold(id, f) => s.fold_card(&id, f),
+            Act::NewPart(parent) => s.open_new_orch(Some(parent)),
+            Act::NewProject => s.open_new_orch(None),
+            Act::Spawn(path) => {
+                s.selected = Some(path);
+                s.open_dialog(crate::dialogs::Kind::Spawn);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str>, focused: bool, acts: &mut Vec<Act>) {
+    let project = card.level != "main";
+    let band = if project { Some(t.project_color(&card.id)) } else { None };
+    let inside = selected.is_some_and(|k| card.holds(k));
+    // Hovered: the pointer over where the card was last frame.
+    let rect_id = ui.scope_id().with(("card-rect", &card.id));
+    let last: Option<egui::Rect> = ui.data(|d| d.get_temp(rect_id));
+    let hovered = last.is_some_and(|r| ui.rect_contains_pointer(r));
+    let r = ui.scope_builder(egui::UiBuilder::new().id_salt(("card", &card.id)), |ui| {
+        let stroke = if inside && focused {
+            egui::Stroke::new(1.0, t.primary)
+        } else if hovered {
+            egui::Stroke::new(1.0, band.unwrap_or(t.accent).lerp_to_gamma(t.border, 0.4))
+        } else {
+            egui::Stroke::new(1.0, t.border)
+        };
+        egui::Frame::new()
+            .fill(t.bg)
+            .stroke(stroke)
+            .corner_radius(6)
+            .inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: if project { TOP_BAND as i8 + 2 } else { 2 },
+                bottom: 3,
+            })
+            .outer_margin(egui::Margin::symmetric(6, 0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                header(ui, s, t, card, selected, band, acts);
+                if (inside && focused) || hovered {
+                    actions(ui, card, acts);
+                }
+                if !card.folded {
+                    if card.level == "main" {
+                        for a in &s.store.orchestrator {
+                            ui.horizontal(|ui| {
+                                ui.add_space(22.0);
+                                let c = t.tone(store::tone(&a.status));
+                                icon(ui, "●", c, &format!("orchestrator {}", store::status_text(&a.status)));
+                                ui.label(RichText::new(store::agent_label(a)).small().color(t.muted));
+                            });
+                        }
+                    }
+                    for w in &card.worktrees {
+                        wt_row(ui, s, t, w, 0.0, selected, acts);
+                    }
+                    for p in &card.parts {
+                        part_row(ui, t, p, selected, acts);
+                        for w in &p.worktrees {
+                            wt_row(ui, s, t, w, 12.0, selected, acts);
+                        }
+                    }
+                }
+            });
+    });
+    ui.data_mut(|d| d.insert_temp(rect_id, r.response.rect));
+    if let Some(band) = band {
+        let rect = r.response.rect.shrink2(Vec2::new(6.0, 0.0));
+        let bar = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.min.y + TOP_BAND));
+        ui.painter().rect_filled(bar, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, band);
+    }
+}
+
+/// A row's frame: the selection's fill and its accent bar, as the list's.
+/// One click target under the widgets it holds (a button inside takes its
+/// own click).
+fn row_frame<R>(
+    ui: &mut Ui,
+    t: &Theme,
+    key: &str,
+    selected: bool,
+    indent: f32,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> egui::Response {
+    let fill = if selected { t.current_bg } else { Color32::TRANSPARENT };
+    let resp = ui
+        .scope_builder(egui::UiBuilder::new().id_salt(("row", key)).sense(Sense::click()), |ui| {
+            egui::Frame::new()
+                .fill(fill)
+                .inner_margin(egui::Margin { left: 8 + indent as i8, right: 8, top: 2, bottom: 2 })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    body(ui)
+                });
+        })
+        .response;
+    if selected {
+        let r = resp.rect;
+        ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(3.0, r.height())), 0.0, t.accent);
+    }
+    resp
+}
+
+fn header(
+    ui: &mut Ui,
+    s: &State,
+    t: &Theme,
+    card: &Card,
+    selected: Option<&str>,
+    band: Option<Color32>,
+    acts: &mut Vec<Act>,
+) {
+    let key = card.key();
+    let mut fold_clicked = false;
+    let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 0.0, |ui| {
+        let sub = if card.level == "main" {
+            format!("{} projects · {} worktrees", card.projects, card.all_worktrees)
+        } else if card.kind == "pseudo" {
+            "pseudo · PR → default".to_string()
+        } else {
+            match (&card.epic, &card.base_branch) {
+                (Some(_), Some(b)) => format!("epic · base {b}"),
+                (None, Some(b)) => format!("base {b}"),
+                (Some(_), None) => "epic".to_string(),
+                _ => String::new(),
+            }
+        };
+        // The fold button and the counts first, right to left: the title
+        // and its line truncate into what they leave.
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (g, name) = if card.folded { ("▸", "unfold") } else { ("▾", "fold") };
+                let f = ui.add(egui::Button::new(RichText::new(g).color(t.muted)).frame(false).small());
+                f.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} {}", card.title)));
+                if f.on_hover_text(format!("{} (← →)", if card.folded { "Unfold" } else { "Fold" })).clicked() {
+                    fold_clicked = true;
+                }
+                counts(ui, t, card.counts);
+                if card.level == "main" && card.counts == Counts::default() && s.store.orchestrator.is_empty() {
+                    icon(ui, "○", t.muted, "idle");
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let (glyph, color, what) = match band {
+                        Some(b) => ("■", b, "project"),
+                        None => ("◆", t.accent, "main orchestrator"),
+                    };
+                    icon(ui, glyph, color, what);
+                    let title =
+                        RichText::new(&card.title).strong().color(if band.is_some() { t.text } else { t.accent });
+                    ui.add(egui::Label::new(title).truncate());
+                    ui.add(egui::Label::new(RichText::new(sub).small().color(t.muted)).truncate());
+                });
+            });
+        });
+    });
+    if fold_clicked {
+        acts.push(Act::Fold(card.id.clone(), !card.folded));
+    } else if resp.clicked() {
+        acts.push(if card.level == "main" { Act::Open(key) } else { Act::Select(key) });
+    }
+}
+
+/// A card's actions, on hover or when the selection is inside it.
+fn actions(ui: &mut Ui, card: &Card, acts: &mut Vec<Act>) {
+    ui.horizontal(|ui| {
+        ui.add_space(22.0);
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
+        let talk = ui.small_button("Talk").on_hover_text("Open its terminal (Enter)");
+        if talk.clicked() {
+            acts.push(Act::Open(card.key()));
+        }
+        if card.level == "project"
+            && card.kind == "project"
+            && ui.small_button("New part").on_hover_text("A part orchestrator in this project (⇧N)").clicked()
+        {
+            acts.push(Act::NewPart(card.id.clone()));
+        }
+        let (label, fold) = if card.folded { ("Unfold", false) } else { ("Fold", true) };
+        if ui.small_button(label).on_hover_text("Fold to its header and counts (← →)").clicked() {
+            acts.push(Act::Fold(card.id.clone(), fold));
+        }
+    });
+}
+
+fn part_row(ui: &mut Ui, t: &Theme, p: &PartBlock, selected: Option<&str>, acts: &mut Vec<Act>) {
+    let key = orch_key(&p.id);
+    let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 6.0, |ui| {
+        ui.horizontal(|ui| {
+            icon(ui, "▪", t.muted, "part");
+            ui.label(RichText::new(&p.title).color(t.text));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| counts(ui, t, p.counts));
+        });
+    });
+    if resp.clicked() {
+        acts.push(Act::Select(key));
+    }
+}
+
+fn wt_row(ui: &mut Ui, s: &State, t: &Theme, w: &WtLine, indent: f32, selected: Option<&str>, acts: &mut Vec<Act>) {
+    let is_sel = selected == Some(w.path.as_str());
+    let wt = s.store.worktree(&w.path);
+    let mut spawn = false;
+    let resp = row_frame(ui, t, &w.path, is_sel, 14.0 + indent, |ui| {
+        ui.horizontal(|ui| {
+            if w.integration {
+                icon(ui, "🔧", t.muted, "integration worktree");
+            }
+            ui.label(RichText::new(store::basename(&w.path)).strong());
+            let mut facts = vec![];
+            if let Some(Some(pr)) = s.store.pr_info.get(&w.path) {
+                facts.push(format!("#{}", pr.number));
+            }
+            if let Some(wt) = wt {
+                for a in &wt.agents {
+                    facts.push(a.agent_id.clone());
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let hovered = ui.ui_contains_pointer();
+                icon(ui, w.badge.glyph(), w.badge.color(t), w.badge.name());
+                if (hovered || is_sel)
+                    && ui
+                        .add(egui::Button::new(RichText::new("+").small()).small())
+                        .on_hover_text("Spawn an agent here (s)")
+                        .clicked()
+                {
+                    spawn = true;
+                }
+                if !facts.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(facts.join(" · ")).small().color(t.muted)).truncate());
+                }
+            });
+        });
+    });
+    if spawn {
+        acts.push(Act::Spawn(w.path.clone()));
+    } else if resp.clicked() {
+        acts.push(Act::Open(w.path.clone()));
+    }
+}
+
+/// The page of a project or a part (its header selected): what it is and
+/// its counts. Its terminal arrives with the orchestrator sessions (H2).
+pub fn orch_page(ui: &mut Ui, s: &mut State, id: &str) {
+    let t = s.theme;
+    let Some(n) = s.orch_node(id).cloned() else {
+        ui.centered_and_justified(|ui| ui.label(RichText::new("This orchestrator is gone").color(t.muted)));
+        return;
+    };
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        let color = t.project_color(n.path.first().map(String::as_str).unwrap_or(&n.id));
+        icon(ui, if n.level == "part" { "▪" } else { "■" }, color, &n.level);
+        ui.label(RichText::new(&n.title).strong().size(15.0));
+        ui.label(RichText::new(format!("{} · {} · {}", n.level, n.kind, n.state)).color(t.muted));
+    });
+    ui.add_space(6.0);
+    egui::Grid::new(("orch-page", &n.id)).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+        let mut kv = |k: &str, v: String| {
+            ui.label(RichText::new(k).color(t.muted));
+            ui.label(v);
+            ui.end_row();
+        };
+        if let Some(e) = &n.epic {
+            kv("Epic", e.clone());
+        }
+        if let Some(b) = &n.base_branch {
+            kv("Base", b.clone());
+        }
+        if let Some(m) = &n.model {
+            kv("Model", m.clone());
+        }
+        kv("Worktrees", n.total.worktrees.to_string());
+        kv("Running agents", n.total.running_agents.to_string());
+        kv("Waiting for you", n.total.balls.you.to_string());
+        kv("Open briefs", n.total.open_briefs.to_string());
+    });
+    ui.add_space(10.0);
+    ui.label(
+        RichText::new("Its terminal shows here once project orchestrators run as sessions.").color(t.muted).small(),
+    );
+    if n.level == "project" && n.kind == "project" && ui.button("New part…").clicked() {
+        s.open_new_orch(Some(n.id.clone()));
+    }
+}

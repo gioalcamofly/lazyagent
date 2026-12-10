@@ -651,6 +651,16 @@ Home items showed too much: two layouts (inbox and In flight), up to five sub-li
 - Keys unchanged. The how-it-works screenshots were regenerated.
 - Screenshots: [h2-ci-dark.png](desktop-screenshots/h2-ci-dark.png), [h2-ci-light.png](desktop-screenshots/h2-ci-light.png), [h2-ci-narrow-dark.png](desktop-screenshots/h2-ci-narrow-dark.png).
 
+### Sidebar: cards per orchestrator (proposal 0015 H3, 2026-12-09)
+
+- **When**: the engine announces `hierarchy`, `orchestrator_list` says `enabled`, and main has at least one project. Off, or with main only, the sidebar is the single list it was; with the hierarchy on and main only, the list ends with "+ New project…".
+- **Cards** (`sidebar_cards.rs`): main first (its orchestrator agents and its own worktrees, "N projects · M worktrees"), then each project by its newest row change. In a project's card: the integration worktree (on the base branch, 🔧) first, the project's own worktrees, then each part as a labelled block with its worktrees. A worktree's owner is its `status_list` row's `owner`; a worktree without one is main's.
+- **Look**: compact; one icon per worktree (✖ red CI or conflict, 🚩 waiting for you, ● running, ✔ done, ○ idle), each named in its tooltip and to screen readers; bundled glyphs only (`fonts::UI_SYMBOLS` is tested). The project's colour (`Theme::project_color`, as on Home) is the card's top band. Counts (🚩 ✖ ●) for the whole card in its header; a card folds to its header (kept per repo, `Saved.sidebar_folded`).
+- **Actions**: on hover or with the selection inside the card and the sidebar focused: Talk, New part (a real project), Fold; a worktree row shows "+" (spawn). A project's or a part's header shows its page in the centre (what it is, its counts); its terminal arrives with the orchestrator sessions (H2). Moving items (drag, `m`) is H4.
+- **Keys** (sidebar focused): ↑ ↓ (j k) rows through every card, Tab / ⇧Tab cards (wrapping), ← fold (selects the header), → unfold, Enter opens; ⇧N outside a terminal opens "New project orchestrator", or "New part of X" with a real project selected.
+- **Create dialog** (`orch_dialog.rs`): the proposal's form (kind, title, epic, base and from, integration worktree, small changes, changes to the default branch, model, limits; a part: title, scope, model). Create calls `orchestrator_create`; an engine without that method shows "Not available" and Create stays off; an error stays in the dialog.
+- **Tests**: `desktop/crates/app/src/tests/h3.rs` (list kept when off or main only; grouping, counts and icons; Tab/↑↓/←/→/Enter; fold by click; the dialog, not available and sending); screenshots per card state and theme, and the dialog, in `docs/design/desktop-screenshots/h3-*.png`.
+
 ## 11. Final state (2026-10-18)
 
 | Web piece | Desktop | Notes |
