@@ -1770,8 +1770,23 @@ fn the_size_meter_turns_amber_then_red() {
     assert_eq!(meter_color(&t, Meter::Full), t.red);
 }
 
+/// Polls `ok` until it holds: the engine writes notes files from a worker
+/// thread after its reply, so a test waits for what it checks instead of
+/// assuming a write has landed. The ceiling only turns a hang into a
+/// failure; nothing here depends on how fast the machine is.
+fn wait_for<T>(what: &str, mut ok: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if let Some(v) = ok() {
+            return v;
+        }
+        assert!(Instant::now() < deadline, "{what}: never happened");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// The notes file the engine of `world` keeps for `notes_id`, once it is
-/// there (the engine writes it from a worker thread, after the reply).
+/// there.
 fn notes_file(world: &lazyagent_testkit::World, notes_id: &str) -> std::path::PathBuf {
     let find = || {
         let mut dirs = vec![world.tmp.path().join("state/lazyagent/notes")];
@@ -1787,14 +1802,7 @@ fn notes_file(world: &lazyagent_testkit::World, notes_id: &str) -> std::path::Pa
         }
         None
     };
-    let deadline = Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        if let Some(p) = find() {
-            return p;
-        }
-        assert!(Instant::now() < deadline, "no {notes_id}.md under the world's state dir");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    wait_for(&format!("{notes_id}.md under the world's state dir"), find)
 }
 
 #[test]
@@ -1822,24 +1830,17 @@ fn notes_edited_in_the_panel_reach_the_file_and_the_agents_next_turn() {
     let draft = d.draft.clone();
     assert!(draft.contains("from the panel"));
     let path = notes_file(&world, &notes_id);
-    let on_disk = || std::fs::read_to_string(&path).unwrap_or_default();
-    let deadline = Instant::now() + std::time::Duration::from_secs(10);
-    while on_disk() != draft && Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert_eq!(on_disk(), draft, "the engine wrote the panel's text");
+    let on_disk = |want: &str| std::fs::read_to_string(&path).ok().filter(|t| t == want);
+    wait_for("the engine wrote the panel's text", || on_disk(&draft));
     // The engine writes the meta after the text, and the hook reads its rev.
-    let meta_rev = || {
+    let meta_rev = |at_least: i64| {
         std::fs::read_to_string(path.with_extension("json"))
             .ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .and_then(|m| m["rev"].as_i64())
-            .unwrap_or(0)
+            .filter(|r| *r >= at_least)
     };
-    while meta_rev() < 1 && Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(meta_rev() >= 1, "the engine wrote the notes' meta");
+    wait_for("the engine wrote the notes' meta", || meta_rev(1));
     // The agent's next turn: N3's hook (as Claude runs it) prints the notice.
     let hook = lazyagent_testkit::source_root().join("src/lazyagent/notes_hook.py");
     let mut child = std::process::Command::new(&world.python)
@@ -1872,6 +1873,11 @@ fn notes_edited_in_the_panel_reach_the_file_and_the_agents_next_turn() {
     let d = &h.state().state.notes[&key];
     assert!(d.draft.ends_with("more of mine"));
     assert_eq!(d.conflict.as_ref().unwrap().text, "## Goal\n- by the orchestrator\n");
+    // The file holds theirs, never the refused save (rev 2's write lands
+    // after the engine's reply: wait for it, then for its meta, and check
+    // the text did not change on the way).
+    wait_for("the engine wrote theirs", || on_disk("## Goal\n- by the orchestrator\n"));
+    wait_for("the engine wrote theirs' meta", || meta_rev(2));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "## Goal\n- by the orchestrator\n");
     conn.shutdown();
 }
