@@ -1,0 +1,15 @@
+{
+  "case": "hierarchy_move/error_off",
+  "method": "hierarchy_move",
+  "params": {
+    "key": "repo:docs-index",
+    "to": "main"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "Moving items needs [hierarchy] enabled in .lazyagent.toml"
+    },
+    "id": "req-1"
+  }
+}

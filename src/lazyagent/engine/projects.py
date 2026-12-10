@@ -289,7 +289,8 @@ def project_prompt(engine: Engine, record: Orchestrator) -> str:
         "their finished turns are held for you.\n"
         "- Use lazyagent's MCP tools (status_list, orchestrator_list, create_worktree, "
         "spawn_agent with `model`, send_agent_input, orchestrator_hold / "
-        "orchestrator_release, decision_answer / decision_escalate). Briefs and "
+        "orchestrator_release, decision_answer / decision_escalate, hierarchy_move "
+        "between this project and its parts). Briefs and "
         "questions of your workers come to you first: answer within MANDATE.md, else "
         "escalate (one hop: main, then the user). You act only on this project's "
         "items, worktrees and agents; answer the user in your terminal.\n"
@@ -561,6 +562,10 @@ async def create(engine: Engine, params: dict, *, by: str,
             # The project lives without it; the orchestrator can spawn it.
             log.warning("project %s: its worker did not start: %s", record.id, e)
             result["worker_error"] = str(e) or type(e).__name__
+    from lazyagent.engine.moves import changed
+
+    changed(engine, "created", id=record.id, to=record.parent or MAIN,
+            by="orchestrator" if by == "orchestrator" else "user", at=record.created_at)
     engine.status.mark_dirty()
     return result
 

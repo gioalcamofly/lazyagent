@@ -334,6 +334,12 @@ what it escalates comes to you (one hop: "escalated to orchestrator: <note>" \
 on the item), and you answer within your mandate or escalate it to the user. \
 Spawns into a project's items take from its share of the caps; a refused \
 spawn says which cap.
+
+An item in the wrong project: `hierarchy_move(to, key=...)` gives it another \
+owner (its open briefs and the worker's next finished turn follow it); \
+`dry_run=True` first shows the effects. A PR on another base than the new \
+owner's is reported, never retargeted: pass `retarget=True` to have the new \
+owner ask its worker.
 """
 
 

@@ -284,6 +284,19 @@ def wake_text(claim: Claim) -> str:
     )
 
 
+def moved_since_spawn(engine: Engine, key: str, agent_id: str) -> bool:
+    """Whether ``key`` moved to another owner (hierarchy_move, phase H4)
+    after ``agent_id`` was spawned there."""
+    if not hierarchy_mod.enabled(engine):
+        return False
+    owner = engine.hierarchy.owners.get(key)
+    if owner is None or owner.get("how") != "moved":
+        return False
+    spawned = engine.overlay.spawned.get(key, {}).get(agent_id)
+    at = spawned.get("at") if isinstance(spawned, dict) else None
+    return isinstance(at, (int, float)) and at <= float(owner.get("at") or 0)
+
+
 def claims_path(repo_root: str) -> Path:
     return state_dir() / "claims" / f"{repo_digest(repo_root)}.json"
 
@@ -510,6 +523,11 @@ class Claims:
             by, parent_path = spawned[who]
             holder, holder_path = HOLDER, ""
             parent = agent_slot(by, parent_path)
+            if moved_since_spawn(engine, key, who):
+                # Phase H4: the item moved after this worker was spawned:
+                # its finished turns are the new owner chain's, not its
+                # spawner's (who spawned it stays on record).
+                parent = None
             if parent is not None and parent != (path, who) and self.agent_alive(parent):
                 holder, holder_path = by, parent_path
             elif hierarchy_mod.enabled(engine):

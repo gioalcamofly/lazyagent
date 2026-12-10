@@ -1,0 +1,25 @@
+{
+  "case": "hierarchy_move/item",
+  "method": "hierarchy_move",
+  "params": {
+    "key": "repo:export-csv",
+    "note": "a bug, not API work",
+    "to": "orch:bugs"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "base_mismatch": null,
+      "dry_run": false,
+      "from": "billing.api",
+      "holds_ended": [],
+      "kind": "item",
+      "noop": false,
+      "open_briefs": [],
+      "rerouted": [],
+      "retarget": null,
+      "to": "bugs",
+      "what": "repo:export-csv"
+    }
+  }
+}

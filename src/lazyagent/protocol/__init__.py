@@ -122,6 +122,8 @@ LEGACY_METHODS: tuple[str, ...] = (
     "orchestrator_list",
     # Project orchestrators as sessions (proposal 0015 H2).
     "orchestrator_create",
+    # Moving items between orchestrators (proposal 0015 H4).
+    "hierarchy_move",
 )
 
 # The methods protocol v1 adds.
@@ -198,6 +200,7 @@ EVENTS: tuple[str, ...] = (
     "rules.changed",
     "rules.errors",
     "github.updated",
+    "hierarchy.changed",
     "ui.command",
     "ui.view_changed",
 )

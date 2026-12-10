@@ -753,6 +753,27 @@ async def _():
     return await _call(engine, "orchestrator_create", {"title": "Bugs"})
 
 
+@case("hierarchy_move/item")
+async def _():
+    """The user moves the part's item to the pseudo project bugs."""
+    return await _call(_hierarchy_engine(), "hierarchy_move",
+                       {"key": "repo:export-csv", "to": "orch:bugs", "note": "a bug, not API work"})
+
+
+@case("hierarchy_move/error_project_scope")
+async def _():
+    """billing's orchestrator may not move its item into another project."""
+    engine = _hierarchy_engine()
+    engine._tokens["tok-billing"] = ("__orch__:billing", "")
+    return await _call(engine, "hierarchy_move",
+                       {"key": "repo:docs-index", "to": "bugs", "caller": "tok-billing"})
+
+
+@case("hierarchy_move/error_off")
+async def _():
+    return await _call(_status_engine(), "hierarchy_move", {"key": "repo:docs-index", "to": "main"})
+
+
 @case("orchestrator_list/off")
 async def _():
     return await _call(_status_engine(), "orchestrator_list", {})
