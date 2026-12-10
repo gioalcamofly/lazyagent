@@ -55,6 +55,7 @@ from lazyagent.widgets.pr_status_bar import PrStatusBar
 from lazyagent.widgets.prompt_modal import SpawnModal, SpawnResult
 from lazyagent.widgets.orchestrator_panel import ORCHESTRATOR_KEY
 from lazyagent.widgets.scrollable_terminal import ScrollableTerminal
+from lazyagent.widgets.sidebar_cards import SESSION_PREFIX, build_cards
 from lazyagent.widgets.worktree_list import OrchestratorListItem, WorktreeList, WorktreeListItem
 from lazyagent.worktree_manager import WorktreeManagerError
 
@@ -181,6 +182,9 @@ class LazyAgent(App):
         self._view_timer: Timer | None = None
         # >0 while a host command runs: its steps are announced as one view.
         self._view_hold = 0
+        # The orchestrator cards' data (proposal 0015 H6): None while the
+        # hierarchy is off or has no project (the flat sidebar).
+        self._hierarchy_cards: dict | None = None
         if self.host is not None:
             self.add_class("-hosted")
 
@@ -241,6 +245,7 @@ class LazyAgent(App):
             span["repo_root"] = self._repo_root
         if self.backend.connected:
             self._offer_restore()
+            self._queue_cards_refresh()
         if self.host is not None:
             self._announce_to_host()
         # Started last so the loop is already doing real work when it begins
@@ -286,6 +291,7 @@ class LazyAgent(App):
         name, data = event.event, event.data
         if name == WORKTREES_CHANGED:
             self._apply_worktrees(self.worktrees)
+            self._queue_cards_refresh()
         elif name == GIT_STATUS_UPDATED:
             statuses = self._git_statuses
             self._apply_git_statuses({p: statuses[p] for p in data if p in statuses})
@@ -296,6 +302,9 @@ class LazyAgent(App):
         elif name in (AGENT_STATUS, AGENT_UPDATED):
             self._refresh_sidebar_agents(data["worktree_path"])
         elif name == AGENT_SPAWNED:
+            if data["worktree_path"].startswith(SESSION_PREFIX):
+                # A new project or part orchestrator: a new card.
+                self._queue_cards_refresh()
             self.call_later(self._show_agent, data["worktree_path"], data["agent_id"], data["kind"])
         elif name == AGENT_EXITED:
             # A remote backend's store forgets the agent on this event, after
@@ -379,9 +388,25 @@ class LazyAgent(App):
         self._publish_view()
         self.notify("Reconnected to the engine", timeout=3)
 
+    def _queue_cards_refresh(self) -> None:
+        self.run_worker(self._refresh_cards, group="sidebar_cards", exclusive=True)
+
+    async def _refresh_cards(self) -> None:
+        """Fetch the orchestrator cards' data; rebuild the sidebar when it
+        changed (nothing while the hierarchy is off)."""
+        try:
+            data = await self.backend.hierarchy_cards()
+        except Exception:  # a lost engine: keep what is shown
+            log.debug("sidebar cards: no data", exc_info=True)
+            return
+        if data != self._hierarchy_cards:
+            self._hierarchy_cards = data
+            self._apply_worktrees(self.worktrees)
+
     def _apply_worktrees(self, worktrees: list[WorktreeInfo]) -> None:
         wt_list = self.query_one(WorktreeList)
-        wt_list.set_worktrees(worktrees, agent_states=self._agent_states)
+        wt_list.set_worktrees(worktrees, agent_states=self._agent_states,
+                              cards=build_cards(self._hierarchy_cards, worktrees))
         # The rebuilt items start without a badge, and the sweep that
         # follows only reports statuses that changed.
         wt_list.update_all_git_statuses(self._git_statuses)

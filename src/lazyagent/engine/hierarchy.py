@@ -935,3 +935,50 @@ def _sum(parts: list[dict[str, Any]]) -> dict[str, Any]:
 def _with_ball(counts: dict[str, Any]) -> dict[str, Any]:
     ball = next((b for b in BALL_ORDER if counts["balls"][b]), None)
     return {**counts, "balls": dict(counts["balls"]), "ball": ball}
+
+
+# --- The TUI's sidebar cards (phase H6) ---
+
+# A record's fields the TUI's cards read.
+CARD_FIELDS = ("id", "level", "parent", "title", "kind", "base_branch", "mode")
+
+
+def sidebar_cards(engine: Engine) -> dict[str, Any] | None:
+    """What the TUI groups its sidebar by: the active orchestrators (main
+    first, then projects and parts by id) and each worktree's owner. None
+    while ``[hierarchy] enabled`` is false or no project exists: the
+    sidebar stays the flat list of before."""
+    if not enabled(engine):
+        return None
+    hierarchy = engine.hierarchy
+    records = [r for r in hierarchy.records.values() if r.active]
+    if not any(r.level == "project" for r in records):
+        return None
+    owners: dict[str, str] = {}
+    for wt in engine.worktrees:
+        key = engine.status.key_of(wt.path)
+        owners[wt.path] = owner_of(engine, key) if key is not None else MAIN
+    return {"orchestrators": [{name: getattr(r, name) for name in CARD_FIELDS}
+                              for r in sorted(records, key=lambda r: (r.id != MAIN, r.id))],
+            "owners": owners}
+
+
+def cards_from_payloads(tree: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """:func:`sidebar_cards` from ``orchestrator_list`` and ``status_list``
+    payloads (a TUI on a remote engine)."""
+    root = tree.get("root") if isinstance(tree, dict) and tree.get("enabled") else None
+    if not isinstance(root, dict):
+        return None
+    flat: list[dict[str, Any]] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.get("state", "active") != "retired":
+            flat.append({name: node.get(name) for name in CARD_FIELDS})
+        stack.extend(node.get("children") or ())
+    if not any(n["level"] == "project" for n in flat):
+        return None
+    flat.sort(key=lambda n: (n["id"] != MAIN, n["id"]))
+    owners = {r["worktree_path"]: (r.get("owner") or {}).get("id") or MAIN
+              for r in rows if isinstance(r, dict) and r.get("worktree_path")}
+    return {"orchestrators": flat, "owners": owners}
