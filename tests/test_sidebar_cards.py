@@ -17,6 +17,7 @@ from lazyagent.config import Config, HierarchyConfig
 from lazyagent.models import WorktreeInfo
 from lazyagent.widgets.sidebar_cards import (
     MAIN_COLOR,
+    PALETTE,
     OrchestratorCardItem,
     build_cards,
     project_color,
@@ -108,10 +109,14 @@ def test_build_cards_groups_worktrees_by_owner():
     assert (api.glyph, api.color, api.subtitle) == ("▪", billing.color, "subagent")
     assert [w.branch for w in api.worktrees] == ["api-invoices"]
     assert (main.glyph, main.color, billing.glyph) == ("◆", MAIN_COLOR, "■")
-    # Stable colours, one per project.
+    # Without a stored colour: a stable hue from the id.
     assert billing.color == project_color("billing") != project_color("bugs")
     assert project_color("billing").startswith("#") and len(project_color("billing")) == 7
+    # A stored colour picks the palette's (the record's, as the desktop's).
+    data["orchestrators"][1]["color"] = 3
+    assert build_cards(data, WORKTREES)[1].color == PALETTE[3]
     # No project: the flat sidebar.
+    data["orchestrators"][1].pop("color")
     assert build_cards({"orchestrators": data["orchestrators"][:1], "owners": {}},
                        WORKTREES) is None
     assert build_cards(None, WORKTREES) is None
@@ -145,7 +150,9 @@ async def test_the_sidebar_shows_a_card_per_orchestrator(monkeypatch, backend_ki
         # The border: the project's colour on every row of its card, its
         # part's rows included; the title on the card's first row.
         billing_rows = rows[3:7]
-        color = project_color("billing")
+        # billing was created first: the palette's first colour; bugs the next.
+        color = project_color("billing", 0)
+        assert color == PALETTE[0] and project_color("bugs", 1) == PALETTE[1]
         for row in billing_rows:
             assert row.styles.border_left[1].hex.lower() == color
         assert rows[3].border_title == "■ billing"

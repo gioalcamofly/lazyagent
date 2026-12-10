@@ -30,9 +30,17 @@ GLYPHS = {"main": "◆", "project": "■", "part": "▪"}
 MAIN_COLOR = "#d7a54a"
 
 
-def project_color(orch_id: str) -> str:
-    """A stable hue from the project id (FNV-1a, as the desktop's
-    ``Theme::project_color``), readable on a dark or a light terminal."""
+# The projects' palette (the record's ``color`` indexes it), as the
+# desktop's: hues far apart, readable on a dark or a light terminal.
+PALETTE = ("#4f9de0", "#d9603b", "#3fae6a", "#a66bd6",
+           "#d0a030", "#2fb1b1", "#d4579b", "#8a9a3a")
+
+
+def project_color(orch_id: str, color: int | None = None) -> str:
+    """The project's palette colour; without one, a stable hue from its id
+    (FNV-1a, as the desktop's ``Theme::project_color``)."""
+    if isinstance(color, int) and 0 <= color < len(PALETTE):
+        return PALETTE[color]
     h = 0x811C9DC5
     for b in orch_id.encode():
         h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
@@ -78,7 +86,7 @@ def build_cards(data: dict[str, Any] | None, worktrees: list[WorktreeInfo]) -> l
         else:
             sub = "pseudo"
         card = Card(id=o["id"], level="project", title=o.get("title") or o["id"],
-                    color=project_color(o["id"]), subtitle=sub)
+                    color=project_color(o["id"], o.get("color")), subtitle=sub)
         cards[card.id] = card
         projects.append(card)
     for o in records.values():

@@ -16,6 +16,7 @@
       "folder": "/srv/projects/repo/billing",
       "orchestrator": {
         "base_branch": "billing-rework",
+        "color": 0,
         "created_at": 1700000000.0,
         "created_by": "user",
         "epic": "BILL-1",

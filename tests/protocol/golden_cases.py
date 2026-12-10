@@ -706,7 +706,12 @@ async def _():
 
 @case("orchestrator_list/tree")
 async def _():
-    return await _call(_hierarchy_engine(), "orchestrator_list", {})
+    """billing's session runs (its agents: what a UI attaches its terminal
+    to); bugs' does not."""
+    engine = _hierarchy_engine()
+    add_session(engine, _session_in("__orch__:billing", ""), label="billing",
+                kind="orchestrator")
+    return await _call(engine, "orchestrator_list", {})
 
 
 def _normalized(response: tuple, path: str, as_path: str) -> tuple:
