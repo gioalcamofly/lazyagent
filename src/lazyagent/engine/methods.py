@@ -373,8 +373,8 @@ class EngineMethods:
         )
 
     def _project_caller(self, slot: tuple[str, str] | None) -> str | None:
-        """The project orchestrator a call comes from (its session's
-        token), with ``[hierarchy] enabled``; None otherwise."""
+        """The project (or part) orchestrator a call comes from (its
+        session's token), with ``[hierarchy] enabled``; None otherwise."""
         if not hierarchy_mod.enabled(self._engine):
             return None
         return hierarchy_mod.slot_orchestrator(slot)
@@ -402,8 +402,9 @@ class EngineMethods:
         except ValueError:
             return None
         owner = hierarchy_mod.creation_owner(self._engine, role, slot)
-        project = self._engine.hierarchy.get(owner)
-        if project is None or project.level == "main" or project.kind != "project":
+        # A part's worktrees start from its project's base branch.
+        project = self._engine.hierarchy.get(self._engine.hierarchy.project_of(owner) or "")
+        if project is None or project.kind != "project":
             return None
         return project.base_branch
 
@@ -1234,20 +1235,46 @@ class EngineMethods:
         project_worker (default ``[hierarchy] project_worker``). Refused
         past ``[hierarchy] max_projects`` and with ``[hierarchy] enabled``
         false. Creates the folder, the integration worktree (real) or the
-        worker's worktree (pseudo), the session and the project worker."""
+        worker's worktree (pseudo), the session and the project worker.
+
+        ``level="part"`` (phase H6) with ``parent`` (a project) makes a part
+        orchestrator: title, id, scope, instruction, model. The user and
+        main may create one in any project, a project orchestrator only in
+        its own, a part never; past the project's part limit it is
+        refused."""
         role, slot = self._caller(params)
         acting = self._project_caller(slot)
+        level = params.get("level", "project")
         if acting is not None:
-            raise ValueError(
-                f"orch:{acting} creates no orchestrators: only the user or the main "
-                "orchestrator creates a project orchestrator"
-            )
-        if role == AGENT_BY:
+            record = self._engine.hierarchy.get(acting)
+            if record is None or record.level != "project":
+                raise ValueError(
+                    f"orch:{acting} is a part: a part creates no orchestrators (ask its "
+                    "project orchestrator)"
+                )
+            if level != "part":
+                raise ValueError(
+                    f"orch:{acting} creates no orchestrators but its own parts "
+                    f"(level=\"part\", parent=\"{acting}\"): only the user or the main "
+                    "orchestrator creates a project orchestrator"
+                )
+            parent = params.get("parent") or acting
+            if (hierarchy_mod.parse_ref(parent) or parent) != acting:
+                raise ValueError(
+                    f"orch:{acting} creates parts only under itself, not under {parent!r}"
+                )
+            params = {**params, "parent": acting}
+        elif role == AGENT_BY:
             raise ValueError(
                 "Only the user or the main orchestrator creates a project orchestrator"
             )
         from lazyagent.engine import projects
 
+        if level == "part":
+            by = hierarchy_mod.ref(acting) if acting is not None else role
+            return await asyncio.wait_for(
+                projects.create(self._engine, params, by=by), timeout=_OP_TIMEOUT * 2,
+            )
         caps = self._engine.spawn_caps if role == ORCHESTRATOR_BY else None
         return await asyncio.wait_for(
             projects.create(self._engine, params, by=role, caps=caps),

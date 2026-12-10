@@ -738,6 +738,42 @@ async def _():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+async def _part_case(part_mode: str):
+    """A project billing, then its part billing.api (H6)."""
+    from lazyagent.config import Config, HierarchyConfig
+
+    folder = tempfile.mkdtemp(prefix="golden-projects-")
+    try:
+        engine = _make_engine(worktrees=[_make_worktree("/tmp/repo", "main", is_main=True)])
+        engine.config = Config(hierarchy=HierarchyConfig(
+            enabled=True, projects_dir=folder, part_mode=part_mode))
+        engine.hierarchy.clock = lambda: FIXED_TIME
+        with pty_free():
+            await _call(engine, "orchestrator_create", {
+                "title": "Billing", "id": "billing", "project_worker": False})
+            response = await _call(engine, "orchestrator_create", {
+                "title": "Invoices API", "level": "part", "parent": "billing", "id": "api",
+                "scope": "the invoices endpoints",
+            })
+        return _normalized(response, folder, "/srv/projects")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@case("orchestrator_create/part")
+async def _():
+    """The user creates a part of the project billing: its folder under the
+    project's, its session (__orch__:billing.api); no worktree, no worker."""
+    return await _part_case("session")
+
+
+@case("orchestrator_create/part_subagent")
+async def _():
+    """part_mode = "subagent" (experimental): no session, a subagent file in
+    the project's folder."""
+    return await _part_case("subagent")
+
+
 @case("orchestrator_create/error_off")
 async def _():
     return await _call(_make_engine(), "orchestrator_create", {"title": "Bugs"})

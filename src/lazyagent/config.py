@@ -219,6 +219,13 @@ class HierarchyConfig:
     # [hierarchy.mandate.project] away_allow: shortens, for project
     # orchestrators, what [orchestrator] away_allow leaves (None: the same).
     project_away_allow: list[str] | None = None
+    # [hierarchy.mandate.part] away_allow: shortens it again for part
+    # orchestrators (phase H6). None: the part default, which drops
+    # answer_reversible and answer_partly (a part answers quick briefs only).
+    part_away_allow: list[str] | None = None
+    # How a part runs (phase H6): "session" (its own lazyagent session) or
+    # "subagent" (experimental: a Claude subagent of its project's session).
+    part_mode: str = "session"
 
 
 @dataclass
@@ -386,6 +393,8 @@ def _hierarchy_config(data: object) -> HierarchyConfig:
         config.project_worker = data["project_worker"]
     if isinstance(data.get("escalate_via_main"), bool):
         config.escalate_via_main = data["escalate_via_main"]
+    if data.get("part_mode") in ("session", "subagent"):
+        config.part_mode = data["part_mode"]
     windows = data.get("escalate_after_min")
     if isinstance(windows, dict):
         for level in ("project", "part"):
@@ -399,12 +408,13 @@ def _hierarchy_config(data: object) -> HierarchyConfig:
             if type(value) is int and value >= 0:
                 setattr(config, f"share_{name}", value)
     mandate = data.get("mandate")
-    project = mandate.get("project") if isinstance(mandate, dict) else None
-    allow = project.get("away_allow") if isinstance(project, dict) else None
-    if isinstance(allow, list):
-        from lazyagent.engine.orchestrator import AWAY_ACTIONS
+    from lazyagent.engine.orchestrator import AWAY_ACTIONS
 
-        config.project_away_allow = [a for a in allow if a in AWAY_ACTIONS]
+    for level in ("project", "part"):
+        section = mandate.get(level) if isinstance(mandate, dict) else None
+        allow = section.get("away_allow") if isinstance(section, dict) else None
+        if isinstance(allow, list):
+            setattr(config, f"{level}_away_allow", [a for a in allow if a in AWAY_ACTIONS])
     return config
 
 
