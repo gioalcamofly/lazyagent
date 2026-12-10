@@ -186,3 +186,28 @@ async def test_off_the_sidebar_stays_flat(monkeypatch, backend_kind):
         assert [c.worktree.branch for c in wt_list.children
                 if isinstance(c, WorktreeListItem)] == [w.branch for w in WORKTREES]
         assert wt_list.children[0].border_title is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hierarchy", [False, True])
+async def test_a_tui_on_a_separate_engine_asks_for_the_tree_only_when_on(monkeypatch, hierarchy):
+    """The engine's hello offers orchestrator_create only while the
+    hierarchy is on: off, a worktree-list change sends no orchestrator_list."""
+    _patch(monkeypatch, hierarchy=hierarchy)
+    app = tui_app("remote")
+    async with app.run_test(size=(120, 60)) as pilot:
+        await settle(pilot)
+        asked: list[str] = []
+        request = app.backend.request
+
+        async def spy(method, **params):
+            asked.append(method)
+            return await request(method, **params)
+
+        monkeypatch.setattr(app.backend, "request", spy)
+        _tree(app.backend.engine)
+        app._queue_cards_refresh()
+        for _ in range(3):
+            await settle(pilot)
+        assert ("orchestrator_list" in asked) is hierarchy
+        assert (app._hierarchy_cards is not None) is hierarchy
