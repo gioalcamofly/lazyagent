@@ -42,6 +42,7 @@ pub struct NewOrch {
 }
 
 impl NewOrch {
+    #[cfg(test)]
     pub fn new(parent: Option<String>, from: String) -> NewOrch {
         NewOrch::with_limits(parent, from, None)
     }
