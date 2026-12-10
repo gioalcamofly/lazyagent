@@ -411,7 +411,7 @@ impl State {
         let kind = if self.theme.kind == ThemeKind::Dark { ThemeKind::Light } else { ThemeKind::Dark };
         self.saved.theme = Some(if kind == ThemeKind::Light { "light" } else { "dark" }.into());
         self.saver.touch();
-        self.theme = Theme::of(kind);
+        self.theme = self.theme.with_kind(kind);
         self.theme.apply(ctx);
         let palette = self.theme.palette();
         for p in self.panes.values() {
@@ -1421,13 +1421,13 @@ impl App {
             } else if home && s.home_key(&take) {
                 // Home's own keys (home_view.rs).
             } else if s.hierarchy.as_ref().is_some_and(|l| l.enabled) && take(Modifiers::SHIFT, Key::N) {
-                // A part when a real project's header is selected.
+                // A part when a project's header is selected (real or pseudo).
                 let parent = s
                     .selected
                     .as_deref()
                     .and_then(crate::sidebar_cards::orch_of_key)
                     .and_then(|id| s.orch_node(id))
-                    .filter(|n| n.level == "project" && n.kind == "project")
+                    .filter(|n| n.level == "project")
                     .map(|n| n.id.clone());
                 s.open_new_orch(parent);
             } else if !home && s.cards_on() && take(Modifiers::NONE, Key::M) {
@@ -1885,7 +1885,9 @@ impl App {
         self.link_banner(ui);
         self.restore_banner(ui);
         if let Some(id) = selected.strip_prefix("orch:") {
-            crate::sidebar_cards::orch_page(ui, &mut self.state, id);
+            if crate::sidebar_cards::orch_page(ui, &mut self.state, id) {
+                self.orch_terminal(ui, ctx, &store::orch_session_key(id));
+            }
             return;
         }
         // Header: the buttons first, right to left, so the names truncate
@@ -2072,6 +2074,56 @@ impl App {
                 }
                 None => {
                     shell_ui.label(RichText::new("Opening the shell…").color(t.muted));
+                }
+            }
+        }
+        ui.allocate_rect(body, Sense::hover());
+    }
+
+    /// A project's or a part's orchestrator session under its page's
+    /// header: its tabs and its terminal, as main's (H8).
+    fn orch_terminal(&mut self, ui: &mut Ui, ctx: &egui::Context, key: &str) {
+        let t = self.state.theme;
+        let agents: Vec<(String, String, String, Option<String>)> = self
+            .state
+            .store
+            .agents(key)
+            .iter()
+            .map(|a| (a.agent_id.clone(), store::tab_label(a), a.status.clone(), a.session_id.clone()))
+            .collect();
+        if agents.is_empty() {
+            self.state.tabs.remove(key);
+        } else if !self.state.tabs.get(key).is_some_and(|t| agents.iter().any(|a| &a.0 == t)) {
+            self.state.tabs.insert(key.to_string(), agents[0].0.clone());
+        }
+        let active = self.state.tabs.get(key).cloned();
+        ui.horizontal(|ui| {
+            for (id, label, status, _) in &agents {
+                let is_active = active.as_deref() == Some(id.as_str());
+                if tab(ui, &t, label, status, is_active).clicked() {
+                    self.state.tabs.insert(key.to_string(), id.clone());
+                    self.state.focus_request = Some(Focus::Agent);
+                }
+            }
+        });
+        ui.add_space(2.0);
+        let body = ui.available_rect_before_wrap();
+        let session = active.and_then(|a| agents.iter().find(|x| x.0 == a).and_then(|x| x.3.clone()));
+        let mut area = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt("orch-agent-area"));
+        match session {
+            Some(session) => self.terminal(&mut area, &session, PaneKind::Agent, Focus::Agent, ctx),
+            None => {
+                area.vertical_centered(|ui| {
+                    ui.add_space(body.height() / 2.0 - 40.0);
+                    ui.label(RichText::new("Its session is not running").color(t.muted));
+                    ui.label(
+                        RichText::new("It comes back with “Restore agents” after an engine restart.")
+                            .small()
+                            .color(t.muted),
+                    );
+                });
+                if self.state.focus_request == Some(Focus::Agent) {
+                    self.state.focus_request = None;
                 }
             }
         }

@@ -32,6 +32,69 @@ pub struct Theme {
     pub cyan: Color32,
     pub red: Color32,
     pub purple: Color32,
+    /// The projects' stored colours (`orchestrator_list`'s `color`), kept
+    /// here so every view reads them through [`Theme::project_color`].
+    pub projects: ProjectColors,
+}
+
+/// The projects' palette (the record's `color` indexes it): hues far
+/// apart, away from the orange of "needs you" and the red of errors; each
+/// a band and text on its theme's background.
+pub const PROJECT_PALETTE_DARK: [Color32; 8] = [
+    hex(0x5b9cf5), // blue
+    hex(0xec7cbf), // pink
+    hex(0x3fc4b1), // teal
+    hex(0xab8ef7), // violet
+    hex(0xa8c84e), // lime
+    hex(0xef8f72), // coral
+    hex(0xc49a6c), // tan
+    hex(0x8fb39a), // sage
+];
+pub const PROJECT_PALETTE_LIGHT: [Color32; 8] = [
+    hex(0x1d64c8),
+    hex(0xb8327f),
+    hex(0x0f7f71),
+    hex(0x6a43c4),
+    hex(0x5c7a12),
+    hex(0xb54a2a),
+    hex(0x8a5a2b),
+    hex(0x4c7a5a),
+];
+
+/// Project id → palette index, for the projects `orchestrator_list` gave a
+/// colour (a fixed table, so the theme stays `Copy`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProjectColors {
+    slots: [(u32, u8); 16],
+    len: u8,
+}
+
+impl ProjectColors {
+    /// From `(id, color)` pairs; the ones past the table's room keep the hue.
+    pub fn new<'a>(pairs: impl IntoIterator<Item = (&'a str, u8)>) -> Self {
+        let mut out = ProjectColors::default();
+        for (id, c) in pairs {
+            if (out.len as usize) < out.slots.len() {
+                out.slots[out.len as usize] = (fnv(id), c);
+                out.len += 1;
+            }
+        }
+        out
+    }
+
+    pub fn get(&self, id: &str) -> Option<u8> {
+        let h = fnv(id);
+        self.slots[..self.len as usize].iter().find(|s| s.0 == h).map(|s| s.1)
+    }
+}
+
+/// FNV-1a: stable across runs and platforms (no RandomState).
+fn fnv(id: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in id.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    h
 }
 
 const fn hex(v: u32) -> Color32 {
@@ -57,6 +120,7 @@ impl Theme {
         cyan: hex(0x4fc1e9),
         red: hex(0xe5534b),
         purple: hex(0xb083f0),
+        projects: ProjectColors { slots: [(0, 0); 16], len: 0 },
     };
 
     pub const LIGHT: Theme = Theme {
@@ -77,6 +141,7 @@ impl Theme {
         cyan: hex(0x0b6e82),
         red: hex(0xc4262e),
         purple: hex(0x7c4dcc),
+        projects: ProjectColors { slots: [(0, 0); 16], len: 0 },
     };
 
     pub fn of(kind: ThemeKind) -> Theme {
@@ -84,6 +149,11 @@ impl Theme {
             ThemeKind::Dark => Theme::DARK,
             ThemeKind::Light => Theme::LIGHT,
         }
+    }
+
+    /// `kind`'s tokens with the same project colours.
+    pub fn with_kind(&self, kind: ThemeKind) -> Theme {
+        Theme { projects: self.projects, ..Theme::of(kind) }
     }
 
     pub fn palette(&self) -> Palette {
@@ -103,16 +173,19 @@ impl Theme {
         }
     }
 
-    /// A project's stable colour (its id hashed to a hue): the band on its
-    /// Home cards. Saturation and value per theme keep it readable as a
-    /// band and as text on both backgrounds.
+    /// A project's colour: its stored palette entry (distinct from the
+    /// other projects', H8), else its id hashed to a hue (a feeder's
+    /// project, an older engine). Saturation and value per theme keep the
+    /// hue readable as a band and as text on both backgrounds.
     pub fn project_color(&self, id: &str) -> Color32 {
-        // FNV-1a: stable across runs and platforms (no RandomState).
-        let mut h: u32 = 0x811c_9dc5;
-        for b in id.bytes() {
-            h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+        if let Some(i) = self.projects.get(id) {
+            let palette = match self.kind {
+                ThemeKind::Dark => &PROJECT_PALETTE_DARK,
+                ThemeKind::Light => &PROJECT_PALETTE_LIGHT,
+            };
+            return palette[i as usize % palette.len()];
         }
-        let hue = (h % 360) as f32 / 360.0;
+        let hue = (fnv(id) % 360) as f32 / 360.0;
         let (s, v) = match self.kind {
             ThemeKind::Dark => (0.55, 0.85),
             ThemeKind::Light => (0.75, 0.62),

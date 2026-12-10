@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Desktop, with `[hierarchy] enabled`: a project's or a part's card opens
+  its orchestrator's terminal (Talk, Enter, a click on its header) under a
+  header line with what it is and its counts; a part run as a subagent
+  says it has no session. New part is offered for pseudo projects too, and
+  the auto-delegation menu offers `base_sync`. Projects keep distinct
+  colours (a palette of 8, light and dark) in the sidebar, on Home and in
+  the TUI's cards: the engine stores one per project (`color` in
+  `orchestrator_list`, the lowest free), where hashed hues put several on
+  near-identical yellows. `orchestrator_list`'s nodes carry their session's
+  `agents`
+- `escalated {by, via}` on a row also when a project's or a part's
+  orchestrator hands an item it held back to the user (returned, its hold
+  lapsed or its session gone), not only when a brief climbed: a red CI that
+  climbs through billing reads "⇡ escalated by billing"
 - Desktop Home by owner (`[hierarchy] enabled`): each card names its owner
   path (`billing › api`) and, when its brief climbed a project's or a
   part's orchestrator to you, `⇡ escalated by <orch>`; In flight groups by
@@ -212,6 +226,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Desktop: hovering a project's card no longer pushes its rows down (its
+  actions sit in the header's line), so a drag starts on the row aimed at
+- A TUI on a separate engine no longer asks for `orchestrator_list` on
+  every worktree-list change while the hierarchy is off
+- Desktop tests: the notes round trip waits for the engine's file writes
+  instead of a fixed deadline (it failed under load)
 - Desktop Home's card list fills the width up to the detail pane (or
   Home's edge without it) instead of stopping at 1100 points, which left a
   wide empty gap on large windows. Focus mode's single card keeps the cap.

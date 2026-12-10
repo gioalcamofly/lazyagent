@@ -162,6 +162,9 @@ class RemoteBackend(Backend):
         self._socket_path: str | None = None
         self._engine_id: str | None = None
         self._repo_root = ""
+        # The engine's hello offers orchestrator_create only while
+        # [hierarchy] is on: off, the sidebar never asks for the tree.
+        self._hierarchy_on = False
         self._subscribers: list[EventCallback] = []
         self._supervisor: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -399,6 +402,7 @@ class RemoteBackend(Backend):
 
         self._engine_id = hello.engine_id
         self._repo_root = hello.repo_root
+        self._hierarchy_on = {"hierarchy", "orchestrator_create"} <= set(hello.capabilities)
         self._socket_path = path
         self._config = ConfigView(
             agent_provider=config["agent_provider"],
@@ -754,6 +758,8 @@ class RemoteBackend(Backend):
     async def hierarchy_cards(self) -> dict[str, Any] | None:
         from lazyagent.engine.hierarchy import cards_from_payloads
 
+        if not self._hierarchy_on:
+            return None  # off (or an older engine): no request at all
         try:
             tree = await self.request("orchestrator_list")
             if not tree.get("enabled"):

@@ -16,7 +16,7 @@ fn counts(worktrees: u32, running: u32, you: u32) -> serde_json::Value {
            "ball": if you > 0 { json!("you") } else { json!(null) }})
 }
 
-fn node(
+pub(super) fn node(
     id: &str,
     level: &str,
     parent: Option<&str>,
@@ -42,8 +42,13 @@ fn node(
 /// and a red worktree); bugs (pseudo, one running fix).
 pub(super) fn tree() -> serde_json::Value {
     let part = node("billing.api", "part", Some("billing"), "billing.api", "pseudo", vec![]);
-    let billing = node("billing", "project", Some("main"), "billing", "project", vec![part]);
-    let bugs = node("bugs", "project", Some("main"), "bugs", "pseudo", vec![]);
+    let mut billing = node("billing", "project", Some("main"), "billing", "project", vec![part]);
+    let mut bugs = node("bugs", "project", Some("main"), "bugs", "pseudo", vec![]);
+    // Their stored colours (H8), and billing's running session: its terminal.
+    (billing["color"], bugs["color"]) = (json!(0), json!(1));
+    billing["agents"] = json!([{"agent_id": "", "label": "billing", "session_name": "", "status": "waiting",
+                                "confidence": "high", "detail": "", "session_id": "so-billing",
+                                "kind": "orchestrator"}]);
     json!({"enabled": true, "limits": {"max_projects": 6, "max_parts_per_project": 2},
            "root": node("main", "main", None, "Main", "pseudo", vec![billing, bugs])})
 }
@@ -106,12 +111,14 @@ fn caps(create: bool) -> Vec<&'static str> {
     c
 }
 
-fn cards(create: bool, list: Option<serde_json::Value>, gpu: bool) -> (Harness<'static, App>, Calls) {
+pub(super) fn cards(create: bool, list: Option<serde_json::Value>, gpu: bool) -> (Harness<'static, App>, Calls) {
     let (mut app, tx) = app(worktrees());
     app.state.capabilities = Some(caps(create).iter().map(|c| c.to_string()).collect());
     app.state.inbox_loaded = 3;
     let answer = list.clone().unwrap_or_else(|| json!({"enabled": false, "root": null}));
-    app.state.hierarchy = list.map(|l| serde_json::from_value(l).unwrap());
+    if let Some(l) = list {
+        app.state.set_hierarchy(serde_json::from_value(l).unwrap());
+    }
     let builder = Harness::builder().with_size([1100.0, 760.0]);
     let builder = if gpu { builder.wgpu() } else { builder };
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
@@ -233,9 +240,11 @@ fn tab_and_arrows_walk_the_cards_and_fold() {
     press(&mut h, egui::Modifiers::NONE, egui::Key::ArrowRight);
     assert!(!h.state().state.saved.sidebar_folded.contains("billing"));
     h.get_by_label("repo-billing-docs");
-    // Enter on a project shows its page; on a worktree, its terminal.
+    // Enter on a project opens its orchestrator's terminal under its page's
+    // header (H8); on a worktree, the worktree's.
     press(&mut h, egui::Modifiers::NONE, egui::Key::Enter);
-    h.get_by_label("Its terminal shows here once project orchestrators run as sessions.");
+    assert_eq!(h.state().state.focus, crate::app::Focus::Agent, "billing's terminal has the keyboard");
+    assert!(h.state().state.panes.contains_key("so-billing"));
     press(&mut h, egui::Modifiers::CTRL, egui::Key::K);
     press(&mut h, egui::Modifiers::NONE, egui::Key::ArrowDown);
     assert_eq!(sel(&h), "/r/repo-billing-rework");

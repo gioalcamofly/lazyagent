@@ -929,6 +929,10 @@ pub struct OrchestratorRecord {
     /// `subagent`: a part run inside its project's session (H6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// A project's colour: an index into the palette (H8); absent for main
+    /// and parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
     pub r#ref: String,
     pub path: Vec<String>,
 }
@@ -1030,9 +1034,17 @@ pub struct OrchestratorNode {
     /// experimental); absent for a session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// A project's colour: an index into the palette (H8); absent for main,
+    /// parts and older engines (the hue from the id then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
     /// `orch:<id>`.
     pub r#ref: String,
     pub path: Vec<String>,
+    /// Its session's agents (`__orch__:<id>`, H8): its terminal. Empty for
+    /// main (get_sidebar_state has them) and a part run as a subagent.
+    #[serde(default)]
+    pub agents: Vec<Agent>,
     /// The items it owns itself.
     pub counts: OrchestratorCounts,
     /// Its whole subtree.

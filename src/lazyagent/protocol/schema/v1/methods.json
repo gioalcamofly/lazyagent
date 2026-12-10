@@ -2739,8 +2739,10 @@
         "worker_path": {"type": "string", "description": "The worktree of the project's long-lived worker (H2): the integration worktree of a real project, a dedicated one of a pseudo project. Absent when it has none."},
         "limits": {"type": "object", "description": "The project's own caps, lower than the config's (H2b): max_concurrent_agents, max_spawns_per_day, max_parts. Absent when none.", "additionalProperties": {"type": "integer", "minimum": 0}},
         "mode": {"const": "subagent", "description": "A part run as a subagent of its project's session (H6, [hierarchy] part_mode = \"subagent\", experimental): no session of its own. Absent for a session."},
+        "color": {"type": "integer", "minimum": 0, "description": "A project's colour (H8): an index (0-7) into the UIs' palette of 8, the lowest no other active project holds. Absent for main and parts (a part takes its project's)."},
         "ref": {"type": "string", "description": "orch:<id>."},
         "path": {"type": "array", "items": {"type": "string"}},
+        "agents": {"type": "array", "items": {"$ref": "#/$defs/agent"}, "description": "Its session's agents (registry key __orch__:<id>; H8), as get_sidebar_state lists main's: a UI attaches to them for its terminal. Empty for main (get_sidebar_state has them) and for a part run as a subagent."},
         "counts": {"$ref": "#/$defs/orchestrator_counts", "description": "The work items this orchestrator owns itself."},
         "total": {"$ref": "#/$defs/orchestrator_counts", "description": "Its whole subtree: itself and its descendants."},
         "children": {"type": "array", "items": {"$ref": "#/$defs/orchestrator_node"}}

@@ -81,6 +81,10 @@ STATES = ("active", "paused", "retired")
 USER = "user"
 
 DEFAULT_MAX_PROJECTS = 6
+# Project colours: an index into the UIs' fixed palette (each draws its
+# own light and dark shades), the lowest one no active project holds, so
+# projects side by side never share a colour. Parts take their project's.
+PALETTE_SIZE = 8
 DEFAULT_MAX_PARTS = 2
 
 RECORD_VERSION = 1
@@ -101,6 +105,24 @@ class HierarchyError(ValueError):
 
 class LimitError(HierarchyError):
     """``[hierarchy] max_projects`` or ``max_parts_per_project`` reached."""
+
+
+def _color(value: Any) -> int | None:
+    """A stored palette index, or None."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < PALETTE_SIZE:
+        return value
+    return None
+
+
+def _free_color(records: Any) -> int:
+    """The lowest palette index no active project holds; with every one
+    taken, the next in turn."""
+    projects = [r for r in records if r.level == "project" and r.color is not None]
+    taken = {r.color for r in projects if r.state != "retired"}
+    for i in range(PALETTE_SIZE):
+        if i not in taken:
+            return i
+    return len(projects) % PALETTE_SIZE
 
 
 def hierarchy_path(repo_root: str) -> Path:
@@ -176,10 +198,13 @@ class Orchestrator:
     # Phase H6: a part run as a subagent of its project's session
     # (``SUBAGENT``); None: a session of its own.
     mode: str | None = None
+    # Phase H8: a project's colour, an index into the UIs' palette
+    # (``PALETTE_SIZE``); None for main and parts.
+    color: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        for name in ("small_changes", "worker_path", "limits", "mode"):
+        for name in ("small_changes", "worker_path", "limits", "mode", "color"):
             if out[name] is None:
                 del out[name]
         return out
@@ -206,6 +231,7 @@ class Orchestrator:
                 if isinstance(data.get("worker_path"), str) else None,
                 limits=_limits(data.get("limits")),
                 mode=SUBAGENT if data.get("mode") == SUBAGENT else None,
+                color=_color(data.get("color")),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -303,6 +329,11 @@ class Hierarchy:
         for record in records.values():
             if record.id != MAIN and record.parent not in records:
                 record.parent = MAIN
+        # Projects from before colours were stored get one, oldest first
+        # (written with the next change).
+        for record in sorted(records.values(), key=lambda r: (r.created_at, r.id)):
+            if record.level == "project" and record.color is None:
+                record.color = _free_color(records.values())
         self._records = records
         owners = data.get("owners")
         self._owners = {
@@ -421,6 +452,7 @@ class Hierarchy:
             small_changes=small_changes if small_changes in SMALL_CHANGES else None,
             limits=_limits(limits),
             mode=SUBAGENT if mode == SUBAGENT and level == "part" else None,
+            color=_free_color(self.records.values()) if level == "project" else None,
         )
         self.records[orch_id] = record
         self.save()
@@ -870,9 +902,11 @@ def add_owner(engine: Engine, rows: dict[str, dict[str, Any]]) -> None:
 
 def escalations(engine: Engine) -> dict[str, dict[str, Any]]:
     """The items whose open brief climbed to the user through a project or
-    part orchestrator (phase H5): ``{key: {by, via}}``, ``by`` the
+    part orchestrator (phase H5), or that such an orchestrator held or was
+    passed and handed back (H8): ``{key: {by, via}}``, ``by`` the
     orchestrator that escalated it first, ``via`` every hop, owner first.
-    A brief only main passed on is not one (as before the hierarchy)."""
+    A brief only main passed on is not one (as before the hierarchy); the
+    newest of a key's escalations wins."""
     out: dict[str, tuple[float, dict[str, Any]]] = {}
     for record in engine.overlay.decisions.values():
         escalation = record.get("escalation")
@@ -890,6 +924,15 @@ def escalations(engine: Engine) -> dict[str, dict[str, Any]]:
         seen = out.get(record["key"])
         if seen is None or at >= seen[0]:
             out[record["key"]] = (at, {"by": climbed[0], "via": via})
+    # An item a project or part held or was passed, back with the user
+    # (returned, its hold lapsed, its session gone) climbed through it too.
+    for key, back in getattr(engine.claims, "returned", {}).items():
+        oid = parse_ref(back.claim.holder)
+        if oid is None or oid == MAIN:
+            continue
+        seen = out.get(key)
+        if seen is None or back.at >= seen[0]:
+            out[key] = (back.at, {"by": oid, "via": [oid]})
     return {key: fact for key, (_, fact) in out.items()}
 
 
@@ -964,6 +1007,10 @@ def orchestrator_list(engine: Engine) -> dict[str, Any]:
             "path": hierarchy.path_of(record.id),
             "counts": _with_ball(counts),
             "total": _with_ball(total),
+            # Its session's agents (H8), as get_sidebar_state lists main's:
+            # what a UI attaches to for its terminal. Main's stay there.
+            "agents": [] if record.id == MAIN
+            else engine.agents_payload(session_key(record.id), v1=True),
             "children": children,
         }
 
@@ -1003,7 +1050,7 @@ def _with_ball(counts: dict[str, Any]) -> dict[str, Any]:
 # --- The TUI's sidebar cards (phase H6) ---
 
 # A record's fields the TUI's cards read.
-CARD_FIELDS = ("id", "level", "parent", "title", "kind", "base_branch", "mode")
+CARD_FIELDS = ("id", "level", "parent", "title", "kind", "base_branch", "mode", "color")
 
 
 def sidebar_cards(engine: Engine) -> dict[str, Any] | None:

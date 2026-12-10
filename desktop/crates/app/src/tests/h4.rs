@@ -16,7 +16,7 @@ fn harness(gpu: bool) -> (Harness<'static, App>, Calls, mpsc::Sender<Msg>) {
     app.state.capabilities =
         Some(["status", "actionables", "hierarchy", "decisions", METHOD].iter().map(|c| c.to_string()).collect());
     app.state.inbox_loaded = 3;
-    app.state.hierarchy = Some(serde_json::from_value(tree()).unwrap());
+    app.state.set_hierarchy(serde_json::from_value(tree()).unwrap());
     let builder = Harness::builder().with_size([1100.0, 760.0]);
     let builder = if gpu { builder.wgpu() } else { builder };
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);

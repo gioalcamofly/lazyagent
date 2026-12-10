@@ -15,12 +15,27 @@
         }
       },
       "root": {
+        "agents": [],
         "base_branch": null,
         "children": [
           {
+            "agents": [
+              {
+                "agent_id": "",
+                "confidence": "low",
+                "detail": "",
+                "kind": "orchestrator",
+                "label": "billing",
+                "permission_mode": "cli",
+                "session_id": "s-__orch__:billing-",
+                "session_name": "",
+                "status": "starting"
+              }
+            ],
             "base_branch": "billing-rework",
             "children": [
               {
+                "agents": [],
                 "base_branch": null,
                 "children": [],
                 "counts": {
@@ -67,6 +82,7 @@
                 }
               }
             ],
+            "color": 0,
             "counts": {
               "ball": "you",
               "balls": {
@@ -110,8 +126,10 @@
             }
           },
           {
+            "agents": [],
             "base_branch": null,
             "children": [],
+            "color": 1,
             "counts": {
               "ball": null,
               "balls": {

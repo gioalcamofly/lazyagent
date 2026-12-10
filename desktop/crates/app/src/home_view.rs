@@ -39,7 +39,7 @@ use crate::home::{self, LABEL_BALLS, LABEL_CHARS, Label, Line, Zone};
 use crate::store;
 use crate::theme::Theme;
 
-mod card;
+pub(crate) mod card;
 mod detail;
 mod pane;
 #[cfg(test)]
@@ -112,6 +112,9 @@ pub enum UndoAct {
 /// The stalled kinds auto-delegation offers (Q-B33), with their labels.
 pub const AUTO_DELEGATE: &[(&str, &str)] =
     &[("conflict_with_base", "Conflict with the base branch"), ("agent_dead", "Agent died"), ("ci_red", "CI red")];
+/// The hierarchy's kind (proposal 0015 H5b-2), offered only while it is
+/// on: a project's integration branch fallen behind the repo's base.
+pub const BASE_SYNC: (&str, &str) = ("base_sync", "A project's base branch behind the repo's base");
 /// The auto-delegation menu's width (points).
 pub const AUTO_DELEGATE_WIDTH: f32 = 280.0;
 /// The `ci_red` label on an engine without CI tracking (feature `actions`).
@@ -1500,7 +1503,9 @@ pub fn auto_delegation_menu(ui: &mut Ui, s: &mut State) {
     ui.label(RichText::new(format!("When one of these stalls in {}, delegate it:", s.inbox_repo())).small());
     let mut next = config.clone();
     let tracking = s.has("actions");
-    for (kind, label) in AUTO_DELEGATE {
+    let hierarchy = s.hierarchy.as_ref().is_some_and(|l| l.enabled);
+    let extra = hierarchy.then_some(&BASE_SYNC);
+    for (kind, label) in AUTO_DELEGATE.iter().chain(extra) {
         let label = if *kind == "ci_red" && !tracking { CI_RED_INACTIVE } else { label };
         let mut on = next.auto_delegate.iter().any(|k| k == kind);
         if ui.checkbox(&mut on, label).changed() {
