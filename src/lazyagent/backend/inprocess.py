@@ -123,6 +123,11 @@ class InProcessBackend(Backend):
             return []
         return [entry.to_dict() for entry in self.engine.list_restorable()]
 
+    async def hierarchy_cards(self) -> dict[str, Any] | None:
+        from lazyagent.engine.hierarchy import sidebar_cards
+
+        return sidebar_cards(self.engine)
+
     async def restore_agents(
         self, ids: list[str] | None = None
     ) -> dict[str, list[dict[str, Any]]]:

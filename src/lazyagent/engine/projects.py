@@ -35,6 +35,19 @@ row (CI, review, owner): it does not (rows come from worktrees and from
 review requests made to the user), so the worker uses the proposal's
 fallback: one short-lived worktree per open small PR, owned by the project,
 removed once the PR is merged or closed.
+
+**Parts** (phase H6): ``orchestrator_create(level="part", parent=<project>)``
+(the user, main, or that project's own orchestrator; never a part) makes a
+**part orchestrator** ``<project>.<part>``: a folder under its project's
+(``<project folder>/parts/<part>/``: MANDATE.md, PLAN.md, NOTES.md,
+AGENTS.md) and a session there, restored like a project's. A part owns the
+worktrees it creates and spawns within its project's share; it creates no
+orchestrator, moves nothing and answers quick briefs only by default; its
+escalation climbs to its project. ``[hierarchy] part_mode = "subagent"``
+(experimental) writes the part as a Claude subagent of its project's
+session (``<project folder>/.claude/agents/<part>.md``) instead of starting
+a session: the project orchestrator runs it with its Agent tool, and the
+engine sees only the project.
 """
 
 from __future__ import annotations
@@ -96,6 +109,8 @@ def slug(text: str) -> str:
 def render_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
     """MANDATE.md: the rendered rules, then ``owner`` (the owner's section,
     its heading included)."""
+    if record.level == "part":
+        return render_part_mandate(engine, record, owner)
     caps = engine.config.orchestrator
     share = hierarchy_mod.shares(engine, record.id)
     escalation = "main" if engine.config.hierarchy.escalate_via_main else "the user"
@@ -152,17 +167,83 @@ def render_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
         "- `small_changes` (below) is the owner's choice: you never switch it and never "
         "override it on your own. A per-task override needs the owner's word; write it, "
         "and who asked, on the task's line in PLAN.md.",
-        "- Orchestrators: you create none (parts come in a later phase).",
+        f"- Parts: you may create up to {engine.hierarchy.max_parts(record.id)} part "
+        "orchestrators of this project (`orchestrator_create(level=\"part\", "
+        f"parent=\"{record.id}\", title=..., scope=...)`), for a piece of work that "
+        "owns worktrees and waits on CI or review for a while. A part draws from this "
+        "project's share; its briefs come to you when it escalates. You create no "
+        "project.",
         "- You never merge, publish or delete: propose it to the owner.",
         "",
     ]
     return "\n".join(lines) + "\n" + owner.rstrip() + "\n"
 
 
-def owner_section(record: Orchestrator, to_default: str = "") -> str:
+def render_part_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
+    """A part's MANDATE.md: its project's rules, narrowed."""
+    project = engine.hierarchy.get(record.parent or "") or record
+    share = hierarchy_mod.shares(engine, project.id)
+    window = engine.config.hierarchy.escalate_after_min.get("part", 5)
+    allowed = engine.first_responder.away_allowed(record.id)
+    deep = [a for a in ("answer_reversible", "answer_partly") if a in allowed]
+    answers = ("quick, reversible briefs only" if not deep else
+               "quick briefs, and " + " / ".join(a.removeprefix("answer_") for a in deep)
+               + " ones while the user is away")
+    if record.mode == hierarchy_mod.SUBAGENT:
+        runs = ("a **subagent** of the project orchestrator's session (experimental "
+                "`[hierarchy] part_mode = \"subagent\"`): you have no session, row or "
+                "terminal of your own; what you spawn is the project's")
+    else:
+        runs = "a lazyagent session of your own, restored after a restart"
+    base = (f"base branch `{project.base_branch}` (the project's)" if project.base_branch
+            else "the default branch (a pseudo project)")
+    lines = [
+        MANDATE_HEADER,
+        "",
+        f"# Mandate: {record.title} (orch:{record.id})",
+        "",
+        f"- Level: part of the project {project.title} (orch:{project.id}). You run as {runs}.",
+        f"- Folder (your working directory): `{record.folder}`; the project's is "
+        f"`{project.folder}`.",
+        f"- Repository: `{engine.repo_root}` (read it; never edit it). PRs target {base}.",
+        "",
+        "## Rules (from the config)",
+        "",
+        "- **You never edit the repository**: no file in any worktree, on any branch, "
+        "docs and config included. Workers make every change, in a worktree. You write "
+        "only this folder's files: PLAN.md, NOTES.md and the owner's section of this "
+        "file (only when the owner asks).",
+        "- **Never alone** (the user's, always): merging to the default branch, "
+        "publishing, force-pushing a shared branch, deleting unpushed work, closing or "
+        "reopening a PR.",
+        "- Merging a task PR into the project's base branch: propose it to the project "
+        "orchestrator and the owner; never alone.",
+        "- Worktrees and workers: you may create worktrees and spawn workers for your "
+        "scope (below); they are yours, and their finished turns are held for you. They "
+        f"draw from the project's share ({share['max_concurrent_agents']} agents at once, "
+        f"{share['max_spawns_per_day']} spawns a day, for the whole project). Pick each "
+        "worker's model: the lowest tier for mechanical work.",
+        "- Scope: you act only on your own items, worktrees and agents (the engine "
+        "refuses the others). You never remove a worktree.",
+        "- Orchestrators: you create none, and you move nothing: ask the project "
+        "orchestrator.",
+        f"- Briefs and questions of your workers come to you first. Answer {answers} "
+        "(`decision_answer`, with a reason); never a `reversible: no` one. Anything else: "
+        f"`decision_escalate` (it goes to orch:{project.id}). One you leave longer than "
+        f"{window} min climbs on its own.",
+        "- Small changes outside your scope go to the project's worker, through the "
+        "project orchestrator.",
+        "",
+    ]
+    return "\n".join(lines) + "\n" + owner.rstrip() + "\n"
+
+
+def owner_section(record: Orchestrator, to_default: str = "", scope: str = "") -> str:
     """The owner's section at creation: the dialog's values."""
     lines = [OWNER_SECTION, ""]
-    if record.kind == "project":
+    if record.level == "part":
+        lines.append(f"scope: {scope or '(the project orchestrator writes it in PLAN.md)'}")
+    elif record.kind == "project":
         lines.append(f"small_changes: {record.small_changes or 'commit'}")
         lines.append(f"to_default: {to_default or '(none)'}")
     else:
@@ -179,7 +260,8 @@ def split_owner_section(text: str) -> str | None:
     return text[match.start():] if match else None
 
 
-def write_mandate(engine: Engine, record: Orchestrator, to_default: str = "") -> Path:
+def write_mandate(engine: Engine, record: Orchestrator, to_default: str = "",
+                  scope: str = "") -> Path:
     """(Re)render MANDATE.md, keeping the owner's section that is there."""
     path = Path(record.folder or "") / "MANDATE.md"
     owner = None
@@ -187,7 +269,8 @@ def write_mandate(engine: Engine, record: Orchestrator, to_default: str = "") ->
         owner = split_owner_section(path.read_text(encoding="utf-8"))
     except OSError:
         pass
-    path.write_text(render_mandate(engine, record, owner or owner_section(record, to_default)),
+    path.write_text(render_mandate(engine, record,
+                                   owner or owner_section(record, to_default, scope)),
                     encoding="utf-8")
     return path
 
@@ -199,12 +282,12 @@ def _write_new(path: Path, text: str) -> None:
 
 
 def write_folder(engine: Engine, record: Orchestrator, *, to_default: str = "",
-                 brief: str = "") -> Path:
-    """Create the project folder and its files (the missing ones)."""
+                 brief: str = "", scope: str = "") -> Path:
+    """Create the project (or part) folder and its files (the missing ones)."""
     folder = Path(record.folder or "")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write_mandate(engine, record, to_default)
-    if record.kind == "project":
+    write_mandate(engine, record, to_default, scope)
+    if record.kind == "project" and record.level == "project":
         _write_new(folder / "BRIEF.md", (
             f"# {record.title}\n\n"
             f"Epic: {record.epic or '(none)'} · base branch: `{record.base_branch}`\n\n"
@@ -232,6 +315,16 @@ def write_folder(engine: Engine, record: Orchestrator, *, to_default: str = "",
 
 
 def agents_md(engine: Engine, record: Orchestrator) -> str:
+    if record.level == "part":
+        return (
+            f"# Orchestrating {record.title}\n\n"
+            f"You are a part orchestrator of the project orch:{record.parent}. Read, in "
+            "this order, when you start or come back: MANDATE.md (what you may decide, "
+            "your scope), PLAN.md (your tasks), NOTES.md (decisions, doubts), then the "
+            "project's PLAN.md (`../../PLAN.md`) for where your piece fits.\n\n"
+            f"- The repository is `{engine.repo_root}`: read it, never edit it.\n"
+            "- Keep PLAN.md current: one line per task.\n"
+        )
     return (
         f"# Orchestrating {record.title}\n\n"
         "You are this project's orchestrator. Read, in this order, when you start or "
@@ -250,7 +343,9 @@ def agents_md(engine: Engine, record: Orchestrator) -> str:
 
 
 def project_prompt(engine: Engine, record: Orchestrator) -> str:
-    """The project orchestrator's system prompt."""
+    """The project (or part) orchestrator's system prompt."""
+    if record.level == "part":
+        return part_prompt(engine, record)
     worker = ""
     if record.worker_path:
         if record.kind == "project" and (record.small_changes or "commit") == "commit":
@@ -294,7 +389,79 @@ def project_prompt(engine: Engine, record: Orchestrator) -> str:
         "questions of your workers come to you first: answer within MANDATE.md, else "
         "escalate (one hop: main, then the user). You act only on this project's "
         "items, worktrees and agents; answer the user in your terminal.\n"
+        f"- Parts: for a piece of work that owns worktrees and waits on CI or review "
+        "for a while, `orchestrator_create(level=\"part\", parent=\""
+        f"{record.id}\", title=..., scope=...)` starts a part orchestrator under you "
+        f"(at most {engine.hierarchy.max_parts(record.id)}); it draws from your share and "
+        "escalates to you.\n"
+        "- `status_report(note)`: say what you are doing now in one line whenever "
+        "that changes; the user sees it on Home's orchestrator strip.\n"
         + worker
+    )
+
+
+def part_prompt(engine: Engine, record: Orchestrator) -> str:
+    """A part orchestrator's system prompt (a session, or the body of its
+    subagent file)."""
+    project = engine.hierarchy.get(record.parent or "") or record
+    if record.mode == hierarchy_mod.SUBAGENT:
+        tools = (
+            "You run as a subagent of the project orchestrator's session: plan and split "
+            "your piece, write your folder's PLAN.md and NOTES.md, and return a short "
+            "summary (what to spawn, in which order, what is open). The project "
+            "orchestrator spawns and holds the workers.\n"
+        )
+    else:
+        tools = (
+            "Use lazyagent's MCP tools (status_list, create_worktree, spawn_agent with "
+            "`model`, send_agent_input, orchestrator_hold / orchestrator_release, "
+            "decision_answer / decision_escalate). Worktrees you create and workers you "
+            "spawn are yours; their finished turns are held for you. Briefs of your "
+            "workers come to you first: answer quick ones within MANDATE.md, escalate "
+            f"the rest (one hop: orch:{project.id}). You create no orchestrator and move "
+            "nothing. Answer the user in your terminal.\n"
+        )
+    return (
+        f"You are the **part orchestrator** \"{record.title}\" (orch:{record.id}) of the "
+        f"project \"{project.title}\" (orch:{project.id}). You plan your piece of the "
+        "project, spawn workers, verify their work and hold it; workers make every "
+        "change.\n\n"
+        "## Where you are\n\n"
+        f"- Your working directory is your part folder `{record.folder}` (MANDATE.md, "
+        "PLAN.md, NOTES.md, AGENTS.md). Read MANDATE.md first: your scope is in its "
+        "owner's section.\n"
+        f"- The repository is `{engine.repo_root}`: you may read it; **you never edit "
+        "it**. You write only your folder's files.\n"
+        + (f"- Base branch: `{project.base_branch}`. Create task worktrees with "
+           f"`create_worktree(base_branch=\"{project.base_branch}\")`.\n"
+           if project.base_branch else "- Pseudo project: every PR targets the default "
+           "branch.\n")
+        + "- " + tools
+    )
+
+
+def subagent_file(engine: Engine, record: Orchestrator) -> str:
+    """The Claude subagent definition of a ``part_mode = "subagent"`` part
+    (experimental), in its project's folder."""
+    name = record.id.rsplit(".", 1)[-1]
+    lines = [
+        "---",
+        f"name: {name}",
+        f"description: Part orchestrator \"{record.title}\" of this project "
+        f"(orch:{record.id}): plans and splits its piece of the work. Experimental "
+        "(part_mode = subagent).",
+    ]
+    if record.model:
+        lines.append(f"model: {record.model}")
+    lines += ["---", "", part_prompt(engine, record)]
+    return "\n".join(lines)
+
+
+def part_first_instruction(record: Orchestrator) -> str:
+    return (
+        f"You were just created as the part orchestrator \"{record.title}\". Read "
+        "MANDATE.md (your scope is in its owner's section), then wait for your project "
+        "orchestrator's or the user's first request."
     )
 
 
@@ -414,12 +581,12 @@ def check_params(engine: Engine, params: dict) -> dict[str, Any]:
     integration = params.get("integration_worktree", True)
     if not isinstance(integration, bool):
         raise ValueError("integration_worktree must be a boolean")
-    limits = check_limits(engine, params.get("limits"))
     level = params.get("level", "project")
     if level == "part":
-        raise ValueError("Part orchestrators come in a later phase: create a project")
+        return check_part_params(engine, params)
     if level != "project":
-        raise ValueError("level must be 'project'")
+        raise ValueError("level must be 'project' or 'part'")
+    limits = check_limits(engine, params.get("limits"))
     parent = params.get("parent") or MAIN
     if not isinstance(parent, str) or (hierarchy_mod.parse_ref(parent) or parent) != MAIN:
         raise ValueError("a project goes under main (parent orch:main)")
@@ -459,6 +626,7 @@ def check_params(engine: Engine, params: dict) -> dict[str, Any]:
             # An unknown alias is refused before anything is created.
             engine.model_choice(engine.config.agent.provider, value)
     return {
+        "level": "project",
         "id": orch_id,
         "title": title,
         "kind": kind,
@@ -474,6 +642,54 @@ def check_params(engine: Engine, params: dict) -> dict[str, Any]:
         "project_worker": worker,
         "integration_worktree": integration if kind == "project" else False,
         "limits": limits,
+    }
+
+
+# What a part takes: its project's kind and base are its own.
+PART_PARAMS = ("title", "id", "level", "parent", "scope", "instruction", "model", "caller",
+               "kind")
+SCOPE_MAX = 500
+
+
+def check_part_params(engine: Engine, params: dict) -> dict[str, Any]:
+    """orchestrator_create's params for a part: title, parent (the project:
+    ``<id>`` or ``orch:<id>``), id (``<project>.<slug>``; a bare slug gets
+    the prefix), scope (one line, in MANDATE.md's owner's section),
+    instruction and model."""
+    extra = sorted(k for k, v in params.items() if k not in PART_PARAMS and v is not None)
+    if extra:
+        raise ValueError(f"a part takes no {', '.join(extra)} (its project's apply)")
+    parent = params.get("parent")
+    if not isinstance(parent, str) or not parent.strip():
+        raise ValueError("a part needs its project: parent=\"<project id>\"")
+    parent = hierarchy_mod.parse_ref(parent.strip()) or parent.strip()
+    project = engine.hierarchy.get(parent)
+    if project is None or project.level != "project":
+        raise ValueError(f"a part goes under a project, and {parent!r} is none")
+    kind = params.get("kind")
+    if kind not in (None, project.kind):
+        raise ValueError(f"a part takes its project's kind ({project.kind})")
+    title = _text(params, "title", hierarchy_mod.TITLE_MAX)
+    if not title:
+        raise ValueError("title is required")
+    given = _text(params, "id", hierarchy_mod.ID_MAX)
+    short = given.removeprefix(f"{project.id}.") if given else slug(title)
+    if "." in short:
+        raise ValueError(f"a part id is <project>.<part>: {project.id}.<part>")
+    orch_id = hierarchy_mod._check_id(f"{project.id}.{short}")
+    model = params.get("model")
+    if model is not None:
+        if not isinstance(model, str):
+            raise ValueError("model must be a string")
+        engine.model_choice(engine.config.agent.provider, model)
+    return {
+        "level": "part",
+        "id": orch_id,
+        "parent": project.id,
+        "title": title,
+        "scope": " ".join(_text(params, "scope", SCOPE_MAX).split()),
+        "instruction": _text(params, "instruction", INSTRUCTION_MAX) or None,
+        "model": model,
     }
 
 
@@ -500,6 +716,8 @@ async def create(engine: Engine, params: dict, *, by: str,
     if not hierarchy_mod.enabled(engine):
         raise ValueError("Project orchestrators need [hierarchy] enabled in .lazyagent.toml")
     p = check_params(engine, params)
+    if p["level"] == "part":
+        return await create_part(engine, p, by=by)
     hierarchy = engine.hierarchy
     if hierarchy.get(p["id"]) is not None:
         raise ValueError(f"orchestrator {p['id']!r} exists")
@@ -593,3 +811,66 @@ async def start_worker(engine: Engine, record: Orchestrator, model: str | None =
     engine.hold_for_project(path, info.agent_id, record.id)
     return {"worktree_path": path, "agent_id": info.agent_id,
             **({"model": info.model} if info.model else {})}
+
+
+async def create_part(engine: Engine, p: dict[str, Any], *, by: str) -> dict[str, Any]:
+    """A part orchestrator (phase H6): the record, its folder under its
+    project's, and its session there; with ``part_mode = "subagent"``
+    (experimental) a subagent file in the project's folder instead of a
+    session. ``by``: ``user``, ``orchestrator`` (main) or ``orch:<project>``
+    (the project's own orchestrator; methods.py checks it is the parent)."""
+    hierarchy = engine.hierarchy
+    if hierarchy.get(p["id"]) is not None:
+        raise ValueError(f"orchestrator {p['id']!r} exists")
+    try:
+        hierarchy.check_create("part", p["parent"])
+    except HierarchyError as e:
+        raise ValueError(str(e)) from None
+    project = hierarchy.get(p["parent"])
+    assert project is not None  # check_create found it
+    if not project.folder:
+        raise ValueError(f"project {project.id!r} has no folder")
+    short = p["id"].rsplit(".", 1)[-1]
+    folder = Path(project.folder) / "parts" / short
+    subagent = engine.config.hierarchy.part_mode == hierarchy_mod.SUBAGENT
+    record = hierarchy.create(
+        p["id"], level="part", parent=project.id, title=p["title"], kind=project.kind,
+        base_branch=project.base_branch, folder=str(folder), model=p["model"],
+        created_by=by, mode=hierarchy_mod.SUBAGENT if subagent else None,
+    )
+    result: dict[str, Any] = {
+        "folder": str(folder), "session": None, "worktree": None, "worker": None,
+    }
+    try:
+        write_folder(engine, record, scope=p["scope"])
+        if subagent:
+            agents = Path(project.folder) / ".claude" / "agents"
+            agents.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path = agents / f"{short}.md"
+            path.write_text(subagent_file(engine, record), encoding="utf-8")
+            result["subagent"] = {"name": short, "path": str(path), "experimental": True}
+        else:
+            info = await engine.spawn_agent(
+                "", p["instruction"] or part_first_instruction(record),
+                kind=ORCHESTRATOR_KIND, orch_id=record.id,
+                default_permission_mode=PERMISSION_BYPASS, model=p["model"],
+            )
+            result["session"] = {"key": info.worktree_path, "agent_id": info.agent_id,
+                                 "session_name": info.session_name,
+                                 **({"model": info.model} if info.model else {})}
+    except BaseException:
+        if hierarchy.get(record.id) is not None:
+            hierarchy.drop(record.id)
+        raise
+    result["orchestrator"] = {**record.to_dict(), "ref": hierarchy_mod.ref(record.id),
+                              "path": hierarchy.path_of(record.id)}
+    if subagent and hierarchy_mod.alive(engine, project.id):
+        # The project orchestrator runs it: tell it the file is there.
+        engine.first_responder.mailbox.post(
+            (hierarchy_mod.session_key(project.id), ""),
+            f"Part {record.id} was created as a subagent ({short}, experimental): run it "
+            "with your Agent tool for its piece of the work.",
+            tag=f"part-created:{record.id}",
+        )
+    engine.status.mark_dirty()
+    return result

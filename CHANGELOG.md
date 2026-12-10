@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Desktop Home by owner (`[hierarchy] enabled`): each card names its owner
+  path (`billing › api`) and, when its brief climbed a project's or a
+  part's orchestrator to you, `⇡ escalated by <orch>`; In flight groups by
+  the owner's top-level project instead of the feeder's; a chip per
+  project ("only billing") narrows every zone (the keyboard walks only what
+  shows); the card's colour is its owner project's, as on the sidebar card;
+  the detail pane's FACTS adds Owner and Escalated. A strip of
+  orchestrators, folded by default (kept per repo), has one line per
+  running one: what it says it does, what it holds, the briefs it answered
+  today. Off, Home is as it was
+- `status_list` with `[hierarchy] enabled`: rows carry `escalated` (`by`,
+  the orchestrator that passed the brief up first, and `via`, its hops) and
+  the result carries `orchestrators` (each active one: running or not, its
+  last report, its passes and holds, its answers today). A project
+  orchestrator may now `status_report` a note too
 - Model per agent for Codex and Gemini: `spawn_agent`'s `model` now starts
   them with `codex -m <model>` / `gemini -m <alias>`, from their own
   `[agents.models]` tier lists (defaults: Codex's current model ids, Gemini's
@@ -42,6 +57,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   orchestrator), acts only on its own items, worktrees and agents, creates
   no orchestrator and never removes a worktree; its worktrees start from
   its base branch
+- Part orchestrators (`[hierarchy] enabled`): `orchestrator_create` with
+  `level="part"` and `parent` (the user, main, or that project's own
+  orchestrator; never a part; at most `max_parts_per_project` per project)
+  starts `<project>.<part>`, a session in a folder under its project's
+  (`parts/<part>/`: `MANDATE.md` with its scope, `PLAN.md`, `NOTES.md`,
+  `AGENTS.md`). A part owns the worktrees it creates (they start from its
+  project's base branch) and the workers it spawns, within its project's
+  share; it creates no orchestrator and moves nothing; it answers quick
+  briefs only by default (`[hierarchy.mandate.part] away_allow`); its
+  workers' briefs come to it first and climb to its project after
+  `escalate_after_min.part` (5 min) or on `decision_escalate`.
+  `restart --restore` brings it back. Experimental: `[hierarchy] part_mode
+  = "subagent"` writes a part as a Claude subagent of its project's
+  session (`.claude/agents/<part>.md` in the project folder) instead of a
+  session; the project answers for it
+- TUI sidebar as cards when the orchestrator hierarchy is on and has a
+  project: one bordered card per orchestrator (main, then each project
+  with its parts inside), the level glyph (◆ ■ ▪) and the project's colour
+  on the border, each project's and part's header with its base or kind
+  and its session's state. j/k walk the rows as before; no drag, no
+  dialogs. Off, the flat list it was
 - Per-project shares of the spawn caps (`[hierarchy.shares]`, defaults 6
   running agents and 15 spawns a day; the global caps still bind): a spawn
   into a project's item past one is refused and says which.
@@ -49,6 +85,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   starts at the config's values) are applied and can only lower them.
   `orchestrator_list` gives the shares and a `red` count (red CI or a
   conflict) per node
+- Auto-delegation for project items (`[hierarchy] enabled`): a mechanical
+  fix (red CI, conflict, dead agent) on an item a project owns runs on
+  behalf of its orchestrator. A spawn takes from the project's share as well
+  as the global caps (a project at its share waits for a free slot, it is
+  never over-spawned) and needs `spawn_worker` in the project's mandate; the
+  spawned agent's finished turns are held for the project orchestrator.
+  What fails twice is routed to the project orchestrator like a worker's
+  brief (it answers or escalates one hop at a time), not straight to you.
+  New kind `base_sync` (`[inbox] auto_delegate`): a real project's
+  integration branch behind the repo's base gets a brief to its project
+  worker to merge the base in and push, with no PR. Main's items, and
+  everything with the hierarchy off, are unchanged
 - Desktop sidebar as cards when the orchestrator hierarchy is on and has a
   project: one card per orchestrator (main, then projects by recent
   activity), its parts as blocks inside their project's card, the

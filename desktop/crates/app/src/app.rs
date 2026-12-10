@@ -193,6 +193,9 @@ pub struct State {
     /// The orchestrator on Home (`status_list.orchestrator`): its last
     /// report and its queue.
     pub orchestrator: Option<lazyagent_proto::types::OrchestratorStatus>,
+    /// Every active orchestrator (`status_list.orchestrators`, feature
+    /// `hierarchy`): Home's orchestrator strip; empty while it is off.
+    pub orchestrators: Vec<lazyagent_proto::types::OrchestratorLine>,
     /// Its actions today (`orchestrator_actions`), once the strip is open.
     pub orchestrator_actions: Option<Vec<lazyagent_proto::types::OrchestratorAction>>,
     /// The rule files' errors (feature `rules`): Home's error line.
@@ -324,6 +327,7 @@ impl State {
             presence_reported: f64::NEG_INFINITY,
             inbox_config: None,
             orchestrator: None,
+            orchestrators: vec![],
             orchestrator_actions: None,
             rules_errors: vec![],
             github: None,
@@ -715,6 +719,7 @@ impl State {
                 s.status_counts = list.counts;
                 s.presence = list.presence;
                 s.orchestrator = list.orchestrator;
+                s.orchestrators = list.orchestrators;
                 s.github = list.github;
                 s.status_rows = list.rows.into_iter().map(|r| (r.key.clone(), r)).collect();
                 s.inbox_gen += 1;
@@ -850,6 +855,7 @@ impl State {
                 s.status_counts = list.counts;
                 s.presence = list.presence;
                 s.orchestrator = list.orchestrator;
+                s.orchestrators = list.orchestrators;
                 s.github = list.github;
             }
         });

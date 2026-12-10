@@ -30,6 +30,15 @@ skips main) when it escalates, waits past its level's window
 only on its own subtree (:func:`check_scope`), and spawns into a project's
 items take from its share of the caps (:func:`shares`).
 
+**Parts** (phase H6): a part orchestrator (level 2, ``<project>.<part>``)
+is a session under its project, created by the user, main or that project
+(engine/projects.py). It owns the worktrees it creates and spawns within its
+project's share; it creates no orchestrator and moves nothing; its briefs
+climb to its project after ``escalate_after_min.part``. With ``[hierarchy]
+part_mode = "subagent"`` (experimental) a part is only a record, a folder
+and a Claude subagent file in its project's folder: it has no session, so it
+is never alive and its project answers for it (:data:`SUBAGENT`).
+
 Persistence: ``state_dir/hierarchy/<repo-digest>.json`` (:func:`hierarchy_path`),
 written atomically on every change and read on first use. Nothing here
 touches the disk, the rows or the MCP surface while ``[hierarchy] enabled``
@@ -62,6 +71,10 @@ SESSION_PREFIX = "__orch__:"
 SMALL_CHANGES = ("commit", "pr")
 # The manifest role of a project's long-lived worker for small changes.
 PROJECT_WORKER = "project_worker"
+# A part's ``mode`` with ``[hierarchy] part_mode = "subagent"`` (phase H6,
+# experimental): no session of its own; it runs inside its project's.
+SUBAGENT = "subagent"
+PART_MODES = ("session", SUBAGENT)
 LEVELS = ("main", "project", "part")
 KINDS = ("project", "pseudo")
 STATES = ("active", "paused", "retired")
@@ -160,10 +173,13 @@ class Orchestrator:
     # max_parts_per_project (``max_concurrent_agents``,
     # ``max_spawns_per_day``, ``max_parts``); None: the config's.
     limits: dict[str, int] | None = None
+    # Phase H6: a part run as a subagent of its project's session
+    # (``SUBAGENT``); None: a session of its own.
+    mode: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        for name in ("small_changes", "worker_path", "limits"):
+        for name in ("small_changes", "worker_path", "limits", "mode"):
             if out[name] is None:
                 del out[name]
         return out
@@ -189,6 +205,7 @@ class Orchestrator:
                 worker_path=data.get("worker_path")
                 if isinstance(data.get("worker_path"), str) else None,
                 limits=_limits(data.get("limits")),
+                mode=SUBAGENT if data.get("mode") == SUBAGENT else None,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -384,6 +401,7 @@ class Hierarchy:
         created_by: str = USER,
         small_changes: str | None = None,
         limits: dict[str, int] | None = None,
+        mode: str | None = None,
     ) -> Orchestrator:
         """Add a project or a part (the store only: no session, no folder)."""
         self.load()
@@ -402,6 +420,7 @@ class Hierarchy:
             folder=folder, model=model, created_by=created_by, created_at=self.clock(),
             small_changes=small_changes if small_changes in SMALL_CHANGES else None,
             limits=_limits(limits),
+            mode=SUBAGENT if mode == SUBAGENT and level == "part" else None,
         )
         self.records[orch_id] = record
         self.save()
@@ -731,9 +750,10 @@ def _project_of(engine: Engine, key: str) -> str | None:
 
 
 def alive(engine: Engine, orch_id: str) -> bool:
-    """Whether ``orch_id``'s session runs (and it is active)."""
+    """Whether ``orch_id``'s session runs (and it is active). A subagent
+    part has no session: never alive, its project answers for it."""
     record = engine.hierarchy.get(orch_id)
-    if record is None or record.state != "active":
+    if record is None or record.state != "active" or record.mode == SUBAGENT:
         return False
     return engine.has_agent(session_key(record.id))
 
@@ -786,7 +806,7 @@ def check_scope(engine: Engine, orch_id: str, key: str | None, what: str) -> Non
     if not in_scope(engine, orch_id, key):
         raise ValueError(
             f"{key} is not in orch:{orch_id}'s scope (owned by orch:{owner_of(engine, key)}): "
-            "a project orchestrator acts only on its own items, worktrees and agents"
+            "a project or part orchestrator acts only on its own items, worktrees and agents"
         )
 
 
@@ -828,6 +848,7 @@ def add_owner(engine: Engine, rows: dict[str, dict[str, Any]]) -> None:
     if not enabled(engine):
         return
     hierarchy = engine.hierarchy
+    escalated = escalations(engine)
     routed = {r["key"]: r["routed"] for r in engine.overlay.decisions.values()
               if r["state"] == "open" and r.get("holder") == "orchestrator"
               and isinstance(r.get("routed"), dict)}
@@ -841,7 +862,69 @@ def add_owner(engine: Engine, rows: dict[str, dict[str, Any]]) -> None:
                              "escalates_at": info.get("escalates_at")}
             if holder != MAIN and row.get("state") == "orchestrator · looking":
                 row["state"] = f"{holder} · looking"
+        climbed = escalated.get(key)
+        if climbed is not None:
+            row["escalated"] = climbed
     hierarchy.forget(rows)
+
+
+def escalations(engine: Engine) -> dict[str, dict[str, Any]]:
+    """The items whose open brief climbed to the user through a project or
+    part orchestrator (phase H5): ``{key: {by, via}}``, ``by`` the
+    orchestrator that escalated it first, ``via`` every hop, owner first.
+    A brief only main passed on is not one (as before the hierarchy)."""
+    out: dict[str, tuple[float, dict[str, Any]]] = {}
+    for record in engine.overlay.decisions.values():
+        escalation = record.get("escalation")
+        if record.get("state") != "open" or record.get("holder") == "orchestrator" \
+                or not isinstance(escalation, dict) or not isinstance(record.get("key"), str):
+            continue
+        via = [v for v in escalation.get("via") or () if isinstance(v, str)]
+        climbed = [v for v in via if v != MAIN]
+        if not climbed:
+            by = parse_ref(escalation.get("by") or "")
+            if by is None or by == MAIN:
+                continue
+            climbed, via = [by], [by]
+        at = float(escalation.get("at") or 0.0)
+        seen = out.get(record["key"])
+        if seen is None or at >= seen[0]:
+            out[record["key"]] = (at, {"by": climbed[0], "via": via})
+    return {key: fact for key, (_, fact) in out.items()}
+
+
+def orchestrators(engine: Engine, now: float) -> list[dict[str, Any]]:
+    """``status_list``'s ``orchestrators`` (phase H5, only while enabled):
+    one entry per active orchestrator, main first, then by path: whether
+    its session runs, its last ``status_report`` note, the passes and holds
+    it has in force, and how many briefs it answered today."""
+    responder = engine.first_responder
+    held: dict[str, list[dict[str, Any]]] = {}
+    claims = engine.claims
+    for claim in (*claims.active.values(), *claims.holds.values()):
+        oid = MAIN if claim.holder == "orchestrator" else parse_ref(claim.holder)
+        if oid is not None:
+            held.setdefault(oid, []).append(
+                {"key": claim.key, "kind": claim.kind, "note": claim.note, "until": claim.until})
+    reports = engine.overlay.orch_reports
+    out = []
+    for record in engine.hierarchy.records.values():
+        if not record.active:
+            continue
+        if record.id == MAIN:
+            report = engine.overlay.orchestrator_report
+            running = responder.alive()
+        else:
+            report = reports.get(record.id)
+            running = alive(engine, record.id)
+        out.append({
+            "id": record.id, "level": record.level, "title": record.title,
+            "path": engine.hierarchy.path_of(record.id), "alive": running,
+            "report": dict(report) if report is not None else None,
+            "holds": sorted(held.get(record.id, ()), key=lambda c: (c["until"], c["key"])),
+            "today": responder.decisions_today(now, record.id),
+        })
+    return sorted(out, key=lambda o: (o["id"] != MAIN, o["path"]))
 
 
 def orchestrator_list(engine: Engine) -> dict[str, Any]:
@@ -915,3 +998,50 @@ def _sum(parts: list[dict[str, Any]]) -> dict[str, Any]:
 def _with_ball(counts: dict[str, Any]) -> dict[str, Any]:
     ball = next((b for b in BALL_ORDER if counts["balls"][b]), None)
     return {**counts, "balls": dict(counts["balls"]), "ball": ball}
+
+
+# --- The TUI's sidebar cards (phase H6) ---
+
+# A record's fields the TUI's cards read.
+CARD_FIELDS = ("id", "level", "parent", "title", "kind", "base_branch", "mode")
+
+
+def sidebar_cards(engine: Engine) -> dict[str, Any] | None:
+    """What the TUI groups its sidebar by: the active orchestrators (main
+    first, then projects and parts by id) and each worktree's owner. None
+    while ``[hierarchy] enabled`` is false or no project exists: the
+    sidebar stays the flat list of before."""
+    if not enabled(engine):
+        return None
+    hierarchy = engine.hierarchy
+    records = [r for r in hierarchy.records.values() if r.active]
+    if not any(r.level == "project" for r in records):
+        return None
+    owners: dict[str, str] = {}
+    for wt in engine.worktrees:
+        key = engine.status.key_of(wt.path)
+        owners[wt.path] = owner_of(engine, key) if key is not None else MAIN
+    return {"orchestrators": [{name: getattr(r, name) for name in CARD_FIELDS}
+                              for r in sorted(records, key=lambda r: (r.id != MAIN, r.id))],
+            "owners": owners}
+
+
+def cards_from_payloads(tree: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """:func:`sidebar_cards` from ``orchestrator_list`` and ``status_list``
+    payloads (a TUI on a remote engine)."""
+    root = tree.get("root") if isinstance(tree, dict) and tree.get("enabled") else None
+    if not isinstance(root, dict):
+        return None
+    flat: list[dict[str, Any]] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.get("state", "active") != "retired":
+            flat.append({name: node.get(name) for name in CARD_FIELDS})
+        stack.extend(node.get("children") or ())
+    if not any(n["level"] == "project" for n in flat):
+        return None
+    flat.sort(key=lambda n: (n["id"] != MAIN, n["id"]))
+    owners = {r["worktree_path"]: (r.get("owner") or {}).get("id") or MAIN
+              for r in rows if isinstance(r, dict) and r.get("worktree_path")}
+    return {"orchestrators": flat, "owners": owners}

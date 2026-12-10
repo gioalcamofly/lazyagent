@@ -81,6 +81,8 @@ AWAY_ACTIONS = (
     "attest_ci",
 )
 PRESENT_ACTIONS = ("answer_quick", "relay", "restore_owner", "ci_rerun")
+# A part orchestrator's default (phase H6): quick briefs only.
+PART_NOT_BY_DEFAULT = ("answer_reversible", "answer_partly")
 # Outward but routine, as its instructions say (best effort: the engine
 # cannot see these calls).
 OUTWARD_KINDS = ("tracker", "github_comment", "pr_create")
@@ -348,13 +350,21 @@ class FirstResponder:
     def away_allowed(self, orch_id: str = MAIN) -> tuple[str, ...]:
         """What ``orch_id`` may do alone while the user is away: ``[orchestrator]
         away_allow``, and for a project orchestrator also ``[hierarchy.mandate.project]
-        away_allow`` (a child's list is a subset of its parent's)."""
+        away_allow``; for a part, also ``[hierarchy.mandate.part] away_allow``
+        (default: no reversible or partly reversible deep answers). A child's
+        list is a subset of its parent's."""
         allow = self._config.away_allow
         out = AWAY_ACTIONS if allow is None else tuple(a for a in AWAY_ACTIONS if a in allow)
         if orch_id != MAIN:
-            project = self._engine.config.hierarchy.project_away_allow
+            config = self._engine.config.hierarchy
+            project = config.project_away_allow
             if project is not None:
                 out = tuple(a for a in out if a in project)
+            record = self._engine.hierarchy.get(orch_id)
+            if record is not None and record.level == "part":
+                part = config.part_away_allow
+                out = tuple(a for a in out if a in part) if part is not None else \
+                    tuple(a for a in out if a not in PART_NOT_BY_DEFAULT)
         return out
 
     def mandate(self, key: str, now: float | None = None, orch_id: str = MAIN) -> str:
@@ -408,6 +418,13 @@ class FirstResponder:
             return today
         mine = today.setdefault("orchs", {}).setdefault(orch_id, {"decisions": 0, "items": {}})
         return mine
+
+    def decisions_today(self, now: float, orch_id: str = MAIN) -> int:
+        """How many briefs ``orch_id`` answered today (read only)."""
+        today = self._today(now)
+        if orch_id == MAIN:
+            return int(today.get("decisions") or 0)
+        return int(((today.get("orchs") or {}).get(orch_id) or {}).get("decisions") or 0)
 
     def capped(self, key: str, now: float, orch_id: str = MAIN) -> str | None:
         """Why ``orch_id`` may decide nothing more on ``key`` today (the

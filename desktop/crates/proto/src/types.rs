@@ -749,6 +749,50 @@ pub struct StatusRow {
     /// proposal 0015): on every row with `[hierarchy] enabled`, else absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<RowOwner>,
+    /// The item's open brief climbed to the user through a project or part
+    /// orchestrator (feature `hierarchy`, phase H5); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated: Option<RowEscalated>,
+}
+
+/// Who escalated a row's brief to the user (`status_row.escalated`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RowEscalated {
+    /// The orchestrator that escalated it first.
+    pub by: String,
+    /// Every hop it climbed, owner first.
+    #[serde(default)]
+    pub via: Vec<String>,
+}
+
+/// One orchestrator on Home's strip (`status_list.orchestrators`, feature
+/// `hierarchy`, phase H5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorLine {
+    pub id: String,
+    /// `main` · `project` · `part`.
+    pub level: String,
+    pub title: String,
+    pub path: Vec<String>,
+    /// Its session runs.
+    pub alive: bool,
+    #[serde(default)]
+    pub report: Option<OrchestratorReport>,
+    /// Its passes and holds in force.
+    #[serde(default)]
+    pub holds: Vec<OrchestratorHeld>,
+    /// The briefs it answered today.
+    #[serde(default)]
+    pub today: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorHeld {
+    pub key: String,
+    pub kind: String,
+    #[serde(default)]
+    pub note: String,
+    pub until: f64,
 }
 
 /// A row's owner orchestrator (`status_row.owner`).
@@ -768,7 +812,11 @@ pub struct RowOwner {
 pub struct OrchestratorCreated {
     pub orchestrator: OrchestratorRecord,
     pub folder: String,
-    pub session: OrchestratorSession,
+    /// None only for a part run as a subagent (H6, experimental).
+    pub session: Option<OrchestratorSession>,
+    /// A part with `part_mode = "subagent"` (H6, experimental).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<PartSubagent>,
     /// The integration worktree (real project) or the worker's (pseudo).
     pub worktree: Option<ProjectWorktree>,
     /// The long-lived project worker; None when it has none.
@@ -878,8 +926,19 @@ pub struct OrchestratorRecord {
     pub small_changes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_path: Option<String>,
+    /// `subagent`: a part run inside its project's session (H6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub r#ref: String,
     pub path: Vec<String>,
+}
+
+/// A part's Claude subagent file in its project's folder (H6, experimental).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartSubagent {
+    pub name: String,
+    pub path: String,
+    pub experimental: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -967,6 +1026,10 @@ pub struct OrchestratorNode {
     /// The worktree of the project's long-lived worker; absent when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_path: Option<String>,
+    /// `subagent`: a part run inside its project's session (H6,
+    /// experimental); absent for a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// `orch:<id>`.
     pub r#ref: String,
     pub path: Vec<String>,
@@ -1217,6 +1280,10 @@ pub struct StatusList {
     /// The orchestrator's report and queue (I4e; older engines: absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator: Option<OrchestratorStatus>,
+    /// Every active orchestrator, for Home's strip (feature `hierarchy`,
+    /// H5): only with `[hierarchy] enabled`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orchestrators: Vec<OrchestratorLine>,
     /// Whether GitHub answers (feature `github_health`; older engines: absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<GithubHealth>,

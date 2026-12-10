@@ -203,6 +203,12 @@ class Backend(ABC):
         """Bring them back (all without ``ids``), from this client's
         environment: ``{restored, failed}``."""
 
+    async def hierarchy_cards(self) -> dict[str, Any] | None:
+        """The orchestrators and each worktree's owner, for the sidebar's
+        cards (proposal 0015 H6); None while ``[hierarchy]`` is off or has
+        no project (the flat sidebar)."""
+        return None
+
     @abstractmethod
     async def refresh_pr_info(self, paths: Collection[str]) -> None: ...
 
