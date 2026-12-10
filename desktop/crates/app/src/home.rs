@@ -197,22 +197,62 @@ impl Line {
 }
 
 /// The project a line belongs to (a feeder's `project`): In flight groups
-/// by it.
+/// by it while the hierarchy is off.
 pub fn project_of(line: &Line) -> Option<&lazyagent_proto::types::RowProject> {
     line.row.as_ref().and_then(|r| r.project.as_ref())
 }
 
-/// In flight, grouped: lines with no project first, then each project's
-/// lines together, projects in the order their first line came. Inside a
-/// group the order is kept.
+/// The orchestrator that owns a line's work item (feature `hierarchy`, on
+/// every row while it is on); None while it is off.
+pub fn owner_of(line: &Line) -> Option<&lazyagent_proto::types::RowOwner> {
+    line.row.as_ref().and_then(|r| r.owner.as_ref())
+}
+
+/// Who escalated the line's brief to the user (`⇡ escalated by billing`).
+pub fn escalated_by(line: &Line) -> Option<&str> {
+    line.row.as_ref().and_then(|r| r.escalated.as_ref()).map(|e| e.by.as_str())
+}
+
+/// The group a line belongs to on Home: In flight groups by it, its
+/// colour is the card's band, and the filter chip narrows to one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Group<'a> {
+    /// The hierarchy's top-level project that owns it (its id).
+    Owner(&'a str),
+    /// A feeder's project (the hierarchy off).
+    Feeder(&'a lazyagent_proto::types::RowProject),
+}
+
+impl<'a> Group<'a> {
+    pub fn id(&self) -> &'a str {
+        match self {
+            Group::Owner(id) => id,
+            Group::Feeder(p) => p.id.as_str(),
+        }
+    }
+}
+
+/// With the hierarchy on, the top-level project of the line's owner (main's
+/// lines: none); off, the feeder's project, as before.
+pub fn group_of(line: &Line) -> Option<Group<'_>> {
+    match owner_of(line) {
+        Some(o) => o.path.first().map(|p| Group::Owner(p.as_str())),
+        None => project_of(line).map(Group::Feeder),
+    }
+}
+
+/// In flight, grouped: lines with no group first, then each group's lines
+/// together, groups in the order their first line came. Inside a group the
+/// order is kept.
 pub fn group_by_project(lines: Vec<&Line>) -> Vec<&Line> {
-    let mut out: Vec<&Line> = lines.iter().copied().filter(|l| project_of(l).is_none()).collect();
-    let mut seen: HashSet<&str> = HashSet::new();
+    let id = |l: &Line| group_of(l).map(|g| g.id().to_string());
+    let mut out: Vec<&Line> = lines.iter().copied().filter(|l| group_of(l).is_none()).collect();
+    let mut seen: HashSet<String> = HashSet::new();
     for l in &lines {
-        if let Some(p) = project_of(l)
-            && seen.insert(p.id.as_str())
+        if let Some(g) = id(l)
+            && seen.insert(g.clone())
         {
-            out.extend(lines.iter().copied().filter(|m| project_of(m).is_some_and(|q| q.id == p.id)));
+            out.extend(lines.iter().copied().filter(|m| id(m).as_deref() == Some(g.as_str())));
         }
     }
     out
@@ -1025,6 +1065,9 @@ pub struct Home {
     /// The first complete lines came: from then on, nothing reorders
     /// between cut points (before, every update is a cut).
     pub ready: bool,
+    /// The filter chip (feature `hierarchy`): only this top-level
+    /// project's lines, in every zone.
+    pub only: Option<String>,
 }
 
 impl Home {
@@ -1136,15 +1179,39 @@ impl Home {
         self.next.len()
     }
 
+    /// The filter chip lets the line through (no chip: every line).
+    pub fn kept(&self, line: &Line) -> bool {
+        match &self.only {
+            None => true,
+            Some(id) => group_of(line).is_some_and(|g| g.id() == id),
+        }
+    }
+
+    /// The top-level projects of the lines, in order of first sight: the
+    /// filter chips (feature `hierarchy`; empty while it is off).
+    pub fn owner_groups(&self) -> Vec<String> {
+        let mut all: Vec<&Line> = self.lines.values().collect();
+        all.sort_by(|a, b| cmp(a, b));
+        let mut out: Vec<String> = vec![];
+        for l in all {
+            if let Some(Group::Owner(id)) = group_of(l)
+                && !out.iter().any(|o| o == id)
+            {
+                out.push(id.to_string());
+            }
+        }
+        out
+    }
+
     /// The lines of the next round, dimmed under the current one.
     pub fn next_round(&self) -> Vec<&Line> {
-        self.next.iter().filter_map(|k| self.lines.get(k)).collect()
+        self.next.iter().filter_map(|k| self.lines.get(k)).filter(|l| self.kept(l)).collect()
     }
 
     /// The lines of a zone, in order; In flight without its done and stale
     /// groups.
     pub fn shown_in(&self, zone: Zone) -> Vec<&Line> {
-        let lines = self.order[zone as usize].iter().filter_map(|k| self.lines.get(k));
+        let lines = self.order[zone as usize].iter().filter_map(|k| self.lines.get(k)).filter(|l| self.kept(l));
         if zone == Zone::Flight {
             group_by_project(lines.filter(|l| !l.folds() && !l.stale()).collect())
         } else {
@@ -1154,12 +1221,20 @@ impl Home {
 
     /// In flight's done rows with no suggestion: one group at its end.
     pub fn done_group(&self) -> Vec<&Line> {
-        self.order[Zone::Flight as usize].iter().filter_map(|k| self.lines.get(k)).filter(|l| l.folds()).collect()
+        self.order[Zone::Flight as usize]
+            .iter()
+            .filter_map(|k| self.lines.get(k))
+            .filter(|l| l.folds() && self.kept(l))
+            .collect()
     }
 
     /// In flight's stale rows: one folded group at its very end.
     pub fn stale_group(&self) -> Vec<&Line> {
-        self.order[Zone::Flight as usize].iter().filter_map(|k| self.lines.get(k)).filter(|l| l.stale()).collect()
+        self.order[Zone::Flight as usize]
+            .iter()
+            .filter_map(|k| self.lines.get(k))
+            .filter(|l| l.stale() && self.kept(l))
+            .collect()
     }
 
     /// The ghost lines of the deep items under quicker lines, in their
@@ -1174,7 +1249,8 @@ impl Home {
     /// To sit down with as the engine counts it: its lines and the deep
     /// items under quicker ones.
     pub fn deep_count(&self) -> usize {
-        self.count(Zone::Deep) + self.lines.values().map(|l| l.deep_under().count()).sum::<usize>()
+        let lines = self.lines.values().filter(|l| self.kept(l));
+        lines.map(|l| usize::from(l.zone == Zone::Deep) + l.deep_under().count()).sum::<usize>()
     }
 
     /// The selectable lines, top to bottom.

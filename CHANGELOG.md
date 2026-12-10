@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Desktop Home by owner (`[hierarchy] enabled`): each card names its owner
+  path (`billing › api`) and, when its brief climbed a project's or a
+  part's orchestrator to you, `⇡ escalated by <orch>`; In flight groups by
+  the owner's top-level project instead of the feeder's; a chip per
+  project ("only billing") narrows every zone (the keyboard walks only what
+  shows); the card's colour is its owner project's, as on the sidebar card;
+  the detail pane's FACTS adds Owner and Escalated. A strip of
+  orchestrators, folded by default (kept per repo), has one line per
+  running one: what it says it does, what it holds, the briefs it answered
+  today. Off, Home is as it was
+- `status_list` with `[hierarchy] enabled`: rows carry `escalated` (`by`,
+  the orchestrator that passed the brief up first, and `via`, its hops) and
+  the result carries `orchestrators` (each active one: running or not, its
+  last report, its passes and holds, its answers today). A project
+  orchestrator may now `status_report` a note too
 - Model per agent for Codex and Gemini: `spawn_agent`'s `model` now starts
   them with `codex -m <model>` / `gemini -m <alias>`, from their own
   `[agents.models]` tier lists (defaults: Codex's current model ids, Gemini's
@@ -70,6 +85,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   starts at the config's values) are applied and can only lower them.
   `orchestrator_list` gives the shares and a `red` count (red CI or a
   conflict) per node
+- Auto-delegation for project items (`[hierarchy] enabled`): a mechanical
+  fix (red CI, conflict, dead agent) on an item a project owns runs on
+  behalf of its orchestrator. A spawn takes from the project's share as well
+  as the global caps (a project at its share waits for a free slot, it is
+  never over-spawned) and needs `spawn_worker` in the project's mandate; the
+  spawned agent's finished turns are held for the project orchestrator.
+  What fails twice is routed to the project orchestrator like a worker's
+  brief (it answers or escalates one hop at a time), not straight to you.
+  New kind `base_sync` (`[inbox] auto_delegate`): a real project's
+  integration branch behind the repo's base gets a brief to its project
+  worker to merge the base in and push, with no PR. Main's items, and
+  everything with the hierarchy off, are unchanged
 - Desktop sidebar as cards when the orchestrator hierarchy is on and has a
   project: one card per orchestrator (main, then projects by recent
   activity), its parts as blocks inside their project's card, the
@@ -81,6 +108,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   project orchestrator" (a part with a project selected), which calls
   `orchestrator_create` and says "not available" on engines without it.
   Off, or with main only, the sidebar is the single list it was
+- Moving items between orchestrators (`[hierarchy] enabled`):
+  `hierarchy_move` (MCP and IPC) gives a work item another owner, or puts a
+  part under another project. You and the main orchestrator move any item
+  and any orchestrator but main; a project orchestrator only its own items,
+  to itself or one of its parts; a part or a worker nothing. The item's
+  open briefs routed to an orchestrator re-route to the new owner ("moved
+  to <new>" on the timeline), a hold by the old owner ends, and the
+  worker's next finished turn is held for the new owner. A PR on another
+  base than the new owner's is reported, never retargeted; `retarget` asks
+  the new owner's orchestrator to tell the worker. Each move is a timeline
+  step, a line in both orchestrators' notes, and a `hierarchy.changed`
+  event (also sent when an orchestrator is created); `dry_run` previews it.
+  In the desktop card sidebar, `m` (or "Move to…" in a row's context menu)
+  opens "Move to…" for the selected worktree or part, and dragging a
+  worktree onto another card (or a part's row) opens the same
+  confirmation: the targets you may choose, ⚠ on a base mismatch with
+  "ask the worker to retarget", and a note when an open question moves
 - Desktop Home's detail pane is a schematic page: a header (the kind as a
   tag, the title large, the PR's title, the PR's way from commits to merge
   with the current step marked), a NEXT STEP box with what to do now and

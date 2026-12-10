@@ -935,6 +935,15 @@
             "hops": {"type": "integer", "minimum": 0, "description": "How many hops it climbed."},
             "escalates_at": {"type": ["number", "null"], "description": "When it climbs one hop on its own."}
           }
+        },
+        "escalated": {
+          "type": "object",
+          "description": "The item's open brief climbed to the user through a project or part orchestrator (feature hierarchy, H5): only with [hierarchy] enabled. Home shows '⇡ escalated by <by>'. A brief only main passed on is not one.",
+          "required": ["by", "via"],
+          "properties": {
+            "by": {"type": "string", "description": "The orchestrator that escalated it first (a project's or a part's id)."},
+            "via": {"type": "array", "items": {"type": "string"}, "description": "Every hop it climbed, owner first (main included when it passed through it)."}
+          }
         }
       }
     },
@@ -1119,6 +1128,37 @@
         },
         "presence": {"$ref": "#/$defs/presence"},
         "github": {"$ref": "#/$defs/github_health"},
+        "orchestrators": {
+          "type": "array",
+          "description": "Home's orchestrator strip (feature hierarchy, H5): only with [hierarchy] enabled. One entry per active orchestrator, main first, then by path.",
+          "items": {
+            "type": "object",
+            "required": ["id", "level", "title", "path", "alive", "report", "holds", "today"],
+            "properties": {
+              "id": {"type": "string"},
+              "level": {"enum": ["main", "project", "part"]},
+              "title": {"type": "string"},
+              "path": {"type": "array", "items": {"type": "string"}, "description": "Short names from the project down: [] for main."},
+              "alive": {"type": "boolean", "description": "Its session runs."},
+              "report": {"oneOf": [{"type": "object", "required": ["note", "at"], "properties": {"note": {"type": "string"}, "at": {"type": "number"}}}, {"type": "null"}], "description": "Its last status_report: what it says it is doing now."},
+              "holds": {
+                "type": "array",
+                "description": "Its passes and holds in force, soonest until first.",
+                "items": {
+                  "type": "object",
+                  "required": ["key", "kind", "note", "until"],
+                  "properties": {
+                    "key": {"type": "string"},
+                    "kind": {"enum": ["pass", "hold"]},
+                    "note": {"type": "string"},
+                    "until": {"type": "number"}
+                  }
+                }
+              },
+              "today": {"type": "integer", "minimum": 0, "description": "The briefs it answered today."}
+            }
+          }
+        },
         "orchestrator": {
           "type": "object",
           "description": "The orchestrator as Home shows it (feature orchestrator_activity).",
@@ -1422,7 +1462,7 @@
       "required": ["at", "kind", "actor", "text"],
       "properties": {
         "at": {"type": "number", "description": "When it happened (a commit: its commit time)."},
-        "kind": {"type": "string", "x-known-values": ["commit", "ci", "ball", "state", "notes", "decision", "review", "outward", "action", "delegate", "approval", "undo", "attest", "owner_approval", "agent"]},
+        "kind": {"type": "string", "x-known-values": ["commit", "ci", "ball", "state", "notes", "decision", "review", "outward", "action", "delegate", "approval", "undo", "attest", "owner_approval", "agent", "move"], "description": "move: the item went to another owner orchestrator (hierarchy_move)."},
         "actor": {"type": "string", "description": "user, agent:<id>, orchestrator or engine (what the engine saw)."},
         "text": {"type": "string", "description": "At most 200 characters."},
         "ref": {"type": "string", "description": "A commit sha, a decision id, a notes id, or an outward action's ref."},
@@ -1775,7 +1815,7 @@
       "required": ["repo", "auto_delegate", "auto_delegate_target"],
       "properties": {
         "repo": {"type": "string"},
-        "auto_delegate": {"type": "array", "items": {"enum": ["conflict_with_base", "agent_dead", "ci_red"]}, "description": "ci_red is accepted but inactive until CI runs are read (I7)."},
+        "auto_delegate": {"type": "array", "items": {"enum": ["conflict_with_base", "agent_dead", "ci_red", "base_sync"]}, "description": "base_sync acts only with [hierarchy] enabled (a project's integration branch behind its base)."},
         "auto_delegate_target": {"enum": ["owner", "orchestrator"]},
         "auto_delegate_skip_checks": {"type": "array", "items": {"type": "string"}, "description": "I4g: failing checks auto-delegation leaves alone (check, workflow or job names; fnmatch globs, any case)."}
       }
@@ -1784,7 +1824,7 @@
       "type": "object",
       "properties": {
         "repo": {"type": "string"},
-        "auto_delegate": {"type": "array", "items": {"enum": ["conflict_with_base", "agent_dead", "ci_red"]}},
+        "auto_delegate": {"type": "array", "items": {"enum": ["conflict_with_base", "agent_dead", "ci_red", "base_sync"]}},
         "auto_delegate_target": {"enum": ["owner", "orchestrator"]},
         "auto_delegate_skip_checks": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "I4g; left out, the file's list stays."},
         "caller": {"$ref": "#/$defs/notes_caller", "description": "None: the user's."}
@@ -2509,6 +2549,57 @@
       }
     },
     "settings_set.result": {"$ref": "#/$defs/settings_get.result"},
+    "hierarchy_move.params": {
+      "type": "object",
+      "description": "Feature hierarchy (proposal 0015 H4): move a work item to another owner orchestrator, or a part to another project. The user (no token) and the main orchestrator's token move anything but main; a project orchestrator's token only items it or its parts own, to itself or one of its parts; a part's or a worker's token nothing. Refused with [hierarchy] enabled false, and past the part limit.",
+      "required": ["to"],
+      "properties": {
+        "key": {"type": "string", "description": "The work item to move (give key or orch_id)."},
+        "orch_id": {"type": "string", "description": "The orchestrator to move: a part (to another project); a project only under main."},
+        "to": {"type": "string", "description": "orch:<id> or <id>."},
+        "retarget": {"type": "boolean", "default": false, "description": "With a base mismatch: ask the new owner's orchestrator (the user, when none runs) to tell the worker to retarget its PR. The engine never retargets."},
+        "dry_run": {"type": "boolean", "default": false, "description": "Check and report the effects; change nothing."},
+        "note": {"type": "string", "description": "Why (at most 200 characters), on the timeline and in the notes."},
+        "caller": {"$ref": "#/$defs/notes_caller"}
+      }
+    },
+    "hierarchy_move.result": {
+      "type": "object",
+      "required": ["what", "kind", "from", "to", "dry_run", "noop", "rerouted", "holds_ended", "base_mismatch", "retarget", "open_briefs"],
+      "properties": {
+        "what": {"type": "string", "description": "The work item key, or orch:<id>."},
+        "kind": {"enum": ["item", "part", "project"]},
+        "from": {"type": "string", "description": "The owner (an item) or parent (an orchestrator) before."},
+        "to": {"type": "string"},
+        "dry_run": {"type": "boolean"},
+        "noop": {"type": "boolean", "description": "It was there already: nothing changed."},
+        "rerouted": {"type": "array", "items": {"type": "object", "required": ["id", "from", "to"], "properties": {"id": {"type": "string"}, "from": {"type": "string", "description": "The orchestrator that held it."}, "to": {"type": ["string", "null"], "description": "The one that holds it now; null: the user's (no responder on the new chain), or not known yet (dry_run)."}}}, "description": "The item's open briefs routed to an orchestrator, re-routed to the new owner's first responder."},
+        "holds_ended": {"type": "array", "items": {"type": "object", "required": ["holder"], "properties": {"holder": {"type": "string", "description": "main or the project's id."}}}, "description": "A hold by the old owner chain (not on the new one), ended: moved."},
+        "base_mismatch": {
+          "oneOf": [{"type": "null"}, {
+            "type": "object",
+            "required": ["pr", "base", "want"],
+            "properties": {
+              "pr": {"type": "integer"},
+              "base": {"type": "string", "description": "The branch the open PR targets."},
+              "want": {"type": "string", "description": "The branch the new owner's items target: its project's base branch, else the default branch."},
+              "url": {"type": ["string", "null"]}
+            }
+          }],
+          "description": "Never fixed by the engine; null without an open PR, or when it already targets the new owner's base."
+        },
+        "retarget": {
+          "oneOf": [{"type": "null"}, {
+            "type": "object",
+            "required": ["sent_to", "text"],
+            "properties": {"sent_to": {"type": "string", "description": "The orchestrator asked (its id), or user."}, "text": {"type": "string"}}
+          }]
+        },
+        "open_briefs": {"type": "array", "items": {"type": "string"}, "description": "The item's open briefs (ids): they follow the item."},
+        "subtree": {"type": "array", "items": {"type": "string"}, "description": "A part's move: the orchestrators that moved with it."},
+        "folder": {"type": "string", "description": "A part's move: its folder's new path."}
+      }
+    },
     "orchestrator_create.params": {
       "type": "object",
       "description": "Feature hierarchy (proposal 0015 H2, parts H6): a project by the user or the main orchestrator's token; a part (level part) by those or its project orchestrator's token; refused for any other token, with [hierarchy] enabled false, past max_projects and past the project's part limit.",

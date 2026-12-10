@@ -1,0 +1,16 @@
+{
+  "case": "hierarchy_move/error_project_scope",
+  "method": "hierarchy_move",
+  "params": {
+    "caller": "tok-billing",
+    "key": "repo:docs-index",
+    "to": "bugs"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "Cannot move repo:docs-index to bugs: 'billing' moves items only within its own subtree"
+    },
+    "id": "req-1"
+  }
+}

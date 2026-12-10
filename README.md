@@ -310,7 +310,13 @@ provider = "claude"
 # skipped ("auto-delegation skipped: parked" in Home and Why?). An approved PR is
 # not: park it to keep it untouched while it waits to be merged. A spawn refused
 # by the [orchestrator] caps uses up no attempt; it runs once a slot frees. The
-# desktop writes these keys too.
+# desktop writes these keys too. With [hierarchy] enabled, a project's item is
+# fixed on behalf of its orchestrator: a spawn takes from the project's share
+# (and needs spawn_worker in its mandate), the agent's finished turns are held
+# for it, and what fails twice goes to it first (then one hop at a time up to
+# you). "base_sync" (hierarchy only): a real project's integration branch that
+# fell behind the repo's base gets a brief to its project worker to merge the
+# base in and push (no PR).
 # auto_delegate = []
 # auto_delegate_target = "owner"   # or "orchestrator"
 # auto_delegate_max_per_day = 10
@@ -388,9 +394,12 @@ remove = "git worktree remove ../{name}"
 # own workers' briefs within its mandate, and parts of a project
 # (orchestrator_create level="part": by the user, main or that project), each a
 # session in a folder under its project's that owns its own worktrees. The TUI's
-# and the desktop's sidebars group the rows in one card per orchestrator. Off
-# (the default): no owner on the rows, nothing is recorded, and everything
-# routes to main as before.
+# and the desktop's sidebars group the rows in one card per orchestrator, and
+# the desktop's Home groups by owner project, with a filter chip per project and
+# a strip of orchestrators. hierarchy_move (and `m` or a drag in the desktop's
+# card sidebar) gives an item another owner: its open briefs follow it. Off (the
+# default): no owner on the rows, nothing is recorded, and everything routes to
+# main as before.
 # enabled = false
 # max_projects = 6
 # max_parts_per_project = 2

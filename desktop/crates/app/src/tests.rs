@@ -5827,6 +5827,13 @@ mod action_leads;
 // Home (proposal 0015).
 mod h5a;
 
+// H5: Home by owner: owner path, escalated by, In flight grouped by
+// project, the filter chips and the strip of orchestrators (proposal 0015).
+mod h5;
+
 // H3: the card sidebar, its keys and the create-orchestrator dialog
 // (proposal 0015).
 mod h3;
+
+// H4: "Move to…" and dragging a worktree onto a card (proposal 0015).
+mod h4;

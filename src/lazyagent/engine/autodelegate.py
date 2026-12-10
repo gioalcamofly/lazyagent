@@ -87,6 +87,31 @@ files a brief of its own after it: each with a timeline line.
 what the agent did: whether it committed (the worktree's head before and
 after), its last ``status_report`` line, and the last bullets of its notes'
 Pending and Doubts.
+
+**Under the hierarchy** (proposal 0015, phase H5b-2; only with
+``[hierarchy] enabled``, and only for an item a project owns: main's items
+keep all of the above). The fix runs on behalf of the item's owner
+orchestrator:
+
+- A spawn takes from the owner project's share (``[hierarchy.shares]``,
+  lowered by the project's ``limits``) as well as from the global caps; a
+  project at its share waits for a free slot (U2), it is never over-spawned.
+  The spawned agent's finished turns are held for the owner orchestrator
+  (``orch:<id>``), as any worker it spawns itself.
+- Its mandate: a spawn needs ``spawn_worker`` in the owner's ``away_allow``
+  (``[orchestrator]`` and ``[hierarchy.mandate.project]``). Without it no
+  agent is spawned; the item goes to the owner orchestrator at once.
+- What it cannot fix (two failed attempts) is the same engine brief, routed
+  as H2b routes an agent's brief: to the nearest alive orchestrator on the
+  item's owner chain, which answers it (a free-text line to the agent) or
+  escalates it one hop at a time up to the user. With no orchestrator
+  alive on the chain, or the item kept for the user, it is the user's.
+- ``base_sync``: a real project's integration branch (its ``base_branch``)
+  that has fallen behind the repo's base (``origin/<default>`` as of the
+  last fetch, else the local branch) is an item of its own, ``base_behind``;
+  the brief asks its owner agent (the project worker) to merge the base in,
+  push, and open no PR. It is read every :data:`BEHIND_POLL` seconds, and
+  only while no agent works in that worktree.
 """
 
 from __future__ import annotations
@@ -100,9 +125,11 @@ from typing import TYPE_CHECKING, Any
 
 from lazyagent.agent_providers import resolve_permission_mode
 from lazyagent.engine import actions
+from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine.delegation import CI_KINDS, SUMMARY_WAIT, with_summary
 from lazyagent.engine.methods import SpawnCapRefused
 from lazyagent.engine.orchestrator import _git
+from lazyagent.models import default_base
 
 if TYPE_CHECKING:
     from lazyagent.engine.engine import Engine
@@ -114,7 +141,12 @@ KINDS: dict[str, tuple[str, ...]] = {
     "conflict_with_base": ("conflict",),
     "agent_dead": ("exited",),
     "ci_red": ("ci", "ci_failed"),
+    # Phase H5b-2: only with [hierarchy] enabled (its item is the engine's).
+    "base_sync": ("base_behind",),
 }
+BASE_BEHIND = "base_behind"
+# How often a project's integration branch is compared with its base.
+BEHIND_POLL = 600.0
 TARGETS = ("owner", "orchestrator")
 MAX_ATTEMPTS = 2
 # How long an item must stay cleared, with no agent holding it, before its
@@ -134,6 +166,7 @@ _WHAT = {
     "exited": "an agent that exited",
     "ci": "red CI on its head",
     "ci_failed": "red CI on its head",
+    BASE_BEHIND: "fallen behind its base",
 }
 WAITING_SLOT = "auto-delegation waiting for a free agent slot"
 
@@ -145,6 +178,22 @@ NOTES_BULLETS = 2
 
 def _letter_tag(slot: tuple[str, str]) -> str:
     return f"auto_delegate:{slot[0]}:{slot[1]}"
+
+
+class NotInMandate(ValueError):
+    """The owner orchestrator's mandate does not allow spawning a worker:
+    the item goes to it at once (phase H5b-2)."""
+
+
+def base_sync_text(branch: str, state: str, base: str, attempt: int) -> str:
+    """The brief of a ``base_behind`` item: merge the base in, no PR."""
+    return (
+        f"lazyagent auto-delegation (attempt {attempt} of {MAX_ATTEMPTS}): branch "
+        f"{branch}, your project's base branch, has {_WHAT[BASE_BEHIND]} ({state}). "
+        f"Fetch, merge {base} into {branch} (resolve any conflict; run the tests), push "
+        f"{branch}, then end your turn. Open no PR and merge nothing else; ask with "
+        "request_decision if a conflict needs a choice."
+    )
 
 
 def brief_text(branch: str, kind: str, state: str, attempt: int,
@@ -287,6 +336,18 @@ class AutoDelegate:
         self._logged: dict[str, str] = {}
         # Whether a branch is a teammate's (tests replace it).
         self.teammate: Callable[[str, str], Awaitable[bool]] = _teammate
+        # base_sync: integration worktree path → (commits behind, base), and
+        # when they were last read; how to count them (tests replace it).
+        self.behind: dict[str, tuple[int, str]] = {}
+        self._behind_at = 0.0
+        # Passes are numbered; path → the last pass an agent was at work
+        # there: a count read on or before it is stale (the agent may have
+        # merged the base meanwhile).
+        self._pass = 0
+        self._read_pass = -1
+        self._worked: dict[str, int] = {}
+        self._behind_busy = False
+        self.count_behind: Callable[[str, str], Awaitable[int | None]] = _count_behind
 
     def check(self, rows: dict[str, dict[str, Any]], items: list[dict[str, Any]], now: float) -> None:
         config = self._engine.config.inbox
@@ -298,6 +359,8 @@ class AutoDelegate:
         if day != self._day:
             self._day, self.today = day, 0
         wanted = {kind for name in config.auto_delegate for kind in KINDS.get(name, ())}
+        if BASE_BEHIND in wanted:
+            items = [*items, *self._base_items(rows, now)]
         open_items = {
             (i["work_item"], i["kind"]): i
             for i in items
@@ -358,7 +421,7 @@ class AutoDelegate:
             if attempt["in_flight"] or slot in self._busy or attempt["briefed"] or attempt.get("skip"):
                 continue
             if attempt.get("capped"):
-                if self._engine.spawn_caps.full(self._engine) is not None:
+                if self._engine.spawn_caps.full(self._engine, self._share(slot[0])) is not None:
                     skipped[slot[0]] = WAITING_SLOT
                     if row is not None:
                         row["auto_delegate"] = WAITING_SLOT
@@ -383,6 +446,91 @@ class AutoDelegate:
         self.skipped = skipped
         self._logged = logged
         self._close_briefs(rows, open_items)
+
+    # --- The hierarchy (phase H5b-2) ---
+
+    def owner(self, key: str) -> str | None:
+        """The orchestrator (a project or a part) the fix runs for: ``key``'s
+        owner with ``[hierarchy] enabled``; None for main's items and with
+        the hierarchy off (today's behaviour)."""
+        engine = self._engine
+        if not hierarchy_mod.enabled(engine):
+            return None
+        owner = hierarchy_mod.owner_of(engine, key)
+        return None if owner == hierarchy_mod.MAIN else owner
+
+    def _share(self, key: str) -> str | None:
+        """The project whose share a spawn for ``key`` takes from."""
+        owner = self.owner(key)
+        return self._engine.hierarchy.project_of(owner) if owner is not None else None
+
+    def _integration(self) -> list[tuple[str, str]]:
+        """``(worktree path, base branch)`` of each active real project's
+        integration worktree."""
+        engine = self._engine
+        out: list[tuple[str, str]] = []
+        for record in engine.hierarchy.records.values():
+            if record.level != "project" or record.kind != "project" \
+                    or record.state != "active" or not record.base_branch:
+                continue
+            wt = next((w for w in engine.worktrees
+                       if w.branch == record.base_branch and not w.is_main
+                       and not getattr(w, "is_bare", False)), None)
+            if wt is not None:
+                out.append((wt.path, record.base_branch))
+        return out
+
+    def _base_items(self, rows: dict[str, dict[str, Any]], now: float) -> list[dict[str, Any]]:
+        """``base_behind`` items: integration branches behind their base,
+        while no agent works there (the item is "gone" while one does, as
+        an inbox item is)."""
+        engine = self._engine
+        if not hierarchy_mod.enabled(engine):
+            return []
+        integration = self._integration()
+        self._pass += 1
+        out: list[dict[str, Any]] = []
+        stale = False
+        for path, _branch in integration:
+            key = engine.status.key_of(path)
+            row = rows.get(key) if key is not None else None
+            if row is None:
+                continue
+            if self._at_it(row, now):
+                self._worked[path] = self._pass
+                continue
+            if self._worked.get(path, -1) >= self._read_pass:
+                stale = True  # read again before acting on it
+                continue
+            count, base = self.behind.get(path, (0, ""))
+            if count <= 0:
+                continue
+            plural = "commit" if count == 1 else "commits"
+            out.append({"work_item": key, "kind": BASE_BEHIND, "base": base,
+                        "state": f"{count} {plural} behind {base}"})
+        if integration and not self._behind_busy \
+                and (stale or now - self._behind_at >= BEHIND_POLL):
+            self._behind_at = now
+            self._read_pass = self._pass
+            self._behind_busy = True
+            self._spawn(self._read_behind(integration))
+        return out
+
+    async def _read_behind(self, integration: list[tuple[str, str]]) -> None:
+        engine = self._engine
+        try:
+            base = default_base(engine.config.default_branch, engine.worktrees)
+            behind: dict[str, tuple[int, str]] = {}
+            for path, _branch in integration:
+                count = await self.count_behind(path, base)
+                if count is not None:
+                    behind[path] = (count, base)
+            changed = behind != self.behind
+            self.behind = behind
+            if changed:
+                engine.status.mark_dirty()
+        finally:
+            self._behind_busy = False
 
     def _waiting(self, key: str, attempt: dict[str, Any], items: list[dict[str, Any]]) -> bool:
         """The attempt's agent waits on the user (an open brief or question
@@ -478,8 +626,11 @@ class AutoDelegate:
                 return
             await self._outcome(key, path, attempt)
             n = attempt["count"] + 1
-            text = brief_text(row["branch"], kind, item["state"], n, attempt.get("leave"),
-                              attempt.get("nondeterministic"))
+            if kind == BASE_BEHIND:
+                text = base_sync_text(row["branch"], item["state"], item.get("base") or "", n)
+            else:
+                text = brief_text(row["branch"], kind, item["state"], n, attempt.get("leave"),
+                                  attempt.get("nondeterministic"))
             if kind in CI_KINDS:
                 text = await self._ci_summary(key, text)
             target = engine.config.inbox.auto_delegate_target
@@ -489,7 +640,7 @@ class AutoDelegate:
                 engine.claims.claim(key, by="engine")
                 done = "passed to the orchestrator"
             else:
-                done = await self._to_owner(path, text, attempt, _letter_tag(slot))
+                done = await self._to_owner(path, text, attempt, _letter_tag(slot), key)
             attempt["count"] = n
             attempt["in_flight"] = True
             attempt["tries"].append(f"{time.strftime('%H:%M')} {done}")
@@ -498,6 +649,13 @@ class AutoDelegate:
             attempt.pop("capped", None)
             engine.overlay.add(key, "delegate", "engine",
                                f"auto-delegated {kind} (attempt {n}): {done}")
+            engine.status.mark_dirty()
+        except NotInMandate as e:
+            # Not the engine's to spawn for this owner: its orchestrator's.
+            log.info("auto-delegation of %s on %s: %s", kind, key, e)
+            attempt["count"] = MAX_ATTEMPTS
+            attempt["tries"].append(f"{time.strftime('%H:%M')} no agent spawned: {e}")
+            engine.overlay.add(key, "delegate", "engine", f"auto-delegation: {e}")
             engine.status.mark_dirty()
         except SpawnCapRefused as e:
             # A full cap is not a failed attempt (U2): wait for a free slot.
@@ -528,7 +686,8 @@ class AutoDelegate:
             summary = None
         return with_summary(text, summary, runs)
 
-    async def _to_owner(self, path: str, text: str, attempt: dict[str, Any], tag: str) -> str:
+    async def _to_owner(self, path: str, text: str, attempt: dict[str, Any], tag: str,
+                        key: str | None = None) -> str:
         engine = self._engine
         mailbox = engine.first_responder.mailbox
         mailbox.drop(tag)  # at most one brief per item waits in the queue
@@ -550,15 +709,25 @@ class AutoDelegate:
                 mailbox.post((path, agent_id), text, tag=tag)
                 attempt["agent"] = agent_id
                 return f"restored agent {agent_id} with the brief"
+        owner = self.owner(key) if key is not None else None
+        if owner is not None and "spawn_worker" not in \
+                engine.first_responder.away_allowed(owner):
+            raise NotInMandate(
+                f"spawn worker is not within {hierarchy_mod.ref(owner)}'s mandate")
         caps = engine.spawn_caps
-        reserved = caps.reserve(engine)
+        reserved = caps.reserve(engine, self._share(key) if key is not None else None)
         try:
             info = await engine.spawn_agent(path, text, permission_mode=self.permissions(path))
         except BaseException:
             caps.release(reserved)
             raise
-        caps.done()
+        caps.done(reserved)
         attempt["agent"] = info.agent_id
+        if owner is not None:
+            # On the owner orchestrator's behalf: its finished turns are
+            # held for it, as for a worker it spawned itself.
+            engine.hold_for_project(path, info.agent_id, owner)
+            return f"spawned agent {info.agent_id} with the brief for {hierarchy_mod.ref(owner)}"
         return f"spawned agent {info.agent_id} with the brief"
 
     async def _outcome(self, key: str, path: str, attempt: dict[str, Any]) -> None:
@@ -643,7 +812,22 @@ class AutoDelegate:
             tried=tried,
             now=now,
             item_kind=item["kind"],
+            # A project's item: to its owner orchestrator first (H5b-2).
+            route=self.owner(row["key"]) is not None,
         )
+
+
+async def _count_behind(path: str, base: str) -> int | None:
+    """How many commits of ``base`` (``origin/<base>`` when it resolves)
+    the worktree's HEAD lacks; None when git cannot tell."""
+    ref = f"origin/{base}"
+    if await _git(path, "rev-parse", "--verify", "--quiet", ref) is None:
+        ref = base
+    out = await _git(path, "rev-list", "--count", f"HEAD..{ref}")
+    try:
+        return int(out) if out is not None else None
+    except ValueError:
+        return None
 
 
 async def _teammate(path: str, branch: str) -> bool:

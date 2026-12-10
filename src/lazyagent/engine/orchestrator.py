@@ -419,6 +419,13 @@ class FirstResponder:
         mine = today.setdefault("orchs", {}).setdefault(orch_id, {"decisions": 0, "items": {}})
         return mine
 
+    def decisions_today(self, now: float, orch_id: str = MAIN) -> int:
+        """How many briefs ``orch_id`` answered today (read only)."""
+        today = self._today(now)
+        if orch_id == MAIN:
+            return int(today.get("decisions") or 0)
+        return int(((today.get("orchs") or {}).get(orch_id) or {}).get("decisions") or 0)
+
     def capped(self, key: str, now: float, orch_id: str = MAIN) -> str | None:
         """Why ``orch_id`` may decide nothing more on ``key`` today (the
         caps apply per orchestrator)."""
@@ -501,6 +508,31 @@ class FirstResponder:
         }
         self.mailbox.post((hierarchy_mod.session_key(oid), ""), wake_text(record),
                           tag=f"wake:{record['id']}", key=record["key"])
+
+    def reroute(self, record: dict[str, Any], now: float, note: str) -> str | None:
+        """Phase H4: ``record``'s item has a new owner; hand the routed
+        brief to the new first responder (the nearest running orchestrator
+        on the new chain that is not capped). Returns its id, or None when
+        it went to the user. The old holder's wake line goes."""
+        engine = self._engine
+        was = holder_id(record)
+        oid: str | None = None
+        for candidate in hierarchy_mod.responders(engine, record["key"]):
+            if self.capped(record["key"], now, candidate) is None:
+                oid = candidate
+                break
+        if oid == was:
+            return oid
+        self.mailbox.drop(f"wake:{record['id']}")
+        if oid is None:
+            self._escalate(record, now, "engine", note)
+            return None
+        self._assign(record, oid, now, hops=0)
+        engine.overlay.add(record["key"], "decision", "engine",
+                           f"{note}: {hierarchy_mod.label(engine, oid)} holds it now",
+                           ref=record["id"])
+        engine.decisions.changed()
+        return oid
 
     def held(self, key: str) -> bool:
         return key in self.held_keys()

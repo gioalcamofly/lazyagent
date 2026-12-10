@@ -155,6 +155,8 @@ EVENT_SAMPLES = {
         "asked_at": 1.0, "sent_at": 1.5, "text": "A backs off.", "by": "agent:a1",
         "answered_at": 2.0, "truncated": False,
     }},
+    "hierarchy.changed": {"change": "item_moved", "key": "repo:feat", "from": "billing",
+                          "to": "bugs", "by": "user", "at": 1.0},
     "rules.changed": {"files": [{"scope": "global", "path": "/c/rules.toml", "exists": True,
                                  "hash": "ab" * 32, "applied": "current", "rules": 2}],
                       "rules": 38},

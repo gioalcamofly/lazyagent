@@ -832,7 +832,7 @@ class V1Server:
             methods = [m for m in methods if m not in UI_COMMAND_METHODS]
         if not hierarchy_mod.enabled(self.engine):
             # The create dialog shows only where it can succeed.
-            methods = [m for m in methods if m != "orchestrator_create"]
+            methods = [m for m in methods if m not in ("orchestrator_create", "hierarchy_move")]
         return handshake.HelloReply(
             protocol=handshake.PROTOCOL_VERSION,
             engine_version=_engine_version(),

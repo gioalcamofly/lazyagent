@@ -283,6 +283,7 @@ class EngineMethods:
             "status_list": self.status_list,
             "orchestrator_list": self.orchestrator_list,
             "orchestrator_create": self.orchestrator_create,
+            "hierarchy_move": self.hierarchy_move,
             "actionables_list": self.actionables_list,
             "actionables_get": self.actionables_get,
             "actionables_mark": self.actionables_mark,
@@ -1281,6 +1282,20 @@ class EngineMethods:
             timeout=_OP_TIMEOUT * 2,
         )
 
+    async def hierarchy_move(self, params: dict) -> Any:
+        """Move a work item to another owner orchestrator, or a part to
+        another project (proposal 0015 H4). Params: key (a work item) or
+        orch_id (a part), to (``orch:<id>`` or ``<id>``), retarget (with a
+        base mismatch, ask the new owner to have the worker retarget its
+        PR), dry_run (report the effects, change nothing), note. The user
+        and main move anything but main; a project only its own items, to
+        itself or its parts; a part or a worker nothing. Returns the
+        effects: re-routed briefs, ended holds, the base mismatch."""
+        role, slot = self._caller(params)
+        from lazyagent.engine import moves
+
+        return moves.move(self._engine, params, role=role, slot=slot)
+
     async def status_list(self, params: dict) -> Any:
         """The work items (proposal 0013): one row per branch with who has
         the ball, a short fact and its age, inbox first. Params: repo (only
@@ -1698,12 +1713,15 @@ class EngineMethods:
         not "agent finished" (it works on in the background).
 
         With the orchestrator's token: only ``note``, what it is doing now
-        (``status_list`` ``orchestrator.report``), tied to no work item."""
-        role, _ = self._caller(params)
+        (``status_list`` ``orchestrator.report``), tied to no work item. A
+        project or part orchestrator's the same, shown on Home's
+        orchestrator strip (``status_list`` ``orchestrators``)."""
+        role, slot = self._caller(params)
         note = params.get("note", "")
         if not isinstance(note, str):
             raise ValueError("note must be a string")
-        if role == ORCHESTRATOR_BY:
+        project = self._project_caller(slot)
+        if role == ORCHESTRATOR_BY or project is not None:
             if params.get("ball") is not None or params.get("needs_user") \
                     or params.get("outward") is not None or params.get("until") is not None:
                 raise ValueError(
@@ -1713,7 +1731,10 @@ class EngineMethods:
             if not note.strip():
                 raise ValueError("note is required: what you are doing now, in one line")
             engine = self._engine
-            report = engine.overlay.report_orchestrator(note, engine.status.clock())
+            if project is not None:
+                report = engine.overlay.report_project(project, note, engine.status.clock())
+            else:
+                report = engine.overlay.report_orchestrator(note, engine.status.clock())
             return {"key": None, "report": report, "outward": None}
         path, agent_id, key = self._worker(params, "status_report")
         ball = params.get("ball")
