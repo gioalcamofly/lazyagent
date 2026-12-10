@@ -301,9 +301,10 @@ async def spawn_agent(
             CLI's own default), "bypass", or Claude's ``--permission-mode``
             values "acceptEdits", "plan", "dontAsk", "auto", "default"
             (Codex and Gemini: anything but "bypass" is their default).
-        model: The model tier the agent runs on (Claude only for now): an
-            alias of the repo's ``[agents.models]`` list, lowest first
-            (default ``["haiku", "sonnet", "opus"]``), or "default" /
+        model: The model tier the agent runs on: an alias of the repo's
+            ``[agents.models]`` list for the agent's provider, lowest first
+            (Claude's default ``["haiku", "sonnet", "opus"]``; Codex and
+            Gemini have their own), or "default" /
             omitted for the CLI's own default. Capped at ``[agents]
             model_ceiling`` (default: the CLI's default model at spawn
             time): a higher alias is clamped down, never refused, and the
