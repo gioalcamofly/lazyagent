@@ -106,7 +106,7 @@ fn code(ui: &mut Ui, t: &Theme, lines: &[String], full: bool) {
 
 /// The line's items that are a problem, with what the line knows of each:
 /// the top one's PR title and failed log, the others' state.
-fn problems(ui: &mut Ui, c: &LineCtx, l: &Line, more: bool, acts: &mut Vec<Act>) {
+pub(super) fn problems(ui: &mut Ui, c: &LineCtx, l: &Line, more: bool, acts: &mut Vec<Act>) {
     let t = c.t;
     let Some(top) = &l.top else { return };
     let items: Vec<(String, String, String)> = if l.items().is_empty() {
@@ -160,7 +160,7 @@ fn problems(ui: &mut Ui, c: &LineCtx, l: &Line, more: bool, acts: &mut Vec<Act>)
 }
 
 /// The red run's first failed job, "unit-tests · Run tests", once read.
-fn ci_job(c: &LineCtx, l: &Line) -> Option<String> {
+pub(super) fn ci_job(c: &LineCtx, l: &Line) -> Option<String> {
     let (_, Some(log)) = c.ci_logs.get(&l.key)? else { return None };
     let job = log.jobs.first()?;
     Some(if job.step.is_empty() { job.name.clone() } else { format!("{} · {}", job.name, job.step) })
@@ -356,7 +356,7 @@ fn more_id(l: &Line) -> egui::Id {
 }
 
 /// Whether the line's "Show more" is open (kept per line in egui memory).
-fn more_open(ui: &Ui, l: &Line) -> bool {
+pub(super) fn more_open(ui: &Ui, l: &Line) -> bool {
     ui.data(|d| d.get_temp::<bool>(more_id(l))).unwrap_or(false)
 }
 

@@ -20,6 +20,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   are the project's, its workers' finished turns are held for it
   (`orch:<id>`), its approvals reach Home, and `restart --restore` brings
   it and its worker back
+- Desktop sidebar as cards when the orchestrator hierarchy is on and has a
+  project: one card per orchestrator (main, then projects by recent
+  activity), its parts as blocks inside their project's card, the
+  integration worktree first. Compact, each line's state as one icon named
+  in its tooltip and to screen readers; the project's colour as the card's
+  top band; needs-you, red and running counts per card, which folds to its
+  header (kept per repo). Actions on hover or keyboard focus. Keys: ↑ ↓
+  between rows, Tab between cards, ← → fold, Enter opens; ⇧N opens "New
+  project orchestrator" (a part with a project selected), which calls
+  `orchestrator_create` and says "not available" on engines without it.
+  Off, or with main only, the sidebar is the single list it was
+- Desktop Home's detail pane is a schematic page: a header (the kind as a
+  tag, the title large, the PR's title, the PR's way from commits to merge
+  with the current step marked), a NEXT STEP box with what to do now and
+  its main action, the facts as a label/value grid, and the other actions
+  with their keys. `n` there shows the agent's session notes in the pane
+  (goal, decisions, doubts, pending, don't touch); `v` opens a brief behind
+  the card's top item too
 - Desktop Home as cards by zone: each line is a compact card with its
   feeder project's colour on the left edge, the action (or who has it)
   first, the fact and its age, and PR, CI and a running agent as icons
@@ -100,6 +118,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Desktop Home's card list fills the width up to the detail pane (or
+  Home's edge without it) instead of stopping at 1100 points, which left a
+  wide empty gap on large windows. Focus mode's single card keeps the cap.
 - An engine restart no longer ends passes and holds silently. A pass to the
   orchestrator and the orchestrator's, the engine's and a project agent's
   holds still end with the engine (they are not kept), but the engine now

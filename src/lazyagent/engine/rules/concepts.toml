@@ -286,7 +286,7 @@ does = "On an expanded brief (or one opened with Answer here): answer"
 [[key]]
 keys = "v"
 where = "home"
-does = "The decision view"
+does = "The decision view (a brief behind the line's first item too)"
 
 [[key]]
 keys = "y  ⇧Y"
@@ -306,7 +306,7 @@ does = "The agent's terminal"
 [[key]]
 keys = "n"
 where = "home"
-does = "Its session notes"
+does = "Its session notes (in the detail pane: shown there)"
 
 [[key]]
 keys = "p"

@@ -303,11 +303,11 @@ Single letters act on the selected line. Shifted keys ask first or are bigger.
 | `a  ⇧D` | On an approval: approve / deny (deny waits 5 s for Undo) |
 | `⇧A` | On your own PR waiting for your review: approve the head shown (Undo 5 s) |
 | `Ctrl+Enter` | On an expanded brief (or one opened with Answer here): answer |
-| `v` | The decision view |
+| `v` | The decision view (a brief behind the line's first item too) |
 | `y  ⇧Y` | Explain this / restore its agent and explain |
 | `w` | Why is this line here? |
 | `o` | The agent's terminal |
-| `n` | Its session notes |
+| `n` | Its session notes (in the detail pane: shown there) |
 | `p` | Its PR (or, with none, its link) |
 | `⇧P` | Its tracker task (e.g. the Jira issue) |
 | `x` | Dismiss the item (Undo 5 s) |

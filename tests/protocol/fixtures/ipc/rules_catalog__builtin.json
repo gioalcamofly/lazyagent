@@ -239,7 +239,7 @@
             "where": "home"
           },
           {
-            "does": "The decision view",
+            "does": "The decision view (a brief behind the line's first item too)",
             "keys": "v",
             "where": "home"
           },
@@ -259,7 +259,7 @@
             "where": "home"
           },
           {
-            "does": "Its session notes",
+            "does": "Its session notes (in the detail pane: shown there)",
             "keys": "n",
             "where": "home"
           },

@@ -63,6 +63,9 @@ pub struct Saved {
     /// Home's cards in comfortable density (compact by default).
     #[serde(default)]
     pub home_comfortable: bool,
+    /// The sidebar's folded cards, by orchestrator id.
+    #[serde(default)]
+    pub sidebar_folded: std::collections::BTreeSet<String>,
 }
 
 impl Saved {
