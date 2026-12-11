@@ -765,6 +765,28 @@ async def _part_case(part_mode: str):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+@case("spawn_agent/project_orchestrator")
+async def _():
+    """The user starts billing's session again (it is not running): in its
+    folder, under __orch__:billing, resuming its last conversation."""
+    from lazyagent.config import Config, HierarchyConfig
+
+    folder = tempfile.mkdtemp(prefix="golden-projects-")
+    try:
+        engine = _make_engine(worktrees=[_make_worktree("/tmp/repo", "main", is_main=True)])
+        engine.config = Config(hierarchy=HierarchyConfig(enabled=True, projects_dir=folder))
+        engine.hierarchy.clock = lambda: FIXED_TIME
+        with pty_free():
+            await _call(engine, "orchestrator_create", {
+                "title": "Billing", "id": "billing", "project_worker": False})
+            engine.stop_agent("__orch__:billing", "")
+            response = await _call(engine, "spawn_agent", {
+                "kind": "orchestrator", "orch_id": "billing", "resume_mode": "last"})
+        return _normalized(response, folder, "/srv/projects")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 @case("orchestrator_create/part")
 async def _():
     """The user creates a part of the project billing: its folder under the

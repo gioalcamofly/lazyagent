@@ -126,6 +126,16 @@ class SpawnCapRefused(ValueError):
     a free slot, engine/autodelegate.py)."""
 
 
+def running_agents(engine: Engine) -> int:
+    """The agents ``[orchestrator] max_concurrent_agents`` counts: those
+    running in worktrees. An orchestrator's session (main's, a project's or
+    a part's: proposal 0015) is never one, wherever its key."""
+    return sum(
+        1 for wt in engine.worktrees for info in engine.list_agents(wt.path)
+        if info.kind == AGENT_KIND
+    )
+
+
 class SpawnCaps:
     """``[orchestrator] max_spawns_per_day`` / ``max_concurrent_agents``,
     applied to the spawns asked for with an agent token. One per engine:
@@ -176,9 +186,7 @@ class SpawnCaps:
                 "of .lazyagent.toml). Ask the user to spawn it."
             )
         cap = config.max_concurrent_agents
-        running = self._pending + sum(
-            len(engine.agent_ids(wt.path)) for wt in engine.worktrees
-        )
+        running = self._pending + running_agents(engine)
         if cap and running >= cap:
             return (
                 f"spawn refused: {running} agents are running "
@@ -409,6 +417,31 @@ class EngineMethods:
             return None
         return project.base_branch
 
+    def _spawn_orch_id(self, params: dict, kind: str, role: str) -> str | None:
+        """spawn_agent's ``orch_id`` (proposal 0015): the project or part
+        orchestrator whose session to start, in its folder under
+        ``__orch__:<id>``, with ``kind="orchestrator"``. The user or main
+        only; None (or ``main``): main's session, as before."""
+        orch_id = params.get("orch_id")
+        if orch_id is None or orch_id == hierarchy_mod.MAIN:
+            return None
+        if not isinstance(orch_id, str) or not orch_id:
+            raise ValueError("orch_id must be an orchestrator's id")
+        if kind != ORCHESTRATOR_KIND:
+            raise ValueError("orch_id goes with kind 'orchestrator'")
+        if not hierarchy_mod.enabled(self._engine):
+            raise ValueError("Project orchestrators need [hierarchy] enabled in .lazyagent.toml")
+        if role == AGENT_BY:
+            raise ValueError("Only the user or the main orchestrator starts an orchestrator")
+        record = self._engine.hierarchy.get(orch_id)
+        if record is None or not record.active or record.level == "main":
+            raise ValueError(f"No active project orchestrator {orch_id!r}")
+        if record.mode == hierarchy_mod.SUBAGENT:
+            raise ValueError(
+                f"{orch_id!r} is a subagent of its project's session: it has no session"
+            )
+        return orch_id
+
     def _spawn_project(self, worktree_path: str, kind: str, role: str,
                        slot: tuple[str, str] | None) -> str | None:
         """The project whose share a spawn takes from (``[hierarchy]
@@ -536,7 +569,12 @@ class EngineMethods:
         review_comment_ids (optional: the review comments in the instruction,
         registered before the agent starts, as review_register would),
         model (optional: an alias of ``[agents.models]``, clamped to
-        ``[agents] model_ceiling``; "default" or none: the CLI's default).
+        ``[agents] model_ceiling``; "default" or none: the CLI's default),
+        orch_id (optional, with kind ``"orchestrator"`` and ``[hierarchy]
+        enabled``: the project or part orchestrator whose session to start,
+        new, resuming its last conversation or a picked one; the user or
+        main only). An orchestrator's session takes nothing from the spawn
+        caps.
 
         Each call adds another agent; the new agent id is returned. Multiple
         agents per worktree are supported.
@@ -591,6 +629,11 @@ class EngineMethods:
 
         # The caps bind agents (the orchestrator included), not the user.
         role, caller_slot = self._caller(params)
+        orch_id = self._spawn_orch_id(params, kind, role)
+        if orch_id is not None and resume_mode == ResumeMode.NEW and not instruction:
+            from lazyagent.engine import projects
+
+            instruction = projects.restart_instruction(self._engine.hierarchy.get(orch_id))
         responder = self._engine.first_responder
         held_key = None
         acting = self._project_caller(caller_slot)
@@ -611,7 +654,9 @@ class EngineMethods:
             if key is not None and responder.holds(key):
                 held_key = key
                 mandate = responder.check_action("spawn_worker", key)
-        caps = self._engine.spawn_caps if role != USER_BY else None
+        # An orchestrator's session (main's, a project's or a part's) is
+        # not one of the agents the caps count: none of them take a spawn.
+        caps = self._engine.spawn_caps if role != USER_BY and kind == AGENT_KIND else None
         reserved = caps.reserve(self._engine, self._spawn_project(
             worktree_path, kind, role, caller_slot)) if caps is not None else 0.0
 
@@ -632,6 +677,7 @@ class EngineMethods:
                     notes_mode=notes_mode,
                     review_comment_ids=review_comment_ids,
                     model=model,
+                    **({"orch_id": orch_id} if orch_id is not None else {}),
                 ),
                 timeout=_OP_TIMEOUT,
             )

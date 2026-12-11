@@ -132,7 +132,8 @@
         "notes_mode": {"$ref": "#/$defs/notes_mode", "description": "How the agent may write its session notes; default: [notes] mode. Orchestrator workers get free."},
         "model": {"type": ["string", "null"], "description": "An alias of the provider's [agents.models] tier list (lowest first), clamped to [agents] model_ceiling; default or null: the CLI's own default. An unknown alias is a VALIDATION_ERROR listing the valid ones."},
         "review_comment_ids": {"type": "array", "items": {"type": "string"}, "description": "The review comments in the instruction (review_register's comment_ids), registered for the new agent before it starts."},
-        "caller": {"$ref": "#/$defs/notes_caller", "description": "The spawning agent's token, when an agent (the orchestrator included) asks: [orchestrator] max_spawns_per_day and max_concurrent_agents then apply, and a spawn over either is a VALIDATION_ERROR naming it. No token: the user, uncapped."}
+        "orch_id": {"type": ["string", "null"], "description": "Feature hierarchy (proposal 0015), with kind 'orchestrator': the project or part orchestrator whose session to start (in its folder, under __orch__:<id>), new (a default first prompt without instruction), resuming its last conversation (resume_mode last: its restorable entry's, else the provider's last in its folder) or a picked one. The user or main's token only; refused with [hierarchy] off, for an unknown or retired id, a subagent part, or one that runs. Omitted, null or 'main': main's session."},
+        "caller": {"$ref": "#/$defs/notes_caller", "description": "The spawning agent's token, when an agent (the orchestrator included) asks: [orchestrator] max_spawns_per_day and max_concurrent_agents then apply to an agent's spawn (never to an orchestrator's session: kind 'orchestrator'), and a spawn over either is a VALIDATION_ERROR naming it. No token: the user, uncapped."}
       }
     },
     "spawn_agent.result": {

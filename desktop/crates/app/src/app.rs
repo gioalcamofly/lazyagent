@@ -475,7 +475,7 @@ impl State {
                 d.agent_id = Some(agent);
             }
             // A new conversation would delete the worktree's ended notes.
-            Kind::Spawn if self.notes_supported() => {
+            Kind::Spawn if self.notes_supported() && !target.starts_with("orch:") => {
                 if let Some(e) = self.earlier.get_mut(&target) {
                     (e.stale, e.error) = (true, None);
                 }
@@ -490,7 +490,12 @@ impl State {
     pub fn spawned(&mut self, target: &str, v: &serde_json::Value) {
         if let Ok(r) = serde_json::from_value::<SpawnResult>(v.clone()) {
             let path = if target.is_empty() { ORCHESTRATOR_KEY.to_string() } else { target.to_string() };
-            self.tabs.insert(path.clone(), r.agent_id.clone());
+            // A project's or a part's page shows its session's tabs.
+            let tabs = match path.strip_prefix("orch:") {
+                Some(id) => store::orch_session_key(id),
+                None => path.clone(),
+            };
+            self.tabs.insert(tabs, r.agent_id.clone());
             self.selected = Some(path);
             self.focus_request = Some(Focus::Agent);
             self.focus_session = r.session_id;
@@ -2113,15 +2118,29 @@ impl App {
         match session {
             Some(session) => self.terminal(&mut area, &session, PaneKind::Agent, Focus::Agent, ctx),
             None => {
+                let id = key.strip_prefix("__orch__:").unwrap_or(key).to_string();
+                let startable = self.state.orch_startable(&id);
+                let mut start = false;
                 area.vertical_centered(|ui| {
                     ui.add_space(body.height() / 2.0 - 40.0);
                     ui.label(RichText::new("Its session is not running").color(t.muted));
-                    ui.label(
-                        RichText::new("It comes back with “Restore agents” after an engine restart.")
-                            .small()
-                            .color(t.muted),
-                    );
+                    if startable {
+                        ui.add_space(6.0);
+                        start = ui
+                            .button("Start a session…")
+                            .on_hover_text("New, resume the last, or pick one (s)")
+                            .clicked();
+                        ui.label(
+                            RichText::new("Or bring back the one an engine restart ended with “Restore agents”.")
+                                .small()
+                                .color(t.muted),
+                        );
+                    }
                 });
+                if start {
+                    self.state.selected = Some(crate::sidebar_cards::orch_key(&id));
+                    self.state.open_dialog(crate::dialogs::Kind::Spawn);
+                }
                 if self.state.focus_request == Some(Focus::Agent) {
                     self.state.focus_request = None;
                 }
