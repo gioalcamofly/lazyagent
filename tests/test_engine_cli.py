@@ -782,3 +782,22 @@ def test_restart_refuses_an_engine_inside_a_tui(world):
         assert "inside a lazyagent TUI" in done["error"]
         assert world.engine_pids() == []
         assert t.quit() == 0
+
+
+def test_the_restore_list_names_a_projects_orchestrator():
+    """`lazyagent engine restore` tells a project's (or a part's)
+    orchestrator from main's by its id; main's line is as it was."""
+    from lazyagent.engine.cli import _restorable_line
+
+    def entry(**more):
+        return {"id": "e1", "agent_id": "", "kind": "orchestrator",
+                "worktree_path": "__orchestrator__", "provider": "claude", **more}
+
+    assert _restorable_line(entry()) == \
+        "  e1  (orchestrator)  orchestrator  claude, resumes last"
+    assert _restorable_line(entry(worktree_path="__orch__:mcp", orch_id="mcp",
+                                  conversation_id="c1")) == \
+        "  e1  (orchestrator mcp)  orchestrator mcp  claude, resumes conversation"
+    worker = entry(kind="agent", agent_id="a1", worktree_path="/r/repo-mcp-worker",
+                   orch_id="mcp", role="project_worker")
+    assert _restorable_line(worker) == "  e1  a1  /r/repo-mcp-worker  claude, resumes last"

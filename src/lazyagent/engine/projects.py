@@ -511,6 +511,18 @@ def first_instruction(record: Orchestrator) -> str:
     )
 
 
+def restart_instruction(record: Orchestrator) -> str:
+    """The first prompt of a project's (or part's) new session, started by
+    the user when its last one is not running (spawn_agent ``orch_id``)."""
+    files = "MANDATE.md, PLAN.md and NOTES.md"
+    return (
+        f"You are the orchestrator of \"{record.title}\", in a new session (the last "
+        f"one ended). Read {files} to pick up where it stood, then wait for "
+        + ("your project orchestrator's" if record.level == "part" else "the user's or main's")
+        + " next request."
+    )
+
+
 # --- orchestrator_create ---
 
 

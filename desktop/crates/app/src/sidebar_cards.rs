@@ -449,6 +449,22 @@ impl State {
     }
 
     /// The orchestrator node of `id` in the last `orchestrator_list`.
+    /// A project's or a part's title, else its id.
+    pub fn orch_title(&self, id: &str) -> String {
+        self.orch_node(id).map_or_else(|| id.to_string(), |n| n.title.clone())
+    }
+
+    /// Whether the user can start this project's or part's session: active,
+    /// a session of its own (not a subagent part), and none running.
+    pub fn orch_startable(&self, id: &str) -> bool {
+        self.orch_node(id).is_some_and(|n| {
+            n.level != "main"
+                && n.state == "active"
+                && n.mode.as_deref() != Some("subagent")
+                && self.store.agents(&store::orch_session_key(id)).is_empty()
+        })
+    }
+
     pub fn orch_node(&self, id: &str) -> Option<&OrchestratorNode> {
         fn find<'a>(n: &'a OrchestratorNode, id: &str) -> Option<&'a OrchestratorNode> {
             if n.id == id {
@@ -490,6 +506,8 @@ enum Act {
     NewPart(String),
     NewProject,
     Spawn(String),
+    /// Start a project's or a part's session (its id): the spawn dialog.
+    Start(String),
     /// A worktree or a part dropped on an orchestrator's card or part row:
     /// the move dialog with that target chosen.
     Drop(crate::move_dialog::DragItem, String),
@@ -538,6 +556,11 @@ pub fn draw(ui: &mut Ui, s: &mut State) {
             Act::NewProject => s.open_new_orch(None),
             Act::Spawn(path) => {
                 s.selected = Some(path);
+                s.open_dialog(crate::dialogs::Kind::Spawn);
+            }
+            Act::Start(id) => {
+                s.leave_home();
+                s.selected = Some(orch_key(&id));
                 s.open_dialog(crate::dialogs::Kind::Spawn);
             }
             Act::Drop(item, to) => {
@@ -608,7 +631,7 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
                         wt_row(ui, s, t, w, 0.0, selected, acts);
                     }
                     for p in &card.parts {
-                        part_row(ui, t, p, selected, acts);
+                        part_row(ui, t, p, s.orch_startable(&p.id), selected, acts);
                         for w in &p.worktrees {
                             wt_row(ui, s, t, w, 12.0, selected, acts);
                         }
@@ -700,8 +723,11 @@ fn header(
                 if f.on_hover_text(format!("{} (← →)", if card.folded { "Unfold" } else { "Fold" })).clicked() {
                     fold_clicked = true;
                 }
+                let startable = card.level != "main" && s.orch_startable(&card.id);
                 if show_actions {
-                    actions(ui, card, acts);
+                    actions(ui, card, startable, acts);
+                } else if startable {
+                    icon(ui, "◌", t.muted, "its session is not running");
                 }
                 counts(ui, t, card.counts);
                 if card.level == "main" && card.counts == Counts::default() && s.store.orchestrator.is_empty() {
@@ -730,10 +756,18 @@ fn header(
 
 /// A card's actions, on hover or when the selection is inside it: in its
 /// header's line, right to left before the counts (its ▾ folds).
-fn actions(ui: &mut Ui, card: &Card, acts: &mut Vec<Act>) {
+fn actions(ui: &mut Ui, card: &Card, startable: bool, acts: &mut Vec<Act>) {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(5.0, 0.0);
         ui.spacing_mut().item_spacing.x = 4.0;
+        if startable
+            && ui
+                .small_button("Start")
+                .on_hover_text("Its session is not running: start one (new, resume the last, or pick)")
+                .clicked()
+        {
+            acts.push(Act::Start(card.id.clone()));
+        }
         if card.level == "project"
             && ui.small_button("New part").on_hover_text("A part orchestrator in this project (⇧N)").clicked()
         {
@@ -745,13 +779,18 @@ fn actions(ui: &mut Ui, card: &Card, acts: &mut Vec<Act>) {
     });
 }
 
-fn part_row(ui: &mut Ui, t: &Theme, p: &PartBlock, selected: Option<&str>, acts: &mut Vec<Act>) {
+fn part_row(ui: &mut Ui, t: &Theme, p: &PartBlock, startable: bool, selected: Option<&str>, acts: &mut Vec<Act>) {
     let key = orch_key(&p.id);
     let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 6.0, Sense::click_and_drag(), |ui| {
         ui.horizontal(|ui| {
             icon(ui, "▪", t.muted, "part");
             ui.label(RichText::new(&p.title).color(t.text));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| counts(ui, t, p.counts));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                counts(ui, t, p.counts);
+                if startable {
+                    icon(ui, "◌", t.muted, "its session is not running");
+                }
+            });
         });
     });
     resp.dnd_set_drag_payload(DragItem::Part(p.id.clone()));
@@ -763,6 +802,10 @@ fn part_row(ui: &mut Ui, t: &Theme, p: &PartBlock, selected: Option<&str>, acts:
         acts.push(Act::Select(key));
     }
     resp.context_menu(|ui| {
+        if startable && ui.button("Start a session…").clicked() {
+            acts.push(Act::Start(p.id.clone()));
+            ui.close();
+        }
         if ui.button("Move to…  (m)").clicked() {
             acts.push(Act::Move(orch_key(&p.id)));
             ui.close();

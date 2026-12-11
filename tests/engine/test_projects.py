@@ -485,3 +485,152 @@ def test_hello_offers_create_only_while_on():
         caps = server.hello_result()["capabilities"]
         assert ("orchestrator_create" in caps) is enabled
         assert "orchestrator_list" in caps
+
+
+# --- A session that is not running: the user starts it (spawn_agent orch_id) ---
+
+
+@pytest.mark.asyncio
+async def test_an_engine_start_leaves_project_sessions_to_the_user(tmp_path):
+    """A cold engine start brings back no project orchestrator by itself:
+    it stays restorable, as any agent. The user starts it (resume_mode
+    last) from its card: its conversation comes back in its folder, and
+    the entry is no longer offered."""
+    repo = tmp_path / "repo"
+    integration = tmp_path / f"repo-{BILLING}"
+    for d in (repo, integration):
+        d.mkdir()
+    provider = _claude_like(tmp_path)
+    manifest = tmp_path / "state" / "m.manifest.json"
+    engines: list[Engine] = []
+
+    def start(worktrees):
+        engine = make_engine(list(worktrees), repo_root=str(repo), provider=provider,
+                             config=_config())
+        engine.open_manifest(manifest)
+        engines.append(engine)
+        return engine
+
+    try:
+        first = start([worktree(str(repo))])
+        created = await EngineMethods(first).orchestrator_create(_real(project_worker=False))
+        session = first.get_session(BILLING_KEY, "")
+        await _until(lambda: "your turn>" in session.screen_text())
+        worktrees = list(first.world.worktrees)
+        await first.stop()
+
+        second = start(worktrees)
+        await second.start(ipc=False)
+        assert not second.has_agent(BILLING_KEY), "not brought back by the engine"
+        offered = [e for e in second.list_restorable() if e.worktree_path == BILLING_KEY]
+        assert len(offered) == 1 and offered[0].orch_id == "billing"
+
+        out = await EngineMethods(second).spawn_agent(
+            {"kind": "orchestrator", "orch_id": "billing", "resume_mode": "last"})
+        assert out["worktree_path"] == BILLING_KEY
+        session = second.get_session(BILLING_KEY, "")
+        assert f"cd {created['folder']}" in session.command
+        # Its recorded conversation (else the provider's last, in its folder).
+        assert (offered[0].conversation_id or "--continue") in session.command
+        assert [e for e in second.list_restorable() if e.worktree_path == BILLING_KEY] == []
+        assert not second.has_agent(ORCHESTRATOR_KEY), "main untouched"
+    finally:
+        for engine in engines:
+            await engine.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_new_session_for_a_project_gets_a_first_prompt(pty):
+    engine = _engine()
+    methods = EngineMethods(engine)
+    await methods.orchestrator_create(_real(project_worker=False))
+    engine.stop_agent(BILLING_KEY, "")
+    out = await methods.spawn_agent({"kind": "orchestrator", "orch_id": "billing"})
+    assert out["worktree_path"] == BILLING_KEY
+    command = engine.get_session(BILLING_KEY, "").command
+    assert "in a new session" in command and "MANDATE.md, PLAN.md and NOTES.md" in command
+    assert engine.get_agent(BILLING_KEY, "").label == "Orchestrator billing"
+    # Running: a second start is refused.
+    with pytest.raises(ValueError, match="already running"):
+        await methods.spawn_agent({"kind": "orchestrator", "orch_id": "billing"})
+    # orch_id main (or none): main's session, as before.
+    out = await methods.spawn_agent({"kind": "orchestrator", "orch_id": "main"})
+    assert out["worktree_path"] == ORCHESTRATOR_KEY
+
+
+@pytest.mark.asyncio
+async def test_who_may_start_a_projects_session(pty):
+    engine = _engine()
+    methods = EngineMethods(engine)
+    await methods.orchestrator_create(_real())
+    engine.stop_agent(BILLING_KEY, "")
+    worker = engine.agent_ids(INTEGRATION)[0]
+    engine._tokens["tok-worker"] = (INTEGRATION, worker)
+    with pytest.raises(ValueError, match="Only the user or the main orchestrator"):
+        await methods.spawn_agent({"kind": "orchestrator", "orch_id": "billing",
+                                   "caller": "tok-worker"})
+    with pytest.raises(ValueError, match="goes with kind 'orchestrator'"):
+        await methods.spawn_agent({"worktree_path": FEAT, "orch_id": "billing"})
+    with pytest.raises(ValueError, match="No active project orchestrator 'nope'"):
+        await methods.spawn_agent({"kind": "orchestrator", "orch_id": "nope"})
+    engine.hierarchy.update("billing", state="retired")
+    with pytest.raises(ValueError, match="No active project orchestrator 'billing'"):
+        await methods.spawn_agent({"kind": "orchestrator", "orch_id": "billing"})
+    assert not engine.has_agent(BILLING_KEY)
+    # Main may, and the caps take nothing for an orchestrator's session.
+    engine.hierarchy.update("billing", state="active")
+    engine._tokens["tok-main"] = (ORCHESTRATOR_KEY, "")
+    spawns = list(engine.spawn_caps._spawns)
+    await methods.spawn_agent({"kind": "orchestrator", "orch_id": "billing", "caller": "tok-main"})
+    assert engine.has_agent(BILLING_KEY)
+    assert engine.spawn_caps._spawns == spawns
+
+
+@pytest.mark.asyncio
+async def test_off_no_orch_id():
+    engine = make_engine([worktree(REPO, "main")])
+    with pytest.raises(ValueError, match="enabled"):
+        await EngineMethods(engine).spawn_agent({"kind": "orchestrator", "orch_id": "billing"})
+
+
+# --- The spawn caps: orchestrator sessions never count ---
+
+
+def _seven_workers() -> Engine:
+    paths = [f"{REPO}-w{i}" for i in range(7)]
+    return make_engine([worktree(REPO, "main"), *(worktree(p, f"w{i}", is_main=False)
+                                                   for i, p in enumerate(paths))],
+                       config=_config(max_projects=6))
+
+
+@pytest.mark.asyncio
+async def test_a_project_created_while_seven_workers_run_still_starts_its_worker(pty):
+    """[orchestrator] max_concurrent_agents = 8 (the default): main and the
+    projects' sessions are not among the agents it counts, so with 7
+    workers running a new project's worker is the 8th, and starts."""
+    from lazyagent.engine.methods import running_agents
+
+    engine = _seven_workers()
+    engine.hierarchy.max_projects = 6
+    methods = EngineMethods(engine)
+    await methods.spawn_agent({"kind": "orchestrator"})  # main
+    for i in range(7):
+        await engine.spawn_agent(f"{REPO}-w{i}", "work")
+    # Three project sessions already run, without workers.
+    for pid in ("clio", "changelog", "mcp"):
+        await methods.orchestrator_create({"title": pid, "id": pid, "project_worker": False})
+    assert len(engine.orchestrator_sessions()) == 3 and engine.has_agent(ORCHESTRATOR_KEY)
+    assert running_agents(engine) == 7
+    engine._tokens["tok-main"] = (ORCHESTRATOR_KEY, "")
+    result = await methods.orchestrator_create({"title": "Misc", "id": "misc",
+                                                "caller": "tok-main"})
+    assert "worker_error" not in result
+    assert result["worker"]["worktree_path"] == f"{REPO}-misc-worker"
+    assert running_agents(engine) == 8
+    # The workers do count: the next one is refused, naming the 8.
+    result = await methods.orchestrator_create({"title": "More", "id": "more",
+                                                "caller": "tok-main"})
+    assert result["worker"] is None
+    assert "spawn refused: 8 agents are running" in result["worker_error"]
+    # A project's session itself is never refused by the cap.
+    assert engine.has_agent("__orch__:more")

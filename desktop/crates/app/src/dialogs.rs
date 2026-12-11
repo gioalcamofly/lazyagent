@@ -227,7 +227,10 @@ pub fn show(ctx: &egui::Context, state: &mut State) {
         ui.set_width(if help { 640.0 } else { 460.0 });
         let typing = ui.ctx().text_edit_focused();
         let title = match d.kind {
-            Kind::Spawn => format!("Spawn an agent in {}", state.place_name(&d.target)),
+            Kind::Spawn => match d.target.strip_prefix("orch:") {
+                Some(id) => format!("Start the session of {}", state.orch_title(id)),
+                None => format!("Spawn an agent in {}", state.place_name(&d.target)),
+            },
             Kind::Create => "New worktree".into(),
             Kind::Remove => format!("Remove {}", store::basename(&d.target)),
             Kind::Stop => "Stop the agent".into(),
@@ -252,14 +255,18 @@ pub fn show(ctx: &egui::Context, state: &mut State) {
                     submit = Some(Submit::Spawn);
                 }
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label("Label");
-                    let label = ui.add(TextEdit::singleline(&mut d.label).hint_text("Agent N").desired_width(200.0));
-                    // Enter in a one-line field submits, as on the web.
-                    if label.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        submit = Some(Submit::Spawn);
-                    }
-                });
+                // A project's or a part's orchestrator keeps its own label.
+                if !d.target.starts_with("orch:") {
+                    ui.horizontal(|ui| {
+                        ui.label("Label");
+                        let label =
+                            ui.add(TextEdit::singleline(&mut d.label).hint_text("Agent N").desired_width(200.0));
+                        // Enter in a one-line field submits, as on the web.
+                        if label.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            submit = Some(Submit::Spawn);
+                        }
+                    });
+                }
                 ui.checkbox(&mut d.skip, "Skip permissions (d)");
                 ui.horizontal(|ui| {
                     ui.label("Session");
@@ -555,6 +562,11 @@ fn run(state: &mut State, submit: Submit, id: u64) {
             });
             if d.target == ORCHESTRATOR_KEY {
                 params["kind"] = json!("orchestrator");
+            } else if let Some(orch) = d.target.strip_prefix("orch:") {
+                // A project's or a part's session, in its folder (0015).
+                params["kind"] = json!("orchestrator");
+                params["orch_id"] = json!(orch);
+                params["label"] = json!(null);
             } else {
                 params["worktree_path"] = json!(d.target);
             }

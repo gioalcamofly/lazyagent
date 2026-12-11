@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- With `[hierarchy] enabled`, a project's or a part's orchestrator whose
+  session is not running (after an engine restart, or an exit) can be
+  started like any agent: the desktop offers Start on its card (a part:
+  in its row's menu) and "Start a session…" on its page, which open the
+  spawn dialog with New, Resume (pick) and Resume the last. The engine's
+  `spawn_agent` takes `orch_id` with `kind: "orchestrator"` (the user or
+  main only) and starts the session in the project's folder under
+  `__orch__:<id>`; resuming the last takes its restorable entry's
+  conversation, and a new session gets a first prompt that points it to
+  its MANDATE.md, PLAN.md and NOTES.md. The engine still brings none back
+  by itself: they stay in the restorable list, as before
 - Desktop, with `[hierarchy] enabled`: a project's or a part's card opens
   its orchestrator's terminal (Talk, Enter, a click on its header) under a
   header line with what it is and its counts; a part run as a subagent
@@ -226,6 +237,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- An orchestrator's own session (main's, a project's or a part's) never
+  takes a spawn from `[orchestrator] max_concurrent_agents` or
+  `max_spawns_per_day`, also when main starts one; only agents in
+  worktrees count (a project's worker does)
+- `lazyagent engine restore` names a project's or a part's orchestrator
+  (`(orchestrator mcp)`) instead of listing it as main's
 - Desktop: hovering a project's card no longer pushes its rows down (its
   actions sit in the header's line), so a drag starts on the row aimed at
 - A TUI on a separate engine no longer asks for `orchestrator_list` on

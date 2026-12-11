@@ -337,11 +337,15 @@ def _duration(seconds: int) -> str:
 
 
 def _restorable_line(agent: dict[str, Any]) -> str:
-    where = (
-        "orchestrator" if agent["kind"] == "orchestrator" else agent["worktree_path"]
-    )
+    orch_id = agent.get("orch_id")
+    if agent["kind"] == "orchestrator":
+        # A project's or part's (proposal 0015) by its id; main's as before.
+        where = f"orchestrator {orch_id}" if orch_id else "orchestrator"
+        name = agent["agent_id"] or f"({where})"
+    else:
+        where = agent["worktree_path"]
+        name = agent["agent_id"] or "(orchestrator)"
     resume = "conversation" if agent.get("conversation_id") else "last"
-    name = agent["agent_id"] or "(orchestrator)"
     return f"  {agent['id']}  {name}  {where}  {agent['provider']}, resumes {resume}"
 
 
