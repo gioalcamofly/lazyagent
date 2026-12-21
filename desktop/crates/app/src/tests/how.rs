@@ -101,7 +101,7 @@ fn without_the_rules_feature_the_page_draws_the_built_in_copy() {
         "Engine",
         "Orchestrator",
         "To sit down with  ·  3",
-        "Parked  ·  1",
+        "Parked  ·  2",
         "stalled",
         "Merge",
         "merge: approved, CI green",
@@ -225,9 +225,9 @@ fn w_on_a_merge_line_shows_the_rule_the_facts_and_the_rules_above_that_failed() 
     // And how the line got there: the locked queue rule, its own rules above.
     h.get_by_label("queue");
     h.get_by_label("built-in, locked");
-    h.get_by_label_contains("Rules above queue that did not match · 5").click();
+    h.get_by_label_contains("Rules above queue that did not match · 2").click();
     h.run_steps(2);
-    h.get_by_label("The PR's state is merged");
+    assert!(h.query_all_by_label("Your gesture is park").count() >= 1);
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert!(h.state().state.why.is_none(), "back to Home");

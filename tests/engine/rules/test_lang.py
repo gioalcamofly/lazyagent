@@ -266,8 +266,9 @@ def test_the_builtin_catalog_has_the_old_numbers_and_the_kinds():
     catalog = builtin()
     assert sorted({r.num for r in catalog.rules}) == list(range(1, 17))
     assert [r.id for r in catalog.rules if r.locked] == [
+        "park", "closed.parked", "queue", "closed.held", "closed.working",
         "closed.merged", "closed.pr_closed", "closed.already_merged", "closed.by_you",
-        "park", "queue", "claim", "hold", "held", "delegated"]
+        "claim", "hold", "held", "delegated"]
     assert len(catalog.kinds) == 19
     assert catalog.rules[-1].id == "no_agent"
     for rule in catalog.rules:

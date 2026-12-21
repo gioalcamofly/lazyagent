@@ -366,7 +366,7 @@ def rule_zone(rule: dict[str, Any]) -> str:
     then = rule["then"]
     if then.get("ball") == "done":
         return "done"
-    if rule["id"] == "park":
+    if rule["id"] in ("park", "closed.parked"):
         return "parked"
     if "level_expr" in then:
         return "inbox"
@@ -396,7 +396,7 @@ def state_text(rule: dict[str, Any]) -> str:
 # The rules where the orchestrator has the item (a pass, its hold, a routed
 # brief or question): the row's ball is "agent" (it is not yours), the
 # screen and this page say "orchestrator" (status.holder_of).
-ORCHESTRATOR_RULES = frozenset({"claim", "hold", "held"})
+ORCHESTRATOR_RULES = frozenset({"claim", "hold", "held", "closed.held"})
 
 
 def ball_text(rule: dict[str, Any]) -> str:

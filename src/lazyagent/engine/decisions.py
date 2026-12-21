@@ -26,7 +26,9 @@ At most ``[inbox] max_briefs_per_agent`` (2) open briefs per agent: a third
 is refused with a message (a ``replaces`` brief takes its place instead).
 Lifecycle: ``open`` → ``answered`` → ``resolved`` (I5); ``withdrawn`` by the
 agent; ``superseded`` by a brief that ``replaces`` it; ``expired`` when its
-work item closes. Every brief carries ``holder`` and ``replaces``. Briefs are
+work item closes: the user closed it, its worktree went, or its PR ended and
+nobody is left to get the answer (:meth:`Decisions.reachable`; an open brief
+of a live agent keeps a merged row in the inbox). Every brief carries ``holder`` and ``replaces``. Briefs are
 kept in the status overlay (overlay.py), closed ones for 30 days.
 
 The orchestrator as first responder (engine/orchestrator.py, I4b) may hold a
@@ -57,6 +59,10 @@ if TYPE_CHECKING:
     from lazyagent.engine.engine import Engine
 
 log = logging.getLogger(__name__)
+
+# Open briefs an engine that hid them left on a closed row: older ones expire
+# at the first pass.
+HIDDEN_FOR = 86400.0
 
 DECISION_CREATED = "decision.created"
 DECISION_RESOLVED = "decision.resolved"
@@ -635,10 +641,48 @@ class Decisions:
 
     # --- The engine's ---
 
-    def expire_item(self, key: str, how: str) -> None:
-        """The work item closed: its open briefs expire."""
-        now = self._engine.status.clock()
+    def reachable(self, record: dict[str, Any]) -> bool:
+        """Its agent runs, or can be restored: an answer gets to it."""
+        engine = self._engine
+        path, agent = record["worktree_path"], record["agent"]
+        if agent in engine.agent_ids(path):
+            return True
+        entries = engine._offerable() if engine.manifest is not None else ()
+        return any((e.worktree_path, e.agent_id) == (path, agent) for e in entries)
+
+    def asks(self, record: dict[str, Any]) -> bool:
+        """A live ask, even on a closed row: not the engine's own brief
+        about the dead PR, nor one with nobody to answer to."""
+        return record.get("source") != "auto_delegate" and self.reachable(record)
+
+    def asks_on_closed(self, key: str, after: float) -> bool:
+        """The orchestrator holds a live ask on the closed row ``key``, made
+        after ``after``."""
+        return any(
+            r["key"] == key and r["state"] == "open" and r.get("holder") == "orchestrator"
+            and r["created_at"] > after and self.asks(r)
+            for r in self.store.values()
+        )
+
+    def drop_old_hidden(self, now: float) -> None:
+        """The first pass: briefs left open on rows already closed, out of
+        sight for over a day, expire instead of all coming back at once."""
+        closed = self._engine.overlay.closed
         for record in list(self.store.values()):
+            if record["state"] == "open" and record["key"] in closed \
+                    and now - record["created_at"] > HIDDEN_FOR \
+                    and not self._engine.actionables.is_parked(f"Decision:{record['id']}"):
+                how = str(closed[record["key"]].get("how") or "closed").replace("_", " ")
+                self.close(record, "expired", now, "engine", f"expired: {how}")
+
+    def expire_item(self, key: str, how: str) -> None:
+        """The work item closed: its open briefs expire. When its PR ended
+        (not the user, nor its worktree), one the user parked waits on."""
+        now = self._engine.status.clock()
+        parked = self._engine.actionables.is_parked
+        for record in list(self.store.values()):
+            if how in ("merged", "closed") and parked(f"Decision:{record['id']}"):
+                continue
             if record["key"] == key and record["state"] == "open":
                 self.close(record, "expired", now, "engine", f"expired: {how.replace('_', ' ')}")
 
@@ -713,6 +757,7 @@ class Decisions:
                 level=level_of(record),
                 blocks_agent=record["blocking"],
                 decision_id=record["id"],
+                asks=self.asks(record),
             )
 
     def _briefed(self, found: dict[str, Item]) -> None:

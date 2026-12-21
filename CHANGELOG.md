@@ -249,6 +249,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- A merged or closed PR no longer hides a live question. An open brief, an
+  approval, a question (a dialog, or the one a finished turn ends with), a
+  `needs_user` said after the PR ended, a failure or a hang, an exit in the
+  middle of a turn and an item an orchestrator returned put the row back in the
+  inbox; answering takes it back to done. A finished turn, and the dead PR's red
+  CI, reviews and conflicts, do not. While an agent works on such a row it reads
+  "working · merged" with the ball at the agent, not done. A row you closed opens
+  only for something asked after that. Open briefs no longer expire when the PR
+  merges while their agent can still get the answer; hidden ones over a day old
+  expire at the first start instead of coming back
 - With `[hierarchy] enabled`, a work item no longer goes to main when its
   worktree switches to a new branch: a branch in a project's worker worktree
   stays the project's, and in any other worktree a new branch keeps the

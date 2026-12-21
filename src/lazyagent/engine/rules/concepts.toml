@@ -197,7 +197,7 @@ text = "Nobody runs and nothing moves."
 [[ball]]
 id = "done"
 colour = "grey"
-text = "Merged, closed, or already in the base branch."
+text = "Merged, closed, or already in the base branch, and no agent works or asks anything there."
 
 # --- The parts of a line (the annotated example) ---------------------------
 

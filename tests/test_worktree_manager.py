@@ -581,7 +581,7 @@ class TestGetPrInfo:
 
         mock_run.assert_called_once_with(
             ["gh", "pr", "view", "--json", "number,title,state,statusCheckRollup,url,reviewDecision,mergeable,baseRefName,"
-             "headRefOid,reviewRequests,latestReviews,isDraft,labels,author"],
+             "headRefOid,reviewRequests,latestReviews,isDraft,labels,author,closedAt"],
             capture_output=True,
             text=True,
             cwd="/path/to/worktree",

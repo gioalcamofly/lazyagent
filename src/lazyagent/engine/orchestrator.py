@@ -588,6 +588,10 @@ class FirstResponder:
                 key = engine.status.key_of(slot[0])
                 if key is None or self.mandate(key, now) == "none":
                     continue
+                closed_at = engine.actionables.closed.get(key)
+                if closed_at and (engine.status.since(*slot) or 0.0) <= closed_at:
+                    # The user closed the row over this dialog: not a new ask.
+                    continue
                 if chained:
                     first = hierarchy_mod.responders(engine, key)
                     if not first or self.capped(key, now, first[0]):

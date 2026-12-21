@@ -744,6 +744,14 @@ Phases marked **∥** depend on nothing and can start now, in parallel with each
   - **Kept**: the record (`state: "retired"`), its folder, every branch, worktree and worker, the project worker included. Nothing checks that `worker_path` exists. The id is not reused: `orchestrator_create` refuses it and suggests another, since the kept folder's MANDATE.md and notes are not the new project's. Retiring twice is a no-op (`already_retired`).
   - **Event**: one `hierarchy.changed {change: "retired"}` per orchestrator, parts first; the new owner's session gets a line with the items.
 
+- **Asks on a closed row as built (2026-12-21):** the locked `closed.*` rules came before `queue`, so whatever an agent asked after its PR merged was never seen.
+  - **The order.** `queue` now comes above the `closed.*` rules, and the queue itself leaves only asks on a closed row (`engine/actionables.py`, "Closed rows"): a brief, an approval, a question, a failure or a hang, an exit in the middle of a turn, an item an orchestrator handed back with `returned`, and a `needs_user` said after the PR's `closedAt` (the merge answers the ones before it). The dead PR's CI, review and conflicts, a finished turn, a lapsed hold and the engine's own briefs are not asks.
+  - **A running agent** on a merged or closed PR reads "working · merged" (or "PR closed"), ball `agent`, in flight; a question an orchestrator looks at reads "orchestrator · looking". Both are done again after. A task that depends on the merged PR can still start.
+  - **A row the user closed** stays closed, a running agent included, but for an ask made after the close. A dialog that was already open is not routed to an orchestrator again.
+  - **Briefs** outlive the merge while their agent runs or can be restored (or the user parked them), and expire otherwise, as before. A parked row stays in Parked while an ask waits there.
+  - **Auto-holds** take only `done` and `review` items, which a closed row no longer has: nothing is held there.
+  - **First start after the update.** Questions, approvals and failures live in the engine's memory, so none come back; a gone agent's old `needs_user` ends; a brief left open on an already closed row shows if it is under a day old, and expires if older.
+
 ### H7 note: Codex as a project orchestrator (assessment, 2026-12-10)
 
 H7 shipped model choice for Codex (`codex -m <model>`) and Gemini (`gemini -m <alias>`): per-provider tier lists and ceilings, with restore on the same model. It did not ship Codex orchestrators.

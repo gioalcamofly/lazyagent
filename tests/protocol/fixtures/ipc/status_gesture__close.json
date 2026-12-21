@@ -41,20 +41,7 @@
         "last_event_at": 1700000000.0,
         "last_step": null,
         "level": null,
-        "needs_you": {
-          "count": 1,
-          "items": [
-            {
-              "id": "Rule:merge:repo:docs-index",
-              "kind": "rule",
-              "level": "round",
-              "since": 1700000000.0,
-              "state": "merge: approved, CI green",
-              "verb": "Merge"
-            }
-          ],
-          "top": "Rule:merge:repo:docs-index"
-        },
+        "needs_you": null,
         "note": null,
         "pr": {
           "ci": "green",

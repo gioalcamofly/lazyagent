@@ -25,6 +25,14 @@ kept in ``$XDG_STATE_HOME/lazyagent/actionables/<repo hash>.json`` (0600) by
 the engine that owns the repo; agent exits and failed jobs are this engine's
 only, as they were the desktop's.
 
+**Closed rows.** On a row whose PR is merged or closed (or already merged),
+or that the user closed, only what an agent asks stays in the queue
+(:data:`ASK_KINDS`): a brief, an approval, a question, a failure or a hang, an
+exit while it worked, a ``needs_user`` said after the PR ended, and an item the
+orchestrator handed back. The dead PR's red CI, review and conflicts, and a
+plain finished turn, do not. On a row the user closed, only an ask first seen
+after that (:attr:`ActionableQueue.closed`, set by the status projection).
+
 New kinds plug in with :func:`register_kind` and a detector
 (:meth:`ActionableQueue.add_detector`): a function from a :class:`Snapshot`
 to items.
@@ -208,6 +216,12 @@ class Item:
     # The kind's unless the item says (a rule item: its rule's).
     delegable: bool | None = None
     passable: bool | None = None
+    # A live ask on a closed row; None: by its kind (ASK_KINDS).
+    asks: bool | None = None
+
+    @property
+    def is_ask(self) -> bool:
+        return self.kind in ASK_KINDS if self.asks is None else self.asks
 
     @property
     def can_delegate(self) -> bool:
@@ -268,6 +282,14 @@ def sort_key(item: dict[str, Any]) -> tuple:
         kind.rank if kind is not None else 99,
         item["id"],
     )
+
+
+# What an agent asks of the user: these stay open on a closed row. ``Item.asks``
+# decides where the kind alone does not.
+ASK_KINDS = frozenset({"approval", "question", "turn_question", "hanged", "failed",
+                       "decision"})
+# Of those, the ones an agent's status makes.
+AGENT_KINDS = ASK_KINDS - {"decision"}
 
 
 # Items that tell the user something rather than ask a step of them: an
@@ -356,6 +378,8 @@ class Exit:
     exit_code: int | None
     at: float
     work_item: str | None = None
+    # It was in the middle of a turn.
+    working: bool = False
 
 
 @dataclass(frozen=True)
@@ -612,6 +636,7 @@ def exit_items(snap: Snapshot) -> Iterable[Item]:
             worktree_path=e.path,
             agent_id=e.agent_id,
             exit_code=e.exit_code,
+            asks=e.working,
         )
 
 
@@ -796,6 +821,9 @@ class ActionableQueue:
         # projection reads for the first time (StatusProjection.compute).
         self.found_at: dict[str, float] = {}
         self.filters: list[Filter] = []
+        # The closed rows: work item → from when an ask opens it again (0.0:
+        # any live one). Set by the status projection's pass, as rule_items.
+        self.closed: dict[str, float] = {}
         self._path: Path | None = None
         # id → first seen, for the conditions that hold now.
         self._since: dict[str, float] = {}
@@ -913,7 +941,7 @@ class ActionableQueue:
             path, agent_id = data.get("worktree_path", ""), data.get("agent_id", "")
             label = self._labels.get((path, agent_id)) or _default_label(path, agent_id)
             exit_ = Exit(path, agent_id, label, data.get("exit_code"), self.clock(),
-                         self._work_item(path))
+                         self._work_item(path), self._engine.status.mid_turn(path, agent_id))
             self._exits = [*self._exits, exit_][-MAX_EVENTS:]
         else:
             return
@@ -1044,6 +1072,9 @@ class ActionableQueue:
             if item.occurrence in self._dismissed:
                 reasons[item_id] = "dismissed"
                 continue
+            closed_at = self.closed.get(item.work_item or "")
+            if closed_at is not None and not self._asks_after(item, closed_at):
+                continue
             row_park = self._work_item_park(item, now)
             if row_park is not None:
                 reasons[item_id] = "parked"
@@ -1095,6 +1126,30 @@ class ActionableQueue:
         self._visible = visible
         self._save()
         return sorted(visible.values(), key=sort_key)
+
+    def _asks_after(self, item: Item, closed_at: float) -> bool:
+        """The item is an ask, made after its row closed at ``closed_at``
+        (0.0: any time). What an agent's status says dates from that status:
+        a dialog a brief stood for shows as an item only later."""
+        if not item.is_ask or not closed_at:
+            return item.is_ask
+        since = None
+        if item.agent_id is not None and item.kind in AGENT_KINDS:
+            since = self._engine.status.since(item.worktree_path or "", item.agent_id)
+        return (item.since if since is None else min(item.since, since)) > closed_at
+
+    def parked_counts(self) -> dict[str, int]:
+        """work item → how many of its items the row's park hides."""
+        out: dict[str, int] = {}
+        for item_id in self._row_parked:
+            key = self._items[item_id].work_item
+            if key is not None:
+                out[key] = out.get(key, 0) + 1
+        return out
+
+    def is_parked(self, item_id: str) -> bool:
+        """The user parked the item itself."""
+        return item_id in self._parked
 
     def _work_item_park(self, item: Item, now: float) -> dict[str, Any] | None:
         """The park on the item's work item when it hides the item: every

@@ -64,7 +64,9 @@ def run(f: Facts, last_change: float = NOW) -> tuple:
 # --- §3, first match wins ---------------------------------------------------
 
 DERIVATION = {
-    "merged": (facts(agent("running"), pr_info=pr("MERGED")), (1, "done", None, "merged")),
+    "merged": (facts(agent("waiting"), pr_info=pr("MERGED")), (1, "done", None, "merged")),
+    "merged_still_working": (
+        facts(agent("running"), pr_info=pr("MERGED")), (9, "agent", None, "working · merged")),
     "closed": (facts(pr_info=pr("CLOSED")), (1, "done", None, "PR closed")),
     "approval": (
         facts(agent("running", agent_id="a2"), agent("waiting_for_approval", "Bash")),

@@ -88,7 +88,7 @@ Who must move next. Only the ball you sees your inbox.
 | **agent** | cyan | An agent works on it (directly, or delegated). |
 | **others** | purple | A reviewer or a teammate (or your label says so). |
 | **stalled** | yellow | Nobody runs and nothing moves. |
-| **done** | grey | Merged, closed, or already in the base branch. |
+| **done** | grey | Merged, closed, or already in the base branch, and no agent works or asks anything there. |
 
 ## Decisions
 
@@ -179,6 +179,8 @@ Each line's state comes from the first rule that matches, top to bottom. An unkn
 
 | verb | state | when | key |
 |---|---|---|---|
+| orchestrator | orchestrator · looking | (its PR is merged or closed, or already merged or your gesture is close) and who holds a routed item here is orchestrator |  |
+| agent | working · (merged / PR closed / already merged into ‹the branch that already holds the head›) | Its PR is merged or closed, or already merged and there are agents at work and (your gesture is unknown or your gesture is not close) |  |
 | orchestrator | orchestrator · looking | You passed it to the orchestrator |  |
 | orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |  |
 | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |  |
@@ -203,7 +205,8 @@ Each line's state comes from the first rule that matches, top to bottom. An unkn
 
 | verb | state | when | key |
 |---|---|---|---|
-| (the ball below) | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Your gesture is park and not (the top inbox item's level is known and the top inbox item's level is now) |  |
+| (the ball below) | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Your gesture is park and not (the top inbox item's level is known and the top inbox item's level is now) and its PR is not merged or closed, or already merged |  |
+| you | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Its PR is merged or closed, or already merged and your gesture is park and there are open inbox items its park hides and there are no open inbox items on the work item |  |
 
 ### Done
 
@@ -220,44 +223,47 @@ First match wins. *queue off*: rules for an engine without the inbox queue.
 
 | # | rule | ball | state | when |
 |---|---|---|---|---|
-| 1 | `closed.merged` (locked) | done | merged | The PR's state is merged |
-| 2 | `closed.pr_closed` (locked) | done | PR closed | The PR's state is closed |
-| 3 | `closed.already_merged` (locked) | done | already merged into ‹the branch that already holds the head› | The PR's state is open and there is a branch that already holds the head |
-| 4 | `closed.by_you` (locked) | done | dropped by you / closed by you | Your gesture is close |
-| 5 | `park` (locked) | (the ball below) | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Your gesture is park and not (the top inbox item's level is known and the top inbox item's level is now) |
-| 6 | `queue` (locked) | you | ‹the top inbox item's state› | There are open inbox items on the work item |
-| 7 | `claim` (locked) | orchestrator | orchestrator · looking | You passed it to the orchestrator |
-| 8 | `hold` (locked) | orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |
-| 9 | `held` (locked) | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |
-| 10 | `delegated` (locked) | agent | ‹why its letter waits› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |
-| 11 | `approve` *queue off* | you | approve: ‹the agent's detail› | The inbox queue is off and the agents' statuses include waiting for approval |
-| 12 | `answer` *queue off* | you | answer: ‹the agent's detail› | The inbox queue is off and the agents' statuses include waiting for user |
-| 13 | `agent_failed` *queue off* | you | agent failed | The inbox queue is off and the agents' statuses include failed |
-| 14 | `agent_may_hang` *queue off* | you | agent may hang | The inbox queue is off and the agents' statuses include possibly hanged |
-| 15 | `needs_you` *queue off* | you | needs you: ‹the agent's report note› | The inbox queue is off and the agent reported it needs you |
-| 16 | `review_request` *queue off* | you | review requested by ‹the PR's author› | The inbox queue is off and the PR asks you for a review and the PR is not yours |
-| 17 | `merge` | you | merge: approved, CI green | The PR's state is open and the PR's review decision is approved and CI on the PR is green or none and the PR's mergeability is mergeable and (the PR is yours or it is not known whether the PR is yours) |
-| 18 | `changes_requested` *queue off* | you | changes requested | The PR's state is open and the inbox queue is off and the PR's review decision is changes requested |
-| 19 | `conflict_no_agent` *queue off* | you | conflict with base | The PR's state is open and the inbox queue is off and there are no agents at work and the PR's mergeability is conflicting |
-| 20 | `ci_red_no_agent` *queue off* | you | CI red: ‹the first failing check› | The PR's state is open and the inbox queue is off and there are no agents at work and CI on the PR is red and the failing checks that gate the merge is not empty and not (the failing checks that gate the merge are all in the failing checks whose attestation waits for your confirmation) |
-| 21 | `agent_finished` *queue off* | you | review: agent finished | The inbox queue is off and there are agents whose turn is over and there are no agents at work and there is no PR and the agent's reported ball is empty |
-| 22 | `label` | ‹your label's ball› | (the state below) | Your gesture is label |
-| 23 | `agent_running` | agent | fixing CI / starting / working | There are agents at work |
-| 24 | `ci_running` | agent | CI running | The PR's state is open and CI on the PR is running |
-| 25 | `reported_others` | ‹the agent's reported ball› | reported: ‹the agent's reported ball› / ‹the agent's report note› | The agent's reported ball is others |
-| 26 | `reported_ball` | ‹the agent's reported ball› | agent ‹the agent that reported› · (‹what an agent holding the ball folds: conflict, CI red› · )(working / ‹the agent's report note›)( · until ‹when the reported ball lapses, HH:MM›) / reported: ‹the agent's reported ball› / ‹the agent's report note› | The agent's reported ball is not empty |
-| 27 | `tracker_you` *queue off* | you | ‹the task's mapped state› | The task's mapped ball is you and the task's mapped level is known and the inbox queue is off |
-| 28 | `tracker_others` | others | ‹the task's mapped state› | The task's mapped ball is others |
-| 29 | `tracker_ball` | ‹the task's mapped ball› | ‹the task's mapped state› | The task's mapped ball is not you |
-| 30 | `teammate_pr` | stalled / others | review requested · set aside / ‹the PR's author›'s PR( · approved /  · changes requested) | The PR's state is open and the PR is not yours |
-| 31 | `no_reviewer` | you | PR has no reviewer | The PR's state is open and the PR's review decision is review required or none and there are no PR's requested reviewers and there are no PR's reviews |
-| 32 | `review_requested` | others | (PR open / review requested)(, CI green) | The PR's state is open and the PR's review decision is review required or none |
-| 33 | `agent_idle` | agent | waits: approve / waits: answer / waits: agent failed / waits: agent may hang / agent idle | There are agents |
-| 34 | `restorable` | stalled | agent to restore | There are agents to restore |
-| 35 | `no_activity` | stalled | no activity | The time since the last sign of work is over the stalled threshold |
-| 36 | `approved_ready` | stalled | approved, CI green | The inbox queue is on and the PR's state is open and the PR's review decision is approved and CI on the PR is green or none and the PR's mergeability is mergeable |
-| 37 | `approved_not_mergeable` | stalled | approved, not mergeable | The PR's state is open and the PR's review decision is approved |
-| 38 | `no_agent` | stalled | no agent | Always |
+| 1 | `park` (locked) | (the ball below) | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Your gesture is park and not (the top inbox item's level is known and the top inbox item's level is now) and its PR is not merged or closed, or already merged |
+| 2 | `closed.parked` (locked) | you | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Its PR is merged or closed, or already merged and your gesture is park and there are open inbox items its park hides and there are no open inbox items on the work item |
+| 3 | `queue` (locked) | you | ‹the top inbox item's state› | There are open inbox items on the work item |
+| 4 | `closed.held` (locked) | orchestrator | orchestrator · looking | (its PR is merged or closed, or already merged or your gesture is close) and who holds a routed item here is orchestrator |
+| 5 | `closed.working` (locked) | agent | working · (merged / PR closed / already merged into ‹the branch that already holds the head›) | Its PR is merged or closed, or already merged and there are agents at work and (your gesture is unknown or your gesture is not close) |
+| 6 | `closed.merged` (locked) | done | merged | The PR's state is merged |
+| 7 | `closed.pr_closed` (locked) | done | PR closed | The PR's state is closed |
+| 8 | `closed.already_merged` (locked) | done | already merged into ‹the branch that already holds the head› | The PR's state is open and there is a branch that already holds the head |
+| 9 | `closed.by_you` (locked) | done | dropped by you / closed by you | Your gesture is close |
+| 10 | `claim` (locked) | orchestrator | orchestrator · looking | You passed it to the orchestrator |
+| 11 | `hold` (locked) | orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |
+| 12 | `held` (locked) | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |
+| 13 | `delegated` (locked) | agent | ‹why its letter waits› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |
+| 14 | `approve` *queue off* | you | approve: ‹the agent's detail› | The inbox queue is off and the agents' statuses include waiting for approval |
+| 15 | `answer` *queue off* | you | answer: ‹the agent's detail› | The inbox queue is off and the agents' statuses include waiting for user |
+| 16 | `agent_failed` *queue off* | you | agent failed | The inbox queue is off and the agents' statuses include failed |
+| 17 | `agent_may_hang` *queue off* | you | agent may hang | The inbox queue is off and the agents' statuses include possibly hanged |
+| 18 | `needs_you` *queue off* | you | needs you: ‹the agent's report note› | The inbox queue is off and the agent reported it needs you |
+| 19 | `review_request` *queue off* | you | review requested by ‹the PR's author› | The inbox queue is off and the PR asks you for a review and the PR is not yours |
+| 20 | `merge` | you | merge: approved, CI green | The PR's state is open and the PR's review decision is approved and CI on the PR is green or none and the PR's mergeability is mergeable and (the PR is yours or it is not known whether the PR is yours) |
+| 21 | `changes_requested` *queue off* | you | changes requested | The PR's state is open and the inbox queue is off and the PR's review decision is changes requested |
+| 22 | `conflict_no_agent` *queue off* | you | conflict with base | The PR's state is open and the inbox queue is off and there are no agents at work and the PR's mergeability is conflicting |
+| 23 | `ci_red_no_agent` *queue off* | you | CI red: ‹the first failing check› | The PR's state is open and the inbox queue is off and there are no agents at work and CI on the PR is red and the failing checks that gate the merge is not empty and not (the failing checks that gate the merge are all in the failing checks whose attestation waits for your confirmation) |
+| 24 | `agent_finished` *queue off* | you | review: agent finished | The inbox queue is off and there are agents whose turn is over and there are no agents at work and there is no PR and the agent's reported ball is empty |
+| 25 | `label` | ‹your label's ball› | (the state below) | Your gesture is label |
+| 26 | `agent_running` | agent | fixing CI / starting / working | There are agents at work |
+| 27 | `ci_running` | agent | CI running | The PR's state is open and CI on the PR is running |
+| 28 | `reported_others` | ‹the agent's reported ball› | reported: ‹the agent's reported ball› / ‹the agent's report note› | The agent's reported ball is others |
+| 29 | `reported_ball` | ‹the agent's reported ball› | agent ‹the agent that reported› · (‹what an agent holding the ball folds: conflict, CI red› · )(working / ‹the agent's report note›)( · until ‹when the reported ball lapses, HH:MM›) / reported: ‹the agent's reported ball› / ‹the agent's report note› | The agent's reported ball is not empty |
+| 30 | `tracker_you` *queue off* | you | ‹the task's mapped state› | The task's mapped ball is you and the task's mapped level is known and the inbox queue is off |
+| 31 | `tracker_others` | others | ‹the task's mapped state› | The task's mapped ball is others |
+| 32 | `tracker_ball` | ‹the task's mapped ball› | ‹the task's mapped state› | The task's mapped ball is not you |
+| 33 | `teammate_pr` | stalled / others | review requested · set aside / ‹the PR's author›'s PR( · approved /  · changes requested) | The PR's state is open and the PR is not yours |
+| 34 | `no_reviewer` | you | PR has no reviewer | The PR's state is open and the PR's review decision is review required or none and there are no PR's requested reviewers and there are no PR's reviews |
+| 35 | `review_requested` | others | (PR open / review requested)(, CI green) | The PR's state is open and the PR's review decision is review required or none |
+| 36 | `agent_idle` | agent | waits: approve / waits: answer / waits: agent failed / waits: agent may hang / agent idle | There are agents |
+| 37 | `restorable` | stalled | agent to restore | There are agents to restore |
+| 38 | `no_activity` | stalled | no activity | The time since the last sign of work is over the stalled threshold |
+| 39 | `approved_ready` | stalled | approved, CI green | The inbox queue is on and the PR's state is open and the PR's review decision is approved and CI on the PR is green or none and the PR's mergeability is mergeable |
+| 40 | `approved_not_mergeable` | stalled | approved, not mergeable | The PR's state is open and the PR's review decision is approved |
+| 41 | `no_agent` | stalled | no agent | Always |
 
 ## Inbox items
 
@@ -474,6 +480,8 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `ci.first_attestation_pending` | the first check whose attestation waits for your confirmation | text | attestations (ci_attest, [ci] accept_attestation_for) | per pass | free |
 | `queue.enabled` | the inbox queue is on | bool | ActionableQueue | static | free |
 | `items.count` | the open inbox items on the work item | num | ActionableQueue | per pass | free |
+| `items.parked` | the open inbox items its park hides | num | ActionableQueue | per pass | free |
+| `item.closed` | its PR is merged or closed, or already merged | bool | PR poller | ≤ 60 s | free |
 | `items.top.kind` | the top inbox item's kind | text | ActionableQueue | per pass | free |
 | `items.top.level` | the top inbox item's level | enum level (now, round, deep) | ActionableQueue | per pass | free |
 | `items.top.state` | the top inbox item's state | text | ActionableQueue | per pass | free |

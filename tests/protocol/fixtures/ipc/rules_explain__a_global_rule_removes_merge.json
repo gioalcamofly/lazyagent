@@ -9,6 +9,41 @@
     "result": {
       "above": [
         {
+          "failed": "gesture.kind == \"park\"",
+          "id": "park",
+          "origin": "builtin",
+          "said": "Your gesture is park",
+          "value": "false"
+        },
+        {
+          "failed": "item.closed",
+          "id": "closed.parked",
+          "origin": "builtin",
+          "said": "Its PR is merged or closed, or already merged",
+          "value": "false"
+        },
+        {
+          "failed": "items.count > 0",
+          "id": "queue",
+          "origin": "builtin",
+          "said": "There are open inbox items on the work item",
+          "value": "false"
+        },
+        {
+          "failed": "(item.closed or gesture.kind == \"close\")",
+          "id": "closed.held",
+          "origin": "builtin",
+          "said": "(its PR is merged or closed, or already merged or your gesture is close)",
+          "value": "false"
+        },
+        {
+          "failed": "item.closed",
+          "id": "closed.working",
+          "origin": "builtin",
+          "said": "Its PR is merged or closed, or already merged",
+          "value": "false"
+        },
+        {
           "failed": "pr.state == \"merged\"",
           "id": "closed.merged",
           "origin": "builtin",
@@ -34,20 +69,6 @@
           "id": "closed.by_you",
           "origin": "builtin",
           "said": "Your gesture is close",
-          "value": "false"
-        },
-        {
-          "failed": "gesture.kind == \"park\"",
-          "id": "park",
-          "origin": "builtin",
-          "said": "Your gesture is park",
-          "value": "false"
-        },
-        {
-          "failed": "items.count > 0",
-          "id": "queue",
-          "origin": "builtin",
-          "said": "There are open inbox items on the work item",
           "value": "false"
         },
         {

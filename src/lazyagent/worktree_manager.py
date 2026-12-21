@@ -125,6 +125,7 @@ _PR_FIELDS = """
 fragment pr on PullRequest {
   number title state url reviewDecision mergeable isCrossRepository baseRefName
   headRefOid reviewRequests { totalCount } reviews { totalCount } isDraft author { login }
+  closedAt
   commits(last: 1) {
     nodes {
       commit {
@@ -863,6 +864,7 @@ class WorktreeManager:
             after_ready_pushes=tuple(data.get("afterReadyPushes") or ()),
             ready_sha=data.get("readySha") or "",
             base_merges_after_ready=0 if data.get("commitsAfterReady") is not None else None,
+            closed_at=data.get("closedAt") or "",
         )
 
     @staticmethod
@@ -904,6 +906,7 @@ class WorktreeManager:
             "reviewRequests": node.get("reviewRequests"),
             "reviews": node.get("reviews"),
             "isDraft": node.get("isDraft"),
+            "closedAt": node.get("closedAt"),
             "labels": node.get("labels"),
             "author": author,
             # Only the batched query has them (gh pr view's --json has no
@@ -1170,7 +1173,7 @@ class WorktreeManager:
                     "gh", "pr", "view",
                     "--json",
                     "number,title,state,statusCheckRollup,url,reviewDecision,mergeable,baseRefName,"
-                    "headRefOid,reviewRequests,latestReviews,isDraft,labels,author",
+                    "headRefOid,reviewRequests,latestReviews,isDraft,labels,author,closedAt",
                 ],
                 capture_output=True,
                 text=True,

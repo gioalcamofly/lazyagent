@@ -195,11 +195,20 @@ class Facts:
     # The user's approval of the PR's head (engine/owner_approvals.py,
     # ApprovalFact), if one stands.
     owner_approval: Any = None
+    # Its open inbox items the row's park hides.
+    parked_items: int = 0
 
     @property
     def commit_time(self) -> float | None:
         """The last commit's time (:attr:`commit`)."""
         return self.commit.at if self.commit is not None else None
+
+
+def pr_closed(facts: Facts) -> bool:
+    """The row's PR is merged or closed, or its head is already merged."""
+    pr = facts.pr
+    return pr is not None and (
+        pr.state in ("MERGED", "CLOSED") or (pr.state == "OPEN" and bool(facts.merged_into)))
 
 
 def evolve(facts: Facts, **changes: Any) -> Facts:
@@ -1020,6 +1029,10 @@ class StatusProjection:
             self.saw_status(path, agent_id, state.status.value)
         return self._turns.get((path, agent_id), [0])[0]
 
+    def mid_turn(self, path: str, agent_id: str) -> bool:
+        """The agent was working when last seen (an exit asks it)."""
+        return self._turns.get((path, agent_id), [0, False])[1]
+
     def input_sent(self, path: str, agent_id: str) -> None:
         """An agent got input: its report's ``needs_user`` / ball are
         answered, and so is a gone agent's hand-off in the same worktree."""
@@ -1351,6 +1364,11 @@ class StatusProjection:
             if f.activity_at is not None and f.pr is not None
             and not getattr(self._seen.get(f.key), "pr", False)
         }
+        self._engine.actionables.closed = closed = {
+            f.key: after for f in base if (after := self._closed_after(f)) is not None
+        }
+        if not self._primed:
+            self._engine.decisions.drop_old_hidden(now)
         queue: dict[str, list[dict[str, Any]]] = {}
         visible_items = self._engine.actionables.flush(now)
         claims.auto_hold(visible_items, now)
@@ -1359,6 +1377,9 @@ class StatusProjection:
             if item["work_item"] is not None:
                 queue.setdefault(item["work_item"], []).append(item)
         held = self._engine.first_responder.held_keys()
+        held -= {k for k in held if k in closed
+                 and not self._engine.decisions.asks_on_closed(k, closed[k])}
+        parked = self._engine.actionables.parked_counts()
         for i, facts in enumerate(base):
             key = facts.key
             items = lead_first(
@@ -1366,6 +1387,9 @@ class StatusProjection:
             claim, hold, delegation = claims.get(key), claims.get_hold(key), delegations.get(key)
             holder = "orchestrator" if key in held else None
             ctx = contexts[i] if contexts else None
+            if key in parked:
+                facts = evolve(facts, parked_items=parked[key])
+                ctx = None
             if items or ctx is None or holder is not None or not (
                 claim is None and hold is None and delegation is None
             ):
@@ -1447,6 +1471,24 @@ class StatusProjection:
         self._facts_by_key = facts_by_key
         self._engine.autodelegate.check(rows, visible_items, now)
         return rows
+
+    def _closed_after(self, facts: Facts) -> float | None:
+        """None for a row that is not closed; else from when an agent's ask
+        opens it again: the user's own close (0.0 for a PR's end: any live
+        ask counts, actionables.py)."""
+        gesture = facts.gesture
+        if gesture is not None and gesture["kind"] == "close":
+            return float(gesture["at"])
+        if not pr_closed(facts):
+            return None
+        # The user closed it before the PR ended (that drops the gesture).
+        tomb = self._engine.overlay.closed.get(facts.key) or {}
+        return float(tomb["at"]) if tomb.get("how") in overlay_mod.CLOSE_HOW else 0.0
+
+    def since(self, path: str, agent_id: str) -> float | None:
+        """Since when the agent has its status, as the last pass saw it."""
+        known = self._since.get(path, {}).get(agent_id)
+        return known[1] if known is not None else None
 
     def _track(
         self, rows: dict[str, dict[str, Any]], facts_by_key: dict[str, Facts], now: float
@@ -1635,7 +1677,8 @@ class StatusProjection:
         row with an open PR) or ``open``."""
         for row in rows.values():
             if url in row["urls"]:
-                if row["ball"] == "done":
+                if row["ball"] == "done" or row["key"] in self._engine.actionables.closed:
+                    # Merged, even while an agent works or asks there.
                     return "merged", row["title"]
                 state = "review" if row["pr"] and row["pr"]["state"] == "OPEN" else "open"
                 return state, row["title"]

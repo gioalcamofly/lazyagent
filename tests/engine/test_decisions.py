@@ -276,10 +276,14 @@ async def test_open_briefs_expire_when_the_item_closes():
     _agent(engine)
     await _ask(engine)
     engine.worktree_service._pr_infos[FEAT] = PrInfo(9, "x", "MERGED", [])
+    # Its agent still waits for the answer: it stays (test_closed_asks.py).
     _row(engine)
     record = engine.decisions.get("d1")
+    assert record["state"] == "open"
+    await EngineMethods(engine).status_gesture({"key": KEY, "kind": "close"})
+    record = engine.decisions.get("d1")
     assert record["state"] == "expired"
-    assert [e["text"] for e in engine.overlay.entries(KEY)][-1].startswith("expired: merged")
+    assert [e["text"] for e in engine.overlay.entries(KEY)][-1].startswith("expired: ")
     assert _items(engine) == []
 
 
