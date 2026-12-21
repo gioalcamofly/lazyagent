@@ -88,6 +88,7 @@ from lazyagent.engine.review_commits import ReviewCommits
 from lazyagent.engine.autodelegate import AutoDelegate
 from lazyagent.engine.claims import Claims, claims_path
 from lazyagent.engine import hierarchy as hierarchy_mod
+from lazyagent.engine import worktree_owners
 from lazyagent.engine.hierarchy import PROJECT_WORKER, Hierarchy, hierarchy_path
 from lazyagent.engine.delegation import Delegations
 from lazyagent.engine.explain import Explainer
@@ -425,6 +426,8 @@ class Engine:
             self.claims.open(claims_path(self.repo_root))
             # Read on first use, only while [hierarchy] enabled.
             self.hierarchy.attach(hierarchy_path(self.repo_root))
+        # The first listing came before the config and the store.
+        worktree_owners.follow(self)
         self.actionables.start()
         self.status.start()
         if (
@@ -971,6 +974,8 @@ class Engine:
 
     def _on_worktree_event(self, event: WorktreeEvent) -> None:
         if event.event == WORKTREES_CHANGED:
+            # Before anyone reads the new branches' owners.
+            worktree_owners.follow(self)
             data: Any = self.worktrees_payload(v1=True)
         elif event.event == GIT_STATUS_UPDATED:
             data = {path: asdict(status) for path, status in event.data.items()}

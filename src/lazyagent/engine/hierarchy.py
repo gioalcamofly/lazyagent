@@ -12,7 +12,8 @@ default comes from the creator: a worktree created, or whose first agent was
 spawned, by an orchestrator belongs to that orchestrator; by an agent, to the
 owner of that agent's own work item; by the user, to main. An item with no
 stored owner belongs to the project its feeder names (``project.id``), if
-that project exists, else to main: no item is ever without an owner.
+that project exists, else to main: no item is ever without an owner. When a
+worktree switches branch, the new one keeps its owner (worktree_owners.py).
 
 The **subtree** of an orchestrator is itself, its descendants, and every
 item any of them owns. :meth:`Hierarchy.can_move` applies the move rules
@@ -92,6 +93,11 @@ RECORD_VERSION = 1
 MOVES_KEPT = 500
 # An ownership record whose item is gone is forgotten after this long.
 FORGET_AFTER = 30 * 86400.0
+# An owner record's ``how`` when the engine made it (worktree_owners.py):
+# from the worktree, or main's because its branch had none. A feeder's
+# project beats both; a creator beats only SEEN.
+INHERITED = "inherited"
+SEEN = "seen"
 ID_MAX = 64
 TITLE_MAX = 120
 
@@ -268,9 +274,16 @@ class Hierarchy:
     max_parts_per_project: int = DEFAULT_MAX_PARTS
     clock: Callable[[], float] = time.time
     _records: dict[str, Orchestrator] = field(default_factory=lambda: {MAIN: _main()})
-    # key → {"owner": id, "by": creator or mover, "at": time, "how": "created" | "moved"}
+    # key → {"owner": id, "by": creator or mover, "at": time, "how": "created" | "moved"
+    # | INHERITED | SEEN}, "left": when a worktree last switched away from it,
+    # "unsure": from a store without ``worktrees`` (see load).
     _owners: dict[str, dict[str, Any]] = field(default_factory=dict)
     _moves: list[dict[str, Any]] = field(default_factory=list)
+    # path → {"key": the last branch seen there, "mark"} (worktree_owners.py)
+    _worktrees: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # A detached worktree's key → (the key of the branch it left, that one's
+    # feeder project). In memory only.
+    detached: dict[str, tuple[str, str | None]] = field(default_factory=dict)
     # Set by attach(); read on first use, written on every change.
     path: Path | None = None
     _loaded: bool = False
@@ -292,6 +305,15 @@ class Hierarchy:
     def moves(self) -> list[dict[str, Any]]:
         self.load()
         return self._moves
+
+    @property
+    def worktrees(self) -> dict[str, dict[str, Any]]:
+        self.load()
+        return self._worktrees
+
+    @worktrees.setter
+    def worktrees(self, value: dict[str, dict[str, Any]]) -> None:
+        self._worktrees = value
 
     # --- Persistence ---
 
@@ -340,6 +362,18 @@ class Hierarchy:
             k: dict(v) for k, v in (owners.items() if isinstance(owners, dict) else ())
             if isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("owner"), str)
         }
+        worktrees = data.get("worktrees")
+        if isinstance(worktrees, dict):
+            self._worktrees = {
+                k: dict(v) for k, v in worktrees.items()
+                if isinstance(v, dict) and isinstance(v.get("key"), str)
+            }
+        else:
+            # From before owners followed their worktree: a spawn after a
+            # switch recorded main, so main's defaults may not be a choice.
+            for value in self._owners.values():
+                if value["owner"] == MAIN and value.get("how") == "created":
+                    value["unsure"] = True
         moves = data.get("moves")
         self._moves = [m for m in moves if isinstance(m, dict)][-MOVES_KEPT:] \
             if isinstance(moves, list) else []
@@ -352,6 +386,7 @@ class Hierarchy:
                 "orchestrators": [r.to_dict() for r in self.records.values() if r.id != MAIN],
                 "owners": self.owners,
                 "moves": self.moves,
+                "worktrees": self.worktrees,
             },
             indent=1,
             sort_keys=True,
@@ -525,11 +560,14 @@ class Hierarchy:
     def owner_id(self, key: str, project_id: str | None = None) -> str:
         """The id of ``key``'s owner: the stored one (its nearest active
         ancestor if it was retired), else the feeder's project if it is a
-        project here, else main."""
+        project here, else main. The feeder's project also beats an owner
+        the engine recorded; a detached HEAD has its last branch's."""
         self.load()
         stored = self.owners.get(key)
+        if stored is None and key in self.detached:
+            return self.owner_id(*self.detached[key])
         oid = stored.get("owner") if stored is not None else None
-        if oid is None and project_id:
+        if project_id and (stored is None or stored.get("how") in (INHERITED, SEEN)):
             project = self.records.get(project_id)
             if project is not None and project.level == "project":
                 oid = project.id
@@ -538,12 +576,17 @@ class Hierarchy:
                 return record.id
         return MAIN
 
+    def recorded(self, key: str) -> bool:
+        """Whether ``key`` has an owner a new creator does not change."""
+        stored = self.owners.get(key)
+        return stored.get("how") != SEEN if stored is not None else key in self.detached
+
     def default_owner(self, key: str, owner: str, by: str) -> str:
         """Record ``owner`` for ``key`` unless one is recorded (the first
         creator wins); return ``key``'s owner."""
         self.load()
         oid = parse_ref(owner) or owner
-        if key not in self.owners:
+        if not self.recorded(key):
             if oid not in self.records:
                 oid = MAIN
             self.owners[key] = {"owner": oid, "by": by, "at": self.clock(), "how": "created"}
@@ -688,12 +731,14 @@ class Hierarchy:
 
     def forget(self, live: Iterable[str], now: float | None = None) -> None:
         """Drop the ownership of items not in ``live`` recorded more than
-        :data:`FORGET_AFTER` ago (their worktree and feeder record went)."""
+        :data:`FORGET_AFTER` ago (their worktree and feeder record went), or
+        left that long ago. A worktree's last branch stays, also while it is
+        detached."""
         self.load()
         now = self.clock() if now is None else now
-        live = set(live)
+        live = {*live, *(w["key"] for w in self.worktrees.values())}
         gone = [k for k, v in self.owners.items()
-                if k not in live and now - float(v.get("at") or 0) > FORGET_AFTER]
+                if k not in live and now - float(v.get("left") or v.get("at") or 0) > FORGET_AFTER]
         for key in gone:
             del self.owners[key]
         if gone:
@@ -764,7 +809,7 @@ def prospective_owner(engine: Engine, key: str | None, role: str,
     record for it (no owner stored yet)."""
     if key is None:
         return creation_owner(engine, role, slot)
-    if key in engine.hierarchy.owners:
+    if engine.hierarchy.recorded(key):
         return owner_of(engine, key)
     if _project_of(engine, key):
         return owner_of(engine, key)

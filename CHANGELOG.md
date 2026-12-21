@@ -237,6 +237,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- With `[hierarchy] enabled`, a work item no longer goes to main when its
+  worktree switches to a new branch: a branch in a project's worker worktree
+  stays the project's, and in any other worktree a new branch keeps the
+  previous one's owner, also through a rebase and across an engine restart.
+  A move, a creator's record and a feeder's project still win; nothing is
+  inherited from the default branch, in the main checkout or by a worktree
+  made again at the same path. A project's worker item misplaced before
+  this corrects itself when the engine starts
 - An orchestrator's own session (main's, a project's or a part's) never
   takes a spawn from `[orchestrator] max_concurrent_agents` or
   `max_spawns_per_day`, also when main starts one; only agents in
