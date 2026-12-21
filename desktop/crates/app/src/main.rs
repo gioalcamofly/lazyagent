@@ -26,6 +26,7 @@ mod panes;
 mod persist;
 mod prompts_view;
 mod render;
+mod retire_dialog;
 mod settings_view;
 mod sidebar_cards;
 mod store;

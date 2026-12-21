@@ -278,6 +278,7 @@ pub struct State {
     pub new_orch: Option<crate::orch_dialog::NewOrch>,
     /// "Move to…" (`m`, or a worktree dropped on a card; proposal 0015 H4).
     pub move_dialog: Option<crate::move_dialog::MoveDialog>,
+    pub retire_dialog: Option<crate::retire_dialog::RetireDialog>,
     /// The `engine restart` result, until the relaunch takes it.
     pub restart_result: Option<serde_json::Value>,
 }
@@ -398,6 +399,7 @@ impl State {
             hierarchy_fetched: None,
             new_orch: None,
             move_dialog: None,
+            retire_dialog: None,
         }
     }
 
@@ -1218,7 +1220,13 @@ impl State {
             EngineEvent::DecisionExplain(r) => self.on_explain(r.explain),
             EngineEvent::RulesErrors(r) => self.rules_errors = r.errors,
             EngineEvent::GithubUpdated(g) => self.github = Some(g),
-            EngineEvent::HierarchyChanged(_) => self.fetch_hierarchy(),
+            EngineEvent::HierarchyChanged(c) => {
+                self.fetch_hierarchy();
+                if c.change == "retired" {
+                    // Home's strip lists the active orchestrators.
+                    self.fetch_inbox();
+                }
+            }
             EngineEvent::DecisionCreated(d) | EngineEvent::DecisionResolved(d) => {
                 self.decisions.insert(d.decision.id.clone(), d.decision);
                 self.inbox_gen += 1;
@@ -1407,6 +1415,7 @@ impl App {
         let outside = s.dialog.is_none()
             && s.new_orch.is_none()
             && s.move_dialog.is_none()
+            && s.retire_dialog.is_none()
             && s.ask.is_none()
             && !s.prompts.open
             && !s.settings.open
@@ -1480,7 +1489,7 @@ impl App {
             }
         }
         if s.focus == Focus::Sidebar && ctx.memory(|m| m.has_focus(self.sidebar_id)) && s.cards_on() {
-            if s.new_orch.is_none() && s.move_dialog.is_none() && s.dialog.is_none() {
+            if s.new_orch.is_none() && s.move_dialog.is_none() && s.retire_dialog.is_none() && s.dialog.is_none() {
                 s.card_keys(&take);
             }
         } else if s.focus == Focus::Sidebar && ctx.memory(|m| m.has_focus(self.sidebar_id)) {
@@ -2556,6 +2565,7 @@ impl App {
         crate::dialogs::show(&ctx, &mut self.state);
         crate::orch_dialog::show(&ctx, &mut self.state);
         crate::move_dialog::show(&ctx, &mut self.state);
+        crate::retire_dialog::show(&ctx, &mut self.state);
         crate::lifecycle::show(&ctx, &mut self.state);
         crate::prompts_view::show(&ctx, &mut self.state);
         crate::settings_view::show(&ctx, &mut self.state);

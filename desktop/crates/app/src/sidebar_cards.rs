@@ -376,9 +376,28 @@ impl State {
     /// A new `orchestrator_list`: the tree, the projects' colours, and the
     /// agents of each orchestrator's session (its terminal).
     pub fn set_hierarchy(&mut self, list: OrchestratorList) {
+        fn ids<'a>(n: &'a OrchestratorNode, out: &mut Vec<&'a str>) {
+            if n.state != "retired" {
+                out.push(&n.id);
+                n.children.iter().for_each(|c| ids(c, out));
+            }
+        }
+        let all = |l: Option<&OrchestratorList>| -> Vec<String> {
+            let mut out = vec![];
+            if let Some(r) = l.and_then(|l| l.root.as_ref()) {
+                ids(r, &mut out);
+            }
+            out.into_iter().map(str::to_string).collect()
+        };
+        let (before, now) = (all(self.hierarchy.as_ref()), all(Some(&list)));
         self.theme.projects = project_colors(&list);
         self.store.set_orch_sessions(&list);
         self.hierarchy = Some(list);
+        // Retired, here or by another client.
+        let gone: Vec<String> = before.into_iter().filter(|id| !now.contains(id)).collect();
+        if !gone.is_empty() && !now.is_empty() {
+            self.after_retired(&gone);
+        }
     }
 
     pub fn refresh_hierarchy(&mut self) {
@@ -513,6 +532,8 @@ enum Act {
     Drop(crate::move_dialog::DragItem, String),
     /// "Move…" on a worktree or a part (the `m` key).
     Move(String),
+    /// "Retire…" on a project or a part (its id).
+    Retire(String),
 }
 
 /// Draws the cards (inside the sidebar's scroll area).
@@ -574,6 +595,7 @@ pub fn draw(ui: &mut Ui, s: &mut State) {
                 s.selected = Some(sel.clone());
                 s.open_move(&sel, None);
             }
+            Act::Retire(id) => s.open_retire(&id),
         }
     }
 }
@@ -631,7 +653,7 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
                         wt_row(ui, s, t, w, 0.0, selected, acts);
                     }
                     for p in &card.parts {
-                        part_row(ui, t, p, s.orch_startable(&p.id), selected, acts);
+                        part_row(ui, t, p, s.orch_startable(&p.id), s.can_retire(), selected, acts);
                         for w in &p.worktrees {
                             wt_row(ui, s, t, w, 12.0, selected, acts);
                         }
@@ -747,6 +769,23 @@ fn header(
             });
         });
     });
+    if card.level == "project" {
+        let startable = s.orch_startable(&card.id);
+        resp.context_menu(|ui| {
+            if startable && ui.button("Start a session…").clicked() {
+                acts.push(Act::Start(card.id.clone()));
+                ui.close();
+            }
+            if ui.button("New part…").clicked() {
+                acts.push(Act::NewPart(card.id.clone()));
+                ui.close();
+            }
+            if s.can_retire() && ui.button("Retire…").clicked() {
+                acts.push(Act::Retire(card.id.clone()));
+                ui.close();
+            }
+        });
+    }
     if fold_clicked {
         acts.push(Act::Fold(card.id.clone(), !card.folded));
     } else if resp.clicked() {
@@ -779,7 +818,15 @@ fn actions(ui: &mut Ui, card: &Card, startable: bool, acts: &mut Vec<Act>) {
     });
 }
 
-fn part_row(ui: &mut Ui, t: &Theme, p: &PartBlock, startable: bool, selected: Option<&str>, acts: &mut Vec<Act>) {
+fn part_row(
+    ui: &mut Ui,
+    t: &Theme,
+    p: &PartBlock,
+    startable: bool,
+    retirable: bool,
+    selected: Option<&str>,
+    acts: &mut Vec<Act>,
+) {
     let key = orch_key(&p.id);
     let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 6.0, Sense::click_and_drag(), |ui| {
         ui.horizontal(|ui| {
@@ -808,6 +855,10 @@ fn part_row(ui: &mut Ui, t: &Theme, p: &PartBlock, startable: bool, selected: Op
         }
         if ui.button("Move to…  (m)").clicked() {
             acts.push(Act::Move(orch_key(&p.id)));
+            ui.close();
+        }
+        if retirable && ui.button("Retire…").clicked() {
+            acts.push(Act::Retire(p.id.clone()));
             ui.close();
         }
     });

@@ -780,6 +780,10 @@ pub fn engine_lines(
         blocks: i.blocks_agent,
         place: i.worktree_path.clone(),
     })));
+    // A brief about no work item (main proposes to retire a project).
+    for l in out.iter_mut().filter(|l| l.row.is_none() && l.brief.is_none()) {
+        l.brief = l.top.as_ref().and_then(|t| t.decision_id.as_ref()).and_then(|id| decisions.get(id)).cloned();
+    }
     out
 }
 
