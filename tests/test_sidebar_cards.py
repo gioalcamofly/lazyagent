@@ -176,6 +176,33 @@ async def test_the_sidebar_shows_a_card_per_orchestrator(monkeypatch, backend_ki
 
 
 @pytest.mark.asyncio
+async def test_a_retired_projects_card_goes(monkeypatch, backend_kind):
+    """Retired with no session running: hierarchy.changed alone redraws."""
+    from lazyagent.engine.methods import EngineMethods
+
+    _patch(monkeypatch, hierarchy=True)
+    app = tui_app(backend_kind)
+    async with app.run_test(size=(120, 60)) as pilot:
+        _tree(app.backend.engine)
+        app._queue_cards_refresh()
+        await _cards_shown(pilot)
+        wt_list = app.query_one(WorktreeList)
+        await EngineMethods(app.backend.engine).orchestrator_retire({"id": "billing"})
+
+        def shown():
+            return [c.card.id for c in wt_list.children if isinstance(c, OrchestratorCardItem)]
+
+        for _ in range(50):
+            await settle(pilot)
+            if shown() == ["bugs"]:
+                break
+        await wt_list.wait_rebuilt()
+        assert shown() == ["bugs"]
+        branches = [c.worktree.branch for c in wt_list.children if isinstance(c, WorktreeListItem)]
+        assert sorted(branches) == sorted(w.branch for w in WORKTREES)
+
+
+@pytest.mark.asyncio
 async def test_off_the_sidebar_stays_flat(monkeypatch, backend_kind):
     _patch(monkeypatch, hierarchy=False)
     app = tui_app(backend_kind)
