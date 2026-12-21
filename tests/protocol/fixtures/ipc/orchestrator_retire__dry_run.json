@@ -1,0 +1,58 @@
+{
+  "case": "orchestrator_retire/dry_run",
+  "method": "orchestrator_retire",
+  "params": {
+    "dry_run": true,
+    "id": "billing"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "closed_items": 0,
+      "decision_id": null,
+      "dry_run": true,
+      "folder": null,
+      "holds_ended": [],
+      "id": "billing",
+      "items": [
+        {
+          "base_mismatch": null,
+          "from": "billing",
+          "key": "repo:docs-index"
+        },
+        {
+          "base_mismatch": null,
+          "from": "billing.api",
+          "key": "repo:export-csv"
+        }
+      ],
+      "items_to": "main",
+      "level": "project",
+      "open_briefs": [],
+      "outcome": "retired",
+      "passes": [],
+      "rerouted": [],
+      "retired": [
+        "billing.api",
+        "billing"
+      ],
+      "sessions": [
+        {
+          "id": "billing.api",
+          "restorable": 0,
+          "running": false,
+          "subagent": false
+        },
+        {
+          "id": "billing",
+          "restorable": 0,
+          "running": true,
+          "subagent": false
+        }
+      ],
+      "title": "Billing rework",
+      "worker_path": null,
+      "workers": []
+    }
+  }
+}

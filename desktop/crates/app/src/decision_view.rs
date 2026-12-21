@@ -380,13 +380,13 @@ impl State {
             }) {
                 Ok(r) => {
                     let d = r.decision;
+                    let who = match d.source.as_deref() {
+                        Some("retire") => "the orchestrator".to_string(),
+                        _ => format!("agent {}", d.agent),
+                    };
                     s.toast(
                         Severity::Info,
-                        format!(
-                            "Answered {}: agent {} gets it once its turn is over.",
-                            d.choice().unwrap_or("?"),
-                            d.agent
-                        ),
+                        format!("Answered {}: {who} gets it once its turn is over.", d.choice().unwrap_or("?")),
                     );
                     s.decisions.insert(d.id.clone(), d);
                     s.inbox_gen += 1;
@@ -591,6 +591,7 @@ impl App {
             if let Some(d) = &d {
                 let by = match d.source.as_deref() {
                     Some("auto_delegate") => "by the engine".to_string(),
+                    Some("retire") => "proposed by the orchestrator".to_string(),
                     _ => format!("brief by agent {}", d.agent),
                 };
                 ui.label(RichText::new(format!("{by} · {} ago", home::age(now - d.created_at))).small().color(t.muted));

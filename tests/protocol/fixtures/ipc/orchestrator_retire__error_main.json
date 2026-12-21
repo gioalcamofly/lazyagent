@@ -1,0 +1,14 @@
+{
+  "case": "orchestrator_retire/error_main",
+  "method": "orchestrator_retire",
+  "params": {
+    "id": "main"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "main is never retired"
+    },
+    "id": "req-1"
+  }
+}

@@ -532,6 +532,49 @@ async def hierarchy_move(
 
 
 @mcp.tool()
+async def orchestrator_retire(
+    id: str,
+    items_to: str | None = None,
+    dry_run: bool = False,
+    note: str = "",
+) -> dict:
+    """Retire a project or a part orchestrator ([hierarchy] enabled): its
+    open items get another owner (their briefs, holds and next finished
+    turns follow, as with hierarchy_move), its parts retire with it, and its
+    session stops with its notes kept. Its folder stays; no branch, worktree
+    or worker is touched. Its id is not reused.
+
+    Who may: a project orchestrator retires its own parts at once. The main
+    orchestrator only proposes: the user gets a decision brief (``outcome``
+    is "proposed"), it is retired if they accept, and their answer reaches
+    you as "Decision <id>: ...". A part or a worker retires nothing.
+
+    When to use: a project's epic is merged and closed, a part's items are
+    all merged, or the user asks. Try dry_run first: it lists the items, the
+    parts and the workers that keep running.
+
+    Args:
+        id: The orchestrator to retire: "orch:<id>" or "<id>".
+        items_to: Who gets its open items (default: main for a project, its
+            project for a part); not itself nor one of its parts.
+        dry_run: Report the effects without changing anything.
+        note: Why, one line (the brief, the timeline and the notes).
+
+    Returns:
+        Object with outcome ("retired", "proposed" or "already_retired"),
+        items_to, retired (ids, parts first), items ({key, from,
+        base_mismatch}), closed_items, rerouted, holds_ended, passes,
+        sessions, workers, folder and decision_id (a proposal's brief).
+    """
+    params: dict = {"id": id, "dry_run": dry_run}
+    if items_to is not None:
+        params["items_to"] = items_to
+    if note:
+        params["note"] = note
+    return await _get_client().call("orchestrator_retire", _add_caller(params))
+
+
+@mcp.tool()
 async def rules_explain(key: str) -> dict:
     """Why a work item's row is in its state, from the engine's rules: the
     rule that matched (built-in, or the user's global or repo rules.toml,

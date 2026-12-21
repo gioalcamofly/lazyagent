@@ -1,0 +1,14 @@
+{
+  "case": "orchestrator_retire/error_off",
+  "method": "orchestrator_retire",
+  "params": {
+    "id": "billing"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "Retiring an orchestrator needs [hierarchy] enabled in .lazyagent.toml"
+    },
+    "id": "req-1"
+  }
+}

@@ -398,14 +398,14 @@
     },
     "hierarchy.changed": {
       "type": "object",
-      "description": "Feature hierarchy (proposal 0015): the tree or an owner changed: an orchestrator created, an orchestrator moved (a part to another project) or an item moved (hierarchy_move). Read orchestrator_list again.",
+      "description": "Feature hierarchy (proposal 0015): the tree or an owner changed: an orchestrator created, an orchestrator moved (a part to another project) an item moved (hierarchy_move), or an orchestrator retired (orchestrator_retire: one event per part, then its project). Read orchestrator_list again.",
       "required": ["change"],
       "properties": {
         "change": {"type": "string", "x-known-values": ["created", "moved", "item_moved", "retired"]},
-        "id": {"type": "string", "description": "The orchestrator created or moved."},
+        "id": {"type": "string", "description": "The orchestrator created, moved or retired."},
         "key": {"type": "string", "description": "The work item moved."},
-        "from": {"type": "string", "description": "The owner or parent before."},
-        "to": {"type": "string", "description": "The owner or parent now."},
+        "from": {"type": "string", "description": "The owner or parent before; retired: its parent."},
+        "to": {"type": "string", "description": "The owner or parent now; retired: who got its items."},
         "by": {"type": "string", "description": "user, orchestrator (main) or orch:<id>."},
         "at": {"type": "number"}
       }

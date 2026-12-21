@@ -712,6 +712,114 @@ def pr_main(argv: list[str] | None = None) -> int:
 
 
 # ----------------------------------------------------------------------
+# lazyagent orch
+# ----------------------------------------------------------------------
+
+
+def build_orch_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="lazyagent orch",
+        description="The project and part orchestrators ([hierarchy] enabled). Asks the "
+        "repo's engine (exit 3: none runs).",
+    )
+    commands = parser.add_subparsers(dest="command", metavar="{retire}")
+    retire = commands.add_parser(
+        "retire", help="Retire a project or a part orchestrator",
+        description="Retire a project or a part: its open items get another owner, its "
+        "parts retire with it, its session stops and its notes and folder are kept. No "
+        "branch, worktree or worker is touched. Shows what it will do and asks first.")
+    retire.add_argument("id", help="Its id, e.g. billing (a part: billing.api)")
+    retire.add_argument("repo", nargs="?", default=None,
+                        help="Path to git repository (default: auto-detect from cwd)")
+    retire.add_argument("--items-to", metavar="ID",
+                        help="Who gets its open items (default: main; a part: its project)")
+    retire.add_argument("--note", default="", help="Why, one line kept with the moves")
+    retire.add_argument("--dry-run", action="store_true",
+                        help="Only show what it would do")
+    retire.add_argument("--yes", "-y", action="store_true", help="Do not ask")
+    retire.add_argument("--json", action="store_true",
+                        help="Print the engine's answer as JSON (needs --yes or --dry-run)")
+    return parser
+
+
+def orch_main(argv: list[str] | None = None) -> int:
+    """``lazyagent orch retire``: orchestrator_retire, its dry run first."""
+    from lazyagent.engine.client import RequestError
+    from lazyagent.engine.retire import summary
+    from lazyagent.worktree_manager import WorktreeManagerError
+
+    parser = build_orch_parser()
+    args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help()
+        return 2
+
+    def error(message: str) -> None:
+        print(f"lazyagent orch: {message}", file=sys.stderr, flush=True)
+
+    if args.json and not (args.yes or args.dry_run):
+        error("--json needs --yes or --dry-run")
+        return 2
+    try:
+        root = launcher.resolve_repo_root(args.repo)
+    except WorktreeManagerError as e:
+        error(str(e))
+        return 1
+    socket = launcher.find(root)
+    if socket is None:
+        error(f"no engine running for {root} (start one: lazyagent engine start)")
+        return NOT_RUNNING
+    params: dict[str, Any] = {"id": args.id}
+    if args.items_to:
+        params["items_to"] = args.items_to
+    if args.note:
+        params["note"] = args.note
+
+    def ask(dry_run: bool) -> dict[str, Any]:
+        return asyncio.run(_request(socket, "orchestrator_retire", **params, dry_run=dry_run))
+
+    try:
+        if not args.yes or args.dry_run:
+            plan = ask(True)
+            if args.json:
+                print(json.dumps(plan))
+                return 0
+            if plan["outcome"] == "already_retired":
+                print(f"{plan['id']}: already retired", flush=True)
+                return 0
+            print(f"Retire the {plan['level']} \"{plan['title']}\" (orch:{plan['id']}):")
+            print("\n".join(f"  {line}" for line in summary(plan).splitlines()), flush=True)
+            if args.dry_run:
+                return 0
+            if not sys.stdin.isatty():
+                error("not retired: pass --yes to go on without a terminal to ask on")
+                return 1
+            if input("Retire it? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Not retired")
+                return 1
+        result = ask(False)
+    except RequestError as e:
+        if e.code == "UNKNOWN_METHOD":
+            error("this engine predates orchestrator_retire; restart it "
+                  "(lazyagent engine restart --restore)")
+        else:
+            error(e.message)
+        return 1
+    except (OSError, ConnectionError) as e:
+        error(f"could not reach the engine: {e}")
+        return 1
+    if args.json:
+        print(json.dumps(result))
+    elif result["outcome"] == "already_retired":
+        print(f"{result['id']}: already retired", flush=True)
+    else:
+        n = len(result["items"])
+        print(f"{result['id']}: retired; {n} open item{'' if n == 1 else 's'} to "
+              f"{result['items_to']}", flush=True)
+    return 0
+
+
+# ----------------------------------------------------------------------
 # lazyagent trackers
 # ----------------------------------------------------------------------
 

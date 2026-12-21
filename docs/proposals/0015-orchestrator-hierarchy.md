@@ -479,7 +479,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 | method / prompt | project worker | `orchestrator_create` starts the long-lived worker (`project_worker = true`): in the integration worktree (real) or a dedicated `<repo>-<id>-worker` worktree (pseudo); manifest marks it `role: project_worker` for the sidebar; counts in the project share |
 | engine | auto-delegation upgrade | skip parked, approved and owner-approved non-draft PRs (U1); a cap-refused spawn is not an attempt (U2); give-up goes to the owner orchestrator as a claim; spawns use the owner project's share and mandate; new kind: base sync of an integration branch |
 | method / MCP | `orchestrator_list` | the tree with per-node counts (worktrees, running agents, open briefs, ball) |
-| method / MCP | `orchestrator_retire` | `{id, items_to?}`; user, or the parent as a proposal |
+| method / MCP | `orchestrator_retire` | `{id, items_to?, dry_run?, note?}`; the user any but main, a project its own parts; main as a proposal |
 | method / MCP | `hierarchy_move` | `{key \| orch_id, to}`; scope rules above; returns the effects (re-routed briefs, ended holds, base mismatch) |
 | method / MCP | `spawn_agent` | + `model?`, + `owner?` (default: the caller's orch; must be in its subtree) |
 | method / MCP | `create_worktree` | + `owner?`; base defaults to the owner project's `base_branch` |
@@ -735,6 +735,14 @@ Phases marked **∥** depend on nothing and can start now, in parallel with each
   - **The default branch** gets no owner this way, even in a worker worktree: it would make every checkout of it the project's. The next branch there is the project's again.
   - **Detached HEAD** (a rebase, a bisect): nothing is recorded; the item reads the owner of the branch it left, in memory. Two worktrees detached at one commit share a key, so neither's owner is used.
   - **A switch while the engine is down** is seen at its start, for every worktree. A store from before this has no last branches: a worker worktree corrects itself at the first start (also when a spawn after the switch had recorded main: a main default from such a store does not beat the worker worktree, a move does), any other worktree's item that was already misplaced stays with main until it is moved.
+
+- **Retire as built (2026-12-21):** `orchestrator_retire {id, items_to?, dry_run?, note?}` (MCP and IPC, offered only while the hierarchy is on; `engine/retire.py`), "Retire…" in the desktop (a project card's and a part row's menu: a dialog with the dry run and who gets the items) and `lazyagent orch retire <id> [repo] [--items-to ID] [--note N] [--dry-run] [--yes] [--json]`.
+  - **Rights**: the user retires any but main; a project's token its own parts, with `items_to` in its own subtree; a part and a worker nothing. Main's token only proposes: a decision brief (`source: "retire"`, key `orch:<id>`, an inbox item of its own with no work item) that retires it when the user accepts it; the answer reaches main's session. `retire.main_retires_directly` is the one check to change if main may retire on the user's word.
+  - **Items**: every open item it or its parts own moves with `hierarchy_move`'s rules (owner stored, routed briefs and questions re-routed, holds of the old chain ended, a base mismatch reported and not fixed), to `items_to`, by default its parent (main; for a part, its project). A pass stays main's. The owner stored for a closed item moves in the store only. An item its feeder names for the retired project later is main's.
+  - **Parts** retire with their project (listed by the dry run): a part under a retired project would have no share, no mandate and no card.
+  - **Session**: stopped, its notes kept as ended notes (`[notes] orphan_days`), its restorable entry gone. A subagent part's definition is renamed (`<part>.md.retired`).
+  - **Kept**: the record (`state: "retired"`), its folder, every branch, worktree and worker, the project worker included. Nothing checks that `worker_path` exists. The id is not reused: `orchestrator_create` refuses it and suggests another, since the kept folder's MANDATE.md and notes are not the new project's. Retiring twice is a no-op (`already_retired`).
+  - **Event**: one `hierarchy.changed {change: "retired"}` per orchestrator, parts first; the new owner's session gets a line with the items.
 
 ### H7 note: Codex as a project orchestrator (assessment, 2026-12-10)
 

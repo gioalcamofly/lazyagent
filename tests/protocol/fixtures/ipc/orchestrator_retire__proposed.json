@@ -1,0 +1,40 @@
+{
+  "case": "orchestrator_retire/proposed",
+  "method": "orchestrator_retire",
+  "params": {
+    "caller": "tok-main",
+    "id": "bugs"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "closed_items": 0,
+      "decision_id": "d1",
+      "dry_run": false,
+      "folder": null,
+      "holds_ended": [],
+      "id": "bugs",
+      "items": [],
+      "items_to": "main",
+      "level": "project",
+      "open_briefs": [],
+      "outcome": "proposed",
+      "passes": [],
+      "rerouted": [],
+      "retired": [
+        "bugs"
+      ],
+      "sessions": [
+        {
+          "id": "bugs",
+          "restorable": 0,
+          "running": false,
+          "subagent": false
+        }
+      ],
+      "title": "Bugs",
+      "worker_path": null,
+      "workers": []
+    }
+  }
+}

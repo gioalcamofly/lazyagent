@@ -118,7 +118,7 @@ impl MoveDialog {
 }
 
 /// Every active orchestrator, depth first, with its depth.
-fn walk<'a>(n: &'a OrchestratorNode, depth: usize, out: &mut Vec<(&'a OrchestratorNode, usize)>) {
+pub fn walk<'a>(n: &'a OrchestratorNode, depth: usize, out: &mut Vec<(&'a OrchestratorNode, usize)>) {
     if n.state == "retired" {
         return;
     }

@@ -32,6 +32,7 @@ from lazyagent.engine.events import (
     AGENT_UPDATED,
     ENGINE_NOTICE,
     GIT_STATUS_UPDATED,
+    HIERARCHY_CHANGED,
     JOB_FINISHED,
     JOB_OUTPUT,
     JOB_STARTED,
@@ -299,6 +300,9 @@ class LazyAgent(App):
             selected = self._selected_worktree
             if selected is not None and selected.path == data["path"]:
                 self._apply_pr_info(self.backend.get_pr_info(data["path"]))
+        elif name == HIERARCHY_CHANGED:
+            # A card came, went (retired) or an item changed owner.
+            self._queue_cards_refresh()
         elif name in (AGENT_STATUS, AGENT_UPDATED):
             self._refresh_sidebar_agents(data["worktree_path"])
         elif name == AGENT_SPAWNED:

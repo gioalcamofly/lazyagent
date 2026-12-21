@@ -64,7 +64,7 @@ from lazyagent.engine.runtime import (  # noqa: F401  (re-exported)
     runtime_dir,
     socket_path,
 )
-from lazyagent.protocol import UI_COMMAND_METHODS, framing, handshake
+from lazyagent.protocol import HIERARCHY_METHODS, UI_COMMAND_METHODS, framing, handshake
 from lazyagent.protocol.envelope import (
     ErrorCode,
     ErrorInfo,
@@ -832,7 +832,7 @@ class V1Server:
             methods = [m for m in methods if m not in UI_COMMAND_METHODS]
         if not hierarchy_mod.enabled(self.engine):
             # The create dialog shows only where it can succeed.
-            methods = [m for m in methods if m not in ("orchestrator_create", "hierarchy_move")]
+            methods = [m for m in methods if m not in HIERARCHY_METHODS]
         return handshake.HelloReply(
             protocol=handshake.PROTOCOL_VERSION,
             engine_version=_engine_version(),

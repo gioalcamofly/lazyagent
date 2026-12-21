@@ -124,6 +124,13 @@ LEGACY_METHODS: tuple[str, ...] = (
     "orchestrator_create",
     # Moving items between orchestrators (proposal 0015 H4).
     "hierarchy_move",
+    # Retiring a project or a part (proposal 0015).
+    "orchestrator_retire",
+)
+
+# Offered in the hello only while [hierarchy] is enabled.
+HIERARCHY_METHODS: tuple[str, ...] = (
+    "orchestrator_create", "hierarchy_move", "orchestrator_retire",
 )
 
 # The methods protocol v1 adds.

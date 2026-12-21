@@ -1597,7 +1597,8 @@
         "worktree_path": {"type": "string"},
         "agent": {"type": "string", "description": "The asking agent's id."},
         "holder": {"enum": ["user", "orchestrator"], "description": "Who is to answer it: orchestrator while it holds it as first responder (no inbox item), else user."},
-        "source": {"enum": ["question", "auto_delegate"], "description": "question: an agent's plain question routed to the orchestrator; auto_delegate: written by the engine. Absent for a brief."},
+        "source": {"enum": ["question", "auto_delegate", "retire"], "description": "question: an agent's plain question routed to the orchestrator; auto_delegate: written by the engine; retire: the main orchestrator proposes to retire a project or a part (accepting it, choice A, does it). Absent for a brief."},
+        "retire": {"type": "object", "required": ["id", "items_to"], "properties": {"id": {"type": "string"}, "items_to": {"type": "string"}}, "description": "source retire: what accepting it retires, and who gets the items."},
         "routed": {"type": "object", "properties": {"at": {"type": "number"}, "mandate": {"type": "string"}}, "description": "When it went to the orchestrator first."},
         "escalation": {"type": "object", "required": ["by", "note", "suggestion", "at"], "properties": {"by": {"enum": ["orchestrator", "engine"]}, "note": {"type": "string", "description": "e.g. 'orchestrator did not answer'."}, "suggestion": {"type": ["string", "null"], "description": "The orchestrator's suggested choice, preselected."}, "at": {"type": "number"}}},
         "capped": {"type": "string", "description": "Why it went to the user: the orchestrator's caps for the day."},
@@ -2599,6 +2600,42 @@
         "open_briefs": {"type": "array", "items": {"type": "string"}, "description": "The item's open briefs (ids): they follow the item."},
         "subtree": {"type": "array", "items": {"type": "string"}, "description": "A part's move: the orchestrators that moved with it."},
         "folder": {"type": "string", "description": "A part's move: its folder's new path."}
+      }
+    },
+    "orchestrator_retire.params": {
+      "type": "object",
+      "description": "Feature hierarchy (proposal 0015): retire a project or a part. The user (no token) retires any but main; a project orchestrator's token its own parts; the main orchestrator's token only proposes it (a decision brief for the user, who retires it by accepting); a part's or a worker's token nothing. Refused with [hierarchy] enabled false, for main and for an unknown id. No branch, worktree, folder or worker is touched.",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string", "description": "orch:<id> or <id>."},
+        "items_to": {"type": "string", "description": "The active orchestrator that gets its open items (orch:<id> or <id>), not itself nor below it. Default: its parent (main for a project, its project for a part)."},
+        "dry_run": {"type": "boolean", "default": false, "description": "Check and report the effects; change nothing."},
+        "note": {"type": "string", "description": "Why (at most 200 characters), in the brief, on the timeline and in the notes."},
+        "caller": {"$ref": "#/$defs/notes_caller"}
+      }
+    },
+    "orchestrator_retire.result": {
+      "type": "object",
+      "required": ["id", "level", "title", "outcome", "dry_run", "items_to", "retired", "items", "closed_items", "rerouted", "open_briefs", "holds_ended", "passes", "sessions", "workers", "folder", "worker_path", "decision_id"],
+      "properties": {
+        "id": {"type": "string"},
+        "level": {"enum": ["project", "part"]},
+        "title": {"type": "string"},
+        "outcome": {"type": "string", "x-known-values": ["retired", "proposed", "already_retired"], "description": "What the call did (dry_run: retired is what it would do). proposed: nothing changed yet, the user has the brief decision_id."},
+        "dry_run": {"type": "boolean"},
+        "items_to": {"type": ["string", "null"], "description": "The new owner's id; null when it was retired already."},
+        "retired": {"type": "array", "items": {"type": "string"}, "description": "The orchestrators retired: its parts first, then itself."},
+        "items": {"type": "array", "items": {"type": "object", "required": ["key", "from", "base_mismatch"], "properties": {"key": {"type": "string"}, "from": {"type": "string", "description": "Its owner before."}, "base_mismatch": {"type": ["object", "null"], "description": "As hierarchy_move's: the open PR targets another branch than the new owner's items; never fixed."}}}, "description": "Its open items, and its parts'."},
+        "closed_items": {"type": "integer", "description": "Closed items whose stored owner changes too."},
+        "rerouted": {"type": "array", "items": {"type": "object", "required": ["id", "key", "from", "to"], "properties": {"id": {"type": "string"}, "key": {"type": "string"}, "from": {"type": "string"}, "to": {"type": ["string", "null"], "description": "The orchestrator that holds it now; null: the user."}}}, "description": "Briefs and questions routed to it, re-routed to the new owner's first responder."},
+        "open_briefs": {"type": "array", "items": {"type": "string"}, "description": "The items' open briefs (ids): they follow the item."},
+        "holds_ended": {"type": "array", "items": {"type": "object", "required": ["key", "holder"], "properties": {"key": {"type": "string"}, "holder": {"type": "string"}}}},
+        "passes": {"type": "array", "items": {"type": "string"}, "description": "Items the user passed to main: they stay passed."},
+        "sessions": {"type": "array", "items": {"type": "object", "required": ["id", "running", "restorable", "subagent"], "properties": {"id": {"type": "string"}, "running": {"type": "boolean", "description": "It ran: stopped, its notes kept."}, "restorable": {"type": "integer", "description": "Restorable entries no longer offered."}, "subagent": {"type": "boolean", "description": "A part run as a subagent: no session."}}}},
+        "workers": {"type": "array", "items": {"type": "object", "required": ["key", "worktree_path", "agent_id"], "properties": {"key": {"type": "string"}, "worktree_path": {"type": "string"}, "agent_id": {"type": "string"}}}, "description": "Agents running on its items: they keep running."},
+        "folder": {"type": ["string", "null"], "description": "Its folder, kept."},
+        "worker_path": {"type": ["string", "null"], "description": "The project worker's worktree, untouched; it may be gone."},
+        "decision_id": {"type": ["string", "null"], "description": "outcome proposed: the user's brief."}
       }
     },
     "orchestrator_create.params": {
