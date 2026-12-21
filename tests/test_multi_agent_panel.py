@@ -338,5 +338,5 @@ def test_rollup_multiple_shows_dominant_and_overflow():
     }
     out = format_agents_status(states)
     # WAITING_FOR_USER outranks RUNNING in the roll-up.
-    assert "waiting" in out
+    assert "input" in out
     assert "(+1)" in out

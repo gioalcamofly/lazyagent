@@ -1036,6 +1036,8 @@ def orchestrator_list(engine: Engine) -> dict[str, Any]:
             1 for a in row.get("agents") or () if a.get("status") == "running")
         counts["open_briefs"] += open_briefs.get(key, 0)
         ball = row.get("ball")
+        if ball == "you" and row.get("zone") != "inbox":
+            ball = None  # parked: it keeps its ball, but is not on the user now
         if ball in counts["balls"]:
             counts["balls"][ball] += 1
         pr = row.get("pr") if isinstance(row.get("pr"), dict) else {}

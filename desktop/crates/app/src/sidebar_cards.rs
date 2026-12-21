@@ -6,6 +6,10 @@
 //! running counts for the whole card, which folds to its header (kept per
 //! repo). Hover or keyboard focus shows a card's actions.
 //!
+//! 🚩 means what Home's inbox means ([`Flags`]): one per work item that is
+//! the user's, however many agents it has. An agent idle at its prompt
+//! raises none.
+//!
 //! Only with the engine's `hierarchy` on and at least one project: else
 //! the sidebar is the single list it always was (app.rs).
 //!
@@ -16,12 +20,13 @@
 //! Drag a worktree (or a part) onto another card, or onto a part's row, to
 //! move it: the same "Move to…" confirmation as `m` (move_dialog.rs).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, Vec2};
-use lazyagent_proto::types::{OrchestratorList, OrchestratorNode, StatusRow};
+use lazyagent_proto::types::{Agent, OrchestratorList, OrchestratorNode, StatusRow};
 
 use crate::app::{Focus, State};
+use crate::home::Zone;
 use crate::move_dialog::DragItem;
 use crate::store::{self, ORCHESTRATOR_KEY};
 use crate::theme::Theme;
@@ -188,18 +193,80 @@ fn owners(rows: &std::collections::BTreeMap<String, StatusRow>) -> HashMap<Strin
     out
 }
 
-fn line(s: &State, path: &str, base: Option<&str>) -> WtLine {
+/// What waits for the user, by worktree and by owner orchestrator.
+#[derive(Default)]
+struct Flags {
+    by_path: HashMap<String, u32>,
+    /// Also the items with no worktree here (a PR, an orchestrator's own
+    /// session), which no line shows.
+    by_owner: HashMap<String, u32>,
+}
+
+impl Flags {
+    /// One per card in Home's inbox, so a dismissed, parked, held or passed
+    /// item has none; plus one for a worktree whose agent is blocked and
+    /// whose rows do not show it yet. `owner` gives a worktree's.
+    fn new(s: &State, known: &HashSet<&str>, owner: impl Fn(&str) -> String) -> Flags {
+        let engine = s.engine_inbox();
+        let mut out = Flags::default();
+        for l in s.home.lines.values().filter(|l| matches!(l.zone, Zone::Now | Zone::Round | Zone::Deep)) {
+            // The client's own queue (an engine with no rows) also lists
+            // finished turns: an idle agent, not a flag.
+            if !engine && l.top.as_ref().is_some_and(|t| t.kind == "done") {
+                continue;
+            }
+            let row_owner = l.row.as_ref().and_then(|r| r.owner.as_ref()).map(|o| o.id.clone());
+            let id = match (row_owner, l.place.as_deref()) {
+                (Some(id), _) => id,
+                (None, Some(place)) => match store::session_orch(place) {
+                    Some(id) => id.to_string(),
+                    None => owner(place),
+                },
+                (None, None) => "main".into(),
+            };
+            let id = if known.contains(id.as_str()) { id } else { "main".into() };
+            *out.by_owner.entry(id).or_default() += 1;
+            if let Some(place) = &l.place {
+                *out.by_path.entry(place.clone()).or_default() += 1;
+            }
+        }
+        if engine {
+            for w in &s.store.worktrees {
+                if !out.by_path.contains_key(&w.path) && blocked_unseen(s, &w.path, &w.agents) {
+                    out.by_path.insert(w.path.clone(), 1);
+                    *out.by_owner.entry(owner(&w.path)).or_default() += 1;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// An agent here is blocked on the user and no row says so yet. A row that
+/// lists the agent as blocked and is not in the inbox was dismissed or
+/// routed; a parked, held or passed one is not the user's either.
+fn blocked_unseen(s: &State, path: &str, agents: &[Agent]) -> bool {
+    let rows: Vec<&StatusRow> = s.status_rows.values().filter(|r| r.worktree_path.as_deref() == Some(path)).collect();
+    let taken = |r: &&StatusRow| {
+        r.zone == "parked" || r.hold.is_some() || r.claim.is_some() || r.holder.as_deref() == Some("orchestrator")
+    };
+    if rows.iter().any(taken) {
+        return false;
+    }
+    let seen = |a: &Agent| rows.iter().any(|r| r.agents.iter().any(|x| x.id == a.agent_id && x.status == a.status));
+    agents.iter().any(|a| store::blocked(&a.status) && !seen(a))
+}
+
+fn line(s: &State, path: &str, base: Option<&str>, needs_you: u32) -> WtLine {
     let w = s.store.worktree(path);
     let rows: Vec<&StatusRow> =
         s.status_rows.values().filter(|r| r.worktree_path.as_deref() == Some(path) && r.zone != "done").collect();
-    let needs_you = rows.iter().filter(|r| r.zone == "inbox" && r.ball == "you").count() as u32;
     let row_red = rows.iter().any(|r| r.pr.as_ref().is_some_and(|p| p.ci == "red" || p.mergeable == "CONFLICTING"));
     let pr = s.store.pr_info.get(path).cloned().flatten();
     let pr_red = pr.as_ref().is_some_and(|p| store::ci_summary(p) == Some("fail"));
     let agents = w.map(|w| w.agents.as_slice()).unwrap_or(&[]);
     let running = agents.iter().filter(|a| store::tone(&a.status) == store::Tone::Running).count() as u32;
-    let waiting = agents.iter().any(|a| store::tone(&a.status) == store::Tone::Waiting);
-    let counts = Counts { needs_you: needs_you.max(waiting as u32), red: (row_red || pr_red) as u32, running };
+    let counts = Counts { needs_you, red: (row_red || pr_red) as u32, running };
     let merged = pr.as_ref().is_some_and(|p| p.state == "MERGED")
         || rows.iter().any(|r| r.pr.as_ref().is_some_and(|p| p.state == "MERGED"));
     let done = merged || (!agents.is_empty() && agents.iter().all(|a| a.status == "completed"));
@@ -224,21 +291,26 @@ pub fn build(s: &State) -> Vec<Card> {
     let Some(root) = s.hierarchy.as_ref().and_then(|l| l.root.as_ref()) else { return vec![] };
     let owners = owners(&s.status_rows);
     // Each orchestrator id → its own worktrees; unknown owners are main's.
-    let mut known: Vec<&OrchestratorNode> = vec![root];
+    let mut nodes: Vec<&OrchestratorNode> = vec![root];
     let mut i = 0;
-    while i < known.len() {
-        let n = known[i];
-        known.extend(n.children.iter());
+    while i < nodes.len() {
+        let n = nodes[i];
+        nodes.extend(n.children.iter());
         i += 1;
     }
+    let known: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let owner = |path: &str| -> String {
+        owners.get(path).filter(|o| known.contains(o.as_str())).cloned().unwrap_or_else(|| "main".into())
+    };
     let mut owned: HashMap<String, Vec<String>> = HashMap::new();
     for w in &s.store.worktrees {
-        let o = owners.get(&w.path).filter(|o| known.iter().any(|n| &n.id == *o)).cloned();
-        owned.entry(o.unwrap_or_else(|| "main".into())).or_default().push(w.path.clone());
+        owned.entry(owner(&w.path)).or_default().push(w.path.clone());
     }
+    let flags = Flags::new(s, &known, owner);
+    let flag = |p: &str| flags.by_path.get(p).copied().unwrap_or(0);
     let lines = |id: &str, base: Option<&str>| -> Vec<WtLine> {
         let mut v: Vec<WtLine> =
-            owned.get(id).map(|ps| ps.iter().map(|p| line(s, p, base)).collect()).unwrap_or_default();
+            owned.get(id).map(|ps| ps.iter().map(|p| line(s, p, base, flag(p))).collect()).unwrap_or_default();
         // The integration worktree first; the rest as the store lists them.
         v.sort_by_key(|l| !l.integration);
         v
@@ -250,17 +322,20 @@ pub fn build(s: &State) -> Vec<Card> {
             .map(|r| r.changed_at)
             .fold(0.0, f64::max)
     };
-    let sum = |ls: &[WtLine]| {
+    // Red and running from the lines; needs-you from the owner's items,
+    // which may have no line.
+    let sum = |id: &str, ls: &[WtLine]| {
         let mut c = Counts::default();
         for l in ls {
             c.add(l.counts);
         }
+        c.needs_you = flags.by_owner.get(id).copied().unwrap_or(0);
         c
     };
     let folded = |id: &str| s.saved.sidebar_folded.contains(id);
     let mut cards = vec![];
     let main_lines = lines("main", None);
-    let mut main_counts = sum(&main_lines);
+    let mut main_counts = sum("main", &main_lines);
     main_counts.running +=
         s.store.orchestrator.iter().filter(|a| store::tone(&a.status) == store::Tone::Running).count() as u32;
     cards.push(Card {
@@ -282,14 +357,14 @@ pub fn build(s: &State) -> Vec<Card> {
     for p in projects {
         let base = p.base_branch.as_deref();
         let own = lines(&p.id, base);
-        let mut counts = sum(&own);
+        let mut counts = sum(&p.id, &own);
         let parts: Vec<PartBlock> = p
             .children
             .iter()
             .filter(|c| c.state != "retired")
             .map(|c| {
                 let ws = lines(&c.id, base);
-                let pc = sum(&ws);
+                let pc = sum(&c.id, &ws);
                 counts.add(pc);
                 PartBlock { id: c.id.clone(), title: c.title.clone(), counts: pc, worktrees: ws }
             })
@@ -310,6 +385,13 @@ pub fn build(s: &State) -> Vec<Card> {
         });
     }
     cards
+}
+
+/// The needs-you count of a card or of a part's block, by orchestrator id.
+fn needs_you(cards: &[Card], id: &str) -> u32 {
+    let parts = cards.iter().flat_map(|c| &c.parts).map(|p| (&p.id, p.counts));
+    let mut all = cards.iter().map(|c| (&c.id, c.counts)).chain(parts);
+    all.find(|(i, _)| *i == id).map_or(0, |(_, c)| c.needs_you)
 }
 
 /// Every selectable row, in order, through the cards.
@@ -502,6 +584,24 @@ fn icon(ui: &mut Ui, glyph: &str, color: Color32, name: &str) -> egui::Response 
     r.on_hover_text(name)
 }
 
+/// What an orchestrator's session is blocked on, if it is.
+fn blocked_text(status: &str) -> Option<&'static str> {
+    match status {
+        "waiting_for_approval" => Some("needs approval"),
+        "waiting_for_user" => Some("asks a question"),
+        _ => None,
+    }
+}
+
+/// A project's or a part's own session blocked on the user: named on its
+/// header (it has no line of its own).
+fn session_icon(ui: &mut Ui, s: &State, t: &Theme, id: &str) {
+    let agents = s.store.agents(&store::orch_session_key(id));
+    if let Some(what) = agents.iter().find_map(|a| blocked_text(&a.status)) {
+        icon(ui, "●", t.yellow, &format!("its orchestrator {what}"));
+    }
+}
+
 /// A card's counts as icons with numbers, right to left (only what is not
 /// zero): needs you, red, running.
 fn counts(ui: &mut Ui, t: &Theme, c: Counts) {
@@ -643,8 +743,14 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
                         for a in &s.store.orchestrator {
                             ui.horizontal(|ui| {
                                 ui.add_space(22.0);
-                                let c = t.tone(store::tone(&a.status));
-                                icon(ui, "●", c, &format!("orchestrator {}", store::status_text(&a.status)));
+                                match blocked_text(&a.status) {
+                                    Some(what) => icon(ui, "●", t.yellow, &format!("orchestrator {what}")),
+                                    None if a.status == "waiting" => icon(ui, "○", t.muted, "orchestrator idle"),
+                                    None => {
+                                        let c = t.tone(store::tone(&a.status));
+                                        icon(ui, "●", c, &format!("orchestrator {}", store::status_text(&a.status)))
+                                    }
+                                };
                                 ui.label(RichText::new(store::agent_label(a)).small().color(t.muted));
                             });
                         }
@@ -653,7 +759,7 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
                         wt_row(ui, s, t, w, 0.0, selected, acts);
                     }
                     for p in &card.parts {
-                        part_row(ui, t, p, s.orch_startable(&p.id), s.can_retire(), selected, acts);
+                        part_row(ui, s, t, p, selected, acts);
                         for w in &p.worktrees {
                             wt_row(ui, s, t, w, 12.0, selected, acts);
                         }
@@ -752,6 +858,9 @@ fn header(
                     icon(ui, "◌", t.muted, "its session is not running");
                 }
                 counts(ui, t, card.counts);
+                if card.level != "main" {
+                    session_icon(ui, s, t, &card.id);
+                }
                 if card.level == "main" && card.counts == Counts::default() && s.store.orchestrator.is_empty() {
                     icon(ui, "○", t.muted, "idle");
                 }
@@ -818,15 +927,8 @@ fn actions(ui: &mut Ui, card: &Card, startable: bool, acts: &mut Vec<Act>) {
     });
 }
 
-fn part_row(
-    ui: &mut Ui,
-    t: &Theme,
-    p: &PartBlock,
-    startable: bool,
-    retirable: bool,
-    selected: Option<&str>,
-    acts: &mut Vec<Act>,
-) {
+fn part_row(ui: &mut Ui, s: &State, t: &Theme, p: &PartBlock, selected: Option<&str>, acts: &mut Vec<Act>) {
+    let (startable, retirable) = (s.orch_startable(&p.id), s.can_retire());
     let key = orch_key(&p.id);
     let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 6.0, Sense::click_and_drag(), |ui| {
         ui.horizontal(|ui| {
@@ -834,6 +936,7 @@ fn part_row(
             ui.label(RichText::new(&p.title).color(t.text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 counts(ui, t, p.counts);
+                session_icon(ui, s, t, &p.id);
                 if startable {
                     icon(ui, "◌", t.muted, "its session is not running");
                 }
@@ -927,6 +1030,8 @@ pub fn orch_page(ui: &mut Ui, s: &mut State, id: &str) -> bool {
     };
     let top = n.path.first().map(String::as_str).unwrap_or(&n.id).to_string();
     let subagent = n.mode.as_deref() == Some("subagent");
+    // As its card counts it.
+    let for_you = needs_you(&build(s), id);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -948,8 +1053,8 @@ pub fn orch_page(ui: &mut Ui, s: &mut State, id: &str) -> bool {
                 }
                 facts.push(format!("{} worktrees", n.total.worktrees));
                 facts.push(format!("{} running", n.total.running_agents));
-                if n.total.balls.you > 0 {
-                    facts.push(format!("{} for you", n.total.balls.you));
+                if for_you > 0 {
+                    facts.push(format!("{for_you} for you"));
                 }
                 if n.total.open_briefs > 0 {
                     facts.push(format!("{} open briefs", n.total.open_briefs));
