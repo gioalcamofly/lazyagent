@@ -343,6 +343,11 @@ owner (its open briefs and the worker's next finished turn follow it); \
 `dry_run=True` first shows the effects. A PR on another base than the new \
 owner's is reported, never retargeted: pass `retarget=True` to have the new \
 owner ask its worker.
+
+A project that is over (its epic merged and closed, or the user says so): \
+`orchestrator_retire(id, items_to?, note)` proposes it. You never retire one \
+yourself: the user gets a brief, and accepting it moves the open items (to \
+you by default), stops its session and keeps its folder and notes.
 """
 
 

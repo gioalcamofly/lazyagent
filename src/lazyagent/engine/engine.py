@@ -2302,6 +2302,25 @@ class Engine:
         self._announce_restorable()
         return [entry.id for entry in taken]
 
+    def restorable_orchestrator(self, orch_id: str) -> list[Entry]:
+        """The restorable entries of the project or part ``orch_id``'s
+        session (not its workers')."""
+        entries = self.manifest.restorable.values() if self.manifest is not None else ()
+        return [e for e in entries if e.kind == ORCHESTRATOR_KIND and e.orch_id == orch_id]
+
+    def drop_restorable_orchestrator(self, orch_id: str) -> None:
+        """``orch_id`` was retired: its session is not offered again. Unlike
+        a dismissal, its notes are kept, as ended ones."""
+        manifest = self.manifest
+        entries = self.restorable_orchestrator(orch_id)
+        if manifest is None or not entries:
+            return
+        for entry in entries:
+            self._orphan_notes(entry)
+        manifest.take([e.id for e in entries])
+        self._notes_gc()
+        self._announce_restorable()
+
     async def restore_agents(
         self,
         ids: Iterable[str] | None = None,

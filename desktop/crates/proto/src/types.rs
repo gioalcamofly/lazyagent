@@ -851,6 +851,69 @@ pub struct HierarchyMoved {
     pub folder: Option<String>,
 }
 
+/// `orchestrator_retire` (feature `hierarchy`): what retiring a project or
+/// a part did, or would do (`dry_run`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorRetired {
+    pub id: String,
+    pub level: String,
+    pub title: String,
+    /// `retired` · `proposed` (main's token) · `already_retired`.
+    pub outcome: String,
+    pub dry_run: bool,
+    pub items_to: Option<String>,
+    /// Its parts, then itself.
+    pub retired: Vec<String>,
+    pub items: Vec<RetiredItem>,
+    pub closed_items: u32,
+    pub rerouted: Vec<RetiredBrief>,
+    pub open_briefs: Vec<String>,
+    pub holds_ended: Vec<RetiredHold>,
+    pub passes: Vec<String>,
+    pub sessions: Vec<RetiredSession>,
+    pub workers: Vec<RetiredWorker>,
+    pub folder: Option<String>,
+    pub worker_path: Option<String>,
+    pub decision_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetiredItem {
+    pub key: String,
+    pub from: String,
+    pub base_mismatch: Option<BaseMismatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetiredBrief {
+    pub id: String,
+    pub key: String,
+    pub from: String,
+    /// None: the user's.
+    pub to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetiredHold {
+    pub key: String,
+    pub holder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetiredSession {
+    pub id: String,
+    pub running: bool,
+    pub restorable: u32,
+    pub subagent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetiredWorker {
+    pub key: String,
+    pub worktree_path: String,
+    pub agent_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MoveRerouted {
     pub id: String,

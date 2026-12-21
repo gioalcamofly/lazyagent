@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import hierarchy as hierarchy_mod
+from lazyagent.engine.decisions import RETIRE
 from lazyagent.engine.hierarchy import MAIN
 from lazyagent.engine.overlay import one_line
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
@@ -797,6 +798,11 @@ class FirstResponder:
                 raise ValueError(f"Decision {decision_id} is {record['state']}")
             action, mandate, presence, reason = None, None, None, None
         choice, label = self._choice(record, choice)
+        if record.get("source") == RETIRE:
+            # Accepting main's proposal to retire an orchestrator does it.
+            from lazyagent.engine import retire
+
+            retire.answered(engine, record, choice)
         key = record["key"]
         answer: dict[str, Any] = {"choice": choice, "at": now}
         if label is not None:
@@ -865,7 +871,7 @@ class FirstResponder:
             answer["delivery"] = "agent gone"
             engine.overlay.changed()
 
-        self.mailbox.post((record["worktree_path"], record["agent"]), answer_text(record),
+        self.mailbox.post(_asker(record), answer_text(record),
                           tag=f"answer:{record['id']}", on_sent=sent, on_gone=gone)
 
     def _redeliver(self) -> None:
@@ -879,7 +885,7 @@ class FirstResponder:
                 continue
             if self.mailbox.has(f"answer:{record['id']}"):
                 continue
-            session = engine.get_session(record["worktree_path"], record["agent"])
+            session = engine.get_session(*_asker(record))
             if session is not None and session.running:
                 answer["delivery"] = "after restore"
                 self._deliver(record)
@@ -1097,6 +1103,14 @@ class FirstResponder:
             raise ValueError(
                 f"Never alone: deleting a worktree with unpushed work ({why}). Ask the user."
             )
+
+
+def _asker(record: dict[str, Any]) -> tuple[str, str]:
+    """The session a brief's answer goes to: its agent's; main's for a
+    proposal of its own (retire.py)."""
+    if record.get("source") == RETIRE:
+        return ORCHESTRATOR_KEY, ""
+    return record["worktree_path"], record["agent"]
 
 
 def answer_text(record: dict[str, Any]) -> str:

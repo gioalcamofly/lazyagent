@@ -837,6 +837,40 @@ async def _():
     return await _call(_status_engine(), "hierarchy_move", {"key": "repo:docs-index", "to": "main"})
 
 
+@case("orchestrator_retire/project")
+async def _():
+    """The user retires billing: its part goes with it, their items to bugs."""
+    return await _call(_hierarchy_engine(), "orchestrator_retire",
+                       {"id": "billing", "items_to": "orch:bugs", "note": "the epic is closed"})
+
+
+@case("orchestrator_retire/dry_run")
+async def _():
+    """What it would do: billing's session runs."""
+    engine = _hierarchy_engine()
+    add_session(engine, _session_in("__orch__:billing", ""), label="billing",
+                kind="orchestrator")
+    return await _call(engine, "orchestrator_retire", {"id": "billing", "dry_run": True})
+
+
+@case("orchestrator_retire/proposed")
+async def _():
+    """Main's token only proposes: the user has the brief."""
+    engine = _hierarchy_engine()
+    engine._tokens["tok-main"] = ("__orchestrator__", "")
+    return await _call(engine, "orchestrator_retire", {"id": "bugs", "caller": "tok-main"})
+
+
+@case("orchestrator_retire/error_main")
+async def _():
+    return await _call(_hierarchy_engine(), "orchestrator_retire", {"id": "main"})
+
+
+@case("orchestrator_retire/error_off")
+async def _():
+    return await _call(_status_engine(), "orchestrator_retire", {"id": "billing"})
+
+
 @case("orchestrator_list/off")
 async def _():
     return await _call(_status_engine(), "orchestrator_list", {})

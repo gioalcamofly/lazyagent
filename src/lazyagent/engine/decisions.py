@@ -263,6 +263,10 @@ async def _git_show(path: str, sha: str | None, rel: str) -> str | None:
     return out.decode(errors="replace") if proc.returncode == 0 else None
 
 
+# ``source`` of main's proposal to retire an orchestrator.
+RETIRE = "retire"
+
+
 def level_of(record: dict[str, Any]) -> str:
     """Its inbox level: ``deep``, or for a quick one Now when blocking."""
     if record["class"] == "deep":
@@ -584,6 +588,42 @@ class Decisions:
         self._changed()
         return record
 
+    def retire_brief(
+        self, *, key: str, worktree_path: str, about: dict[str, str], question: str,
+        tried: str, accept: str, now: float,
+    ) -> dict[str, Any]:
+        """Main proposes to retire an orchestrator (retire.py): the user's to
+        answer, never routed. It is about no work item: its key is
+        ``orch:<id>``, and its inbox item stands on its own. ``about``: ``{id, items_to}``, what accepting
+        it does. The answer goes to main's session."""
+        record = self._new(
+            key=key,
+            worktree_path=worktree_path,
+            agent="orchestrator",
+            source=RETIRE,
+            retire=about,
+            valid=True,
+            **{"class": "deep"},
+            brief={
+                "question": one_line(question, QUESTION_CHARS),
+                "options": [
+                    {"key": "A", "label": "Retire it", "consequence": accept},
+                    {"key": "B", "label": "Keep it", "consequence": "nothing changes"},
+                ],
+                "recommendation": "A",
+                "tried": _block(tried, TRIED_CHARS),
+                "evidence": [],
+                "reversible": "partly",
+                "impact_if_wrong": "Its id is not reused; its items can be moved again.",
+            },
+            created_at=now,
+        )
+        self._engine.overlay.add(key, "decision", "orchestrator",
+                                 f"asked: {record['brief']['question']}", ref=record["id"])
+        self._engine.events.emit(DECISION_CREATED, {"decision": dict(record)})
+        self._changed()
+        return record
+
     def withdraw(self, decision_id: str, worktree_path: str, agent_id: str, now: float) -> dict[str, Any]:
         record = self.store.get(decision_id)
         if record is None or (record["worktree_path"], record["agent"]) != (worktree_path, agent_id):
@@ -633,6 +673,10 @@ class Decisions:
                 label = f"agent {agent} asks"
                 detail = "open terminal"
                 state = "answer"
+            elif source == RETIRE:
+                label = question
+                detail = "proposed by the orchestrator · 2 options"
+                state = clip_words(question)
             elif record["valid"]:
                 label = question
                 reversible = brief["reversible"] or "reversibility not given"
@@ -663,9 +707,9 @@ class Decisions:
                 state,
                 label=label,
                 detail=detail,
-                work_item=record["key"],
-                worktree_path=record["worktree_path"],
-                agent_id=agent,
+                work_item=record["key"] if source != RETIRE else None,
+                worktree_path=record["worktree_path"] if source != RETIRE else None,
+                agent_id=agent if source != RETIRE else None,
                 level=level_of(record),
                 blocks_agent=record["blocking"],
                 decision_id=record["id"],

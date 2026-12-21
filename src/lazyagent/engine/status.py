@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import overlay as overlay_mod
+from lazyagent.engine.hierarchy import REF_PREFIX as ORCH_REF
 from lazyagent.engine.hierarchy import add_owner
 from lazyagent.engine.hierarchy import enabled as hierarchy_enabled
 from lazyagent.engine.hierarchy import orchestrators as hierarchy_orchestrators
@@ -1531,6 +1532,8 @@ class StatusProjection:
             # Until the first search answers, a review request's row kept
             # in the overlay (a label, its timeline) is not a removed one.
             known = set(self._last_rows)
+        # A proposal about an orchestrator (orch:<id>) has no row to lose.
+        known = {k for k in known if not k.startswith(ORCH_REF)}
         for key in known - set(rows) - set(overlay.closed):
             if overlay.close(key, "worktree_removed", now, self._last_rows.get(key)):
                 decisions.expire_item(key, "worktree_removed")

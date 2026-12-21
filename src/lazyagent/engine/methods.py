@@ -292,6 +292,7 @@ class EngineMethods:
             "orchestrator_list": self.orchestrator_list,
             "orchestrator_create": self.orchestrator_create,
             "hierarchy_move": self.hierarchy_move,
+            "orchestrator_retire": self.orchestrator_retire,
             "actionables_list": self.actionables_list,
             "actionables_get": self.actionables_get,
             "actionables_mark": self.actionables_mark,
@@ -1341,6 +1342,22 @@ class EngineMethods:
         from lazyagent.engine import moves
 
         return moves.move(self._engine, params, role=role, slot=slot)
+
+    async def orchestrator_retire(self, params: dict) -> Any:
+        """Retire a project or a part (proposal 0015, engine/retire.py): its
+        open items move, its parts retire with it, its session stops with
+        its notes kept; no branch, worktree, folder or worker is touched.
+        Params: id, items_to (default: its parent), dry_run (report the
+        effects, change nothing), note. The user retires any but main; a
+        project its own parts; main's token proposes it to the user (a
+        brief: ``outcome: "proposed"``); a part or a worker nothing."""
+        role, slot = self._caller(params)
+        from lazyagent.engine import retire
+
+        result = retire.retire(self._engine, params, role=role, slot=slot)
+        if not result["dry_run"]:
+            self._engine.status.flush()
+        return result
 
     async def status_list(self, params: dict) -> Any:
         """The work items (proposal 0013): one row per branch with who has

@@ -171,8 +171,9 @@ def render_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
         "orchestrators of this project (`orchestrator_create(level=\"part\", "
         f"parent=\"{record.id}\", title=..., scope=...)`), for a piece of work that "
         "owns worktrees and waits on CI or review for a while. A part draws from this "
-        "project's share; its briefs come to you when it escalates. You create no "
-        "project.",
+        "project's share; its briefs come to you when it escalates. When its piece is "
+        "done, `orchestrator_retire(id=...)` ends it: its open items come back to you, "
+        "its folder stays. You create no project.",
         "- You never merge, publish or delete: propose it to the owner.",
         "",
     ]
@@ -393,7 +394,7 @@ def project_prompt(engine: Engine, record: Orchestrator) -> str:
         "for a while, `orchestrator_create(level=\"part\", parent=\""
         f"{record.id}\", title=..., scope=...)` starts a part orchestrator under you "
         f"(at most {engine.hierarchy.max_parts(record.id)}); it draws from your share and "
-        "escalates to you.\n"
+        "escalates to you. `orchestrator_retire(id=...)` ends one when its piece is done.\n"
         "- `status_report(note)`: say what you are doing now in one line whenever "
         "that changes; the user sees it on Home's orchestrator strip.\n"
         + worker
@@ -720,6 +721,24 @@ async def _worktree(engine: Engine, branch: str, base: str | None) -> tuple[str,
     return created.path, True
 
 
+def _check_unused(engine: Engine, orch_id: str) -> None:
+    """Raise when ``orch_id`` is taken. A retired orchestrator keeps its id:
+    its folder is still there, with a mandate and notes that are not the new
+    one's, and the moves log names it."""
+    record = engine.hierarchy.get(orch_id)
+    if record is None:
+        return
+    if record.active:
+        raise ValueError(f"orchestrator {orch_id!r} exists")
+    n = 2
+    while engine.hierarchy.get(f"{orch_id}-{n}") is not None:
+        n += 1
+    raise ValueError(
+        f"orchestrator {orch_id!r} was retired and its id is not reused (its folder is kept: "
+        f"{record.folder}): give another id, e.g. id=\"{orch_id}-{n}\""
+    )
+
+
 async def create(engine: Engine, params: dict, *, by: str,
                  caps: Any = None) -> dict[str, Any]:
     """orchestrator_create: see the module doc. ``by`` is the caller (``user``
@@ -731,8 +750,7 @@ async def create(engine: Engine, params: dict, *, by: str,
     if p["level"] == "part":
         return await create_part(engine, p, by=by)
     hierarchy = engine.hierarchy
-    if hierarchy.get(p["id"]) is not None:
-        raise ValueError(f"orchestrator {p['id']!r} exists")
+    _check_unused(engine, p["id"])
     try:
         hierarchy.check_create("project", MAIN)
     except HierarchyError as e:
@@ -832,8 +850,7 @@ async def create_part(engine: Engine, p: dict[str, Any], *, by: str) -> dict[str
     session. ``by``: ``user``, ``orchestrator`` (main) or ``orch:<project>``
     (the project's own orchestrator; methods.py checks it is the parent)."""
     hierarchy = engine.hierarchy
-    if hierarchy.get(p["id"]) is not None:
-        raise ValueError(f"orchestrator {p['id']!r} exists")
+    _check_unused(engine, p["id"])
     try:
         hierarchy.check_create("part", p["parent"])
     except HierarchyError as e:

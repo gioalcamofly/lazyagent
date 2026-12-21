@@ -1,0 +1,59 @@
+{
+  "case": "orchestrator_retire/project",
+  "method": "orchestrator_retire",
+  "params": {
+    "id": "billing",
+    "items_to": "orch:bugs",
+    "note": "the epic is closed"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "closed_items": 0,
+      "decision_id": null,
+      "dry_run": false,
+      "folder": null,
+      "holds_ended": [],
+      "id": "billing",
+      "items": [
+        {
+          "base_mismatch": null,
+          "from": "billing",
+          "key": "repo:docs-index"
+        },
+        {
+          "base_mismatch": null,
+          "from": "billing.api",
+          "key": "repo:export-csv"
+        }
+      ],
+      "items_to": "bugs",
+      "level": "project",
+      "open_briefs": [],
+      "outcome": "retired",
+      "passes": [],
+      "rerouted": [],
+      "retired": [
+        "billing.api",
+        "billing"
+      ],
+      "sessions": [
+        {
+          "id": "billing.api",
+          "restorable": 0,
+          "running": false,
+          "subagent": false
+        },
+        {
+          "id": "billing",
+          "restorable": 0,
+          "running": false,
+          "subagent": false
+        }
+      ],
+      "title": "Billing rework",
+      "worker_path": null,
+      "workers": []
+    }
+  }
+}

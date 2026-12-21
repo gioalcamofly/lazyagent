@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import hierarchy as hierarchy_mod
+from lazyagent.engine.events import HIERARCHY_CHANGED
 from lazyagent.engine.hierarchy import MAIN, USER, HierarchyError
 
 if TYPE_CHECKING:
@@ -58,13 +59,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-HIERARCHY_CHANGED = "hierarchy.changed"
 NOTE_CHARS = 200
 
 
 def changed(engine: Engine, change: str, **data: Any) -> None:
-    """Emit ``hierarchy.changed {change, ...}``: ``created``, ``moved`` (an
-    orchestrator) or ``item_moved``."""
+    """Emit ``hierarchy.changed {change, ...}``: ``created``, ``moved``,
+    ``retired`` (an orchestrator) or ``item_moved``."""
     engine.events.emit(HIERARCHY_CHANGED, {"change": change, **data})
 
 
