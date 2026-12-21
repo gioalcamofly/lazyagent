@@ -422,14 +422,13 @@ async def test_real_worktrees(tmp_path):
     engine.refresh_worktrees()
     assert (_owner(engine, "repo:typo"), _owner(engine, "repo:feat-2")) == ("billing", "bugs")
 
-    # A rebase that stops on a conflict: detached, still the project's.
+    # A rebase that stops on a conflict: still its branch, and the project's.
     commit(root, "theirs")
     commit(work, "ours")
     assert git(work, "rebase", "main", check=False).returncode != 0
     engine.refresh_worktrees()
-    assert engine.worktree(str(work)).branch is None
-    key = engine.status.key_of(str(work))
-    assert _owner(engine, key) == "billing" and key not in h.owners
+    assert engine.worktree(str(work)).branch == "typo"
+    assert _owner(engine, "repo:typo") == "billing"
     git(work, "rebase", "--abort")
     engine.refresh_worktrees()
     assert _owner(engine, "repo:typo") == "billing"

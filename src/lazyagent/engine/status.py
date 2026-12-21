@@ -594,6 +594,7 @@ _TOMB_STATE = {
     "done": "closed by you",
     "dropped": "dropped by you",
     "worktree_removed": "worktree removed",
+    "switched": "worktree switched branch",
 }
 
 
@@ -1507,8 +1508,9 @@ class StatusProjection:
         self._actors[key] = actor
 
     def _close(self, rows: dict[str, dict[str, Any]], now: float) -> None:
-        """Tombstones: an item that became done or lost its worktree is
-        closed (its open briefs expire); a removed one stays a done row for
+        """Tombstones: an item that became done or lost its worktree (it is
+        gone, or on another branch now) is closed (its open briefs expire;
+        its agent's went with it, worktree_items.py); it stays a done row for
         :data:`overlay.TOMBSTONE`, then what was kept for it goes."""
         overlay = self._engine.overlay
         decisions = self._engine.decisions
@@ -1535,8 +1537,16 @@ class StatusProjection:
         # A proposal about an orchestrator (orch:<id>) has no row to lose.
         known = {k for k in known if not k.startswith(ORCH_REF)}
         for key in known - set(rows) - set(overlay.closed):
-            if overlay.close(key, "worktree_removed", now, self._last_rows.get(key)):
-                decisions.expire_item(key, "worktree_removed")
+            last = self._last_rows.get(key)
+            now_on = self.key_of(last["path"]) if last is not None else None
+            switched = now_on is not None and now_on != key
+            how = "switched" if switched else "worktree_removed"
+            if overlay.close(key, how, now, last):
+                decisions.expire_item(key, how)
+            if switched and last["branch"] is None:
+                # A detached head's commit that is no longer checked out: not
+                # an item anyone closed.
+                overlay.forget(key)
         for key, tomb in list(overlay.closed.items()):
             if key in rows:
                 continue
@@ -1545,7 +1555,8 @@ class StatusProjection:
                 continue
             rows[key] = tombstone_row(key, tomb, repo_name(self._engine))
         self._last_rows = {
-            k: {"title": r["title"], "branch": r["branch"], "urls": r["urls"]}
+            k: {"title": r["title"], "branch": r["branch"], "urls": r["urls"],
+                "path": r["worktree_path"]}
             for k, r in rows.items()
             if r["worktree_path"] is not None
         }

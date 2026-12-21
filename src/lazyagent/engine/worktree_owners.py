@@ -17,8 +17,9 @@ made again: those are how a worktree is reused for something else. A branch
 left with no owner is recorded as main's (``seen``: any creator or feeder
 still beats it), so coming back to it does not inherit either.
 
-A detached HEAD (a rebase, a bisect) records nothing: its item reads the
-owner of the branch it left, in memory (``Hierarchy.detached``).
+A detached HEAD records nothing: its item reads the owner of the branch it
+left, in memory (``Hierarchy.detached``). A rebase or a bisect is not one:
+the worktree stays on its branch until it ends (``WorktreeManager.list``).
 
 It runs each time the worktrees are listed, before anyone hears of the new
 list, and writes the store only when something changed.

@@ -39,9 +39,12 @@ The rows themselves stay a projection (status.py); this store keeps only:
 - **released**, the orchestrator's (or a holding agent's) last release of a
   pass or a hold on each item (``{outcome, note, at, by?}``, ``by`` only for
   an agent): the row's note for :data:`RELEASED_FOR`.
-- **spawned**, who spawned each agent of an item (``{by, at, path?}``:
-  ``orchestrator``, or ``agent:<id>`` with its worktree ``path``), whose
-  finished work that spawner holds first: claims.py.
+- **spawned**, who spawned each agent of an item (``{by, at, path?,
+  worktree?, moved?}``: ``orchestrator``, or ``agent:<id>`` with its
+  worktree ``path``), whose finished work that spawner holds first:
+  claims.py. ``worktree`` is the spawned agent's own: the record follows it
+  to another branch (worktree_items.py), as its report and briefs do;
+  ``moved``: the item had moved to another owner since.
 - **delegations**, inbox items the user delegated to the branch's agent
   (delegation.py).
 - **orchestrator_report**, the orchestrator's own last ``status_report``
@@ -555,10 +558,13 @@ class Overlay:
         return r
 
     def set_spawned(self, key: str, agent_id: str, by: str, now: float,
-                    path: str = "") -> None:
-        """``agent_id`` on ``key`` was spawned by ``by``: ``orchestrator``, or
-        ``agent:<id>`` with ``path``, that agent's worktree."""
+                    path: str = "", worktree: str = "") -> None:
+        """``agent_id`` on ``key``, in ``worktree``, was spawned by ``by``:
+        ``orchestrator``, or ``agent:<id>`` with ``path``, that agent's
+        worktree."""
         record: dict[str, Any] = {"by": by, "at": now}
+        if worktree:
+            record["worktree"] = worktree
         if path:
             record["path"] = path
         self.spawned.setdefault(key, {})[agent_id] = record
@@ -739,6 +745,27 @@ class Overlay:
         self._report_runs[key] = state.background_runs if state is not None else 0
         self.changed()
         return r
+
+    def take_report(self, key: str) -> tuple[dict[str, Any], int | None, int | None]:
+        """``key``'s report off its item, to :meth:`put_report` on another
+        (its worktree switched branch)."""
+        return (self.reports.pop(key), self._report_turns.pop(key, None),
+                self._report_runs.pop(key, None))
+
+    def put_report(self, key: str,
+                   taken: tuple[dict[str, Any], int | None, int | None]) -> None:
+        """Put a taken report on ``key``, unless a newer one is there."""
+        report, turn, runs = taken
+        there = self.reports.get(key)
+        if there is not None and there["at"] > report["at"]:
+            return
+        self.reports[key] = report
+        for table, value in ((self._report_turns, turn), (self._report_runs, runs)):
+            if value is None:
+                table.pop(key, None)
+            else:
+                table[key] = value
+        self.changed()
 
     def working(self, key: str) -> dict[str, Any] | None:
         """``key``'s report while its ball holds (the agent said where the

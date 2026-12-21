@@ -81,7 +81,7 @@ Each phase is its own branch from up-to-date `develop`, merged with `--no-ff` on
   "gestures": {"<key>": {"kind": "label", "ball": "others", "text": "QA", "fingerprint": "...", "at": 0}},
   "reports":  {"<key>": {"ball": null, "note": "...", "needs_user": true, "by": "a2", "at": 0}},
   "external": {"ext:<url>": {"title": "...", "priority": "medium", "ball": "others", "state": "with QA", "needs_user": false, "branch": null, "source": "planner", "expires_at": 0}},
-  "closed":   {"<key>": {"at": 0, "how": "merged" | "closed" | "dropped" | "worktree_removed"}},  // 24 h tombstones
+  "closed":   {"<key>": {"at": 0, "how": "merged" | "closed" | "dropped" | "worktree_removed" | "switched"}},  // 24 h tombstones
   "seen":     {"<client id>": {"*": 1761120000.0, "<key>": 1761121000.0}},   // last look, global and per item (I4)
   "timeline": {"<key>": [{"at": 0, "kind": "commit" | "ci" | "ball" | "state" | "notes" | "decision" | "review", "text": "…", "ref": "…"}]},  // ring: 50 entries, 7 days (I4)
   "decisions": {"<id>": {"key": "…", "agent": "a3", "brief": {…}, "state": "open" | "answered" | "resolved" | "withdrawn", "answer": {"choice": "B", "comment": "…", "at": 0}}}  // §5b; answered kept 30 days
@@ -474,6 +474,11 @@ Q-B34. Workers get no system prompt today; only the orchestrator does (`orchestr
   - A reported ball is placed like a tracker's (Q-B20): after rule 9, before 10.
   - `outward {kind, ref?, text?}` only adds a timeline entry by `agent:<id>`.
 - **Tombstones:** a row that becomes done (merged, PR closed, closed by the user) or loses its worktree is recorded in `closed` once, and its open briefs expire. A removed worktree's row stays a done row (`worktree removed`, hidden unless `include_done`) for 24 h, then `status.removed` and its gestures, report, timeline and seen marks go. This changes I1: a removed worktree now emits `status.updated` (done) first, `status.removed` a day later. A merged row whose worktree stays keeps its tombstone.
+- **A worktree that switches branch** (`engine/worktree_watch.py`, `engine/worktree_items.py`): the row is the new branch's, and the old branch's becomes a tombstone (`worktree switched branch`; a detached commit's leaves none).
+  - **Noticed** by the engine alone: every 2 s a thread lists `<git dir>/worktrees` and stats each worktree's `HEAD`, `gitdir` and `logs/HEAD` (about 1.7 ms for 41 worktrees, no subprocess). Only a difference runs `git worktree list` (about 7 ms, off the loop), and `worktrees.changed` goes out only when that list differs. When an agent stops running (its turn ended, it asks), the engine reads that one worktree's `HEAD` inline (about 0.1 ms) before it records the status.
+  - **Heads.** A commit on the same branch moves only `head`, which a park until "something changes", "already merged" and the decision view's "outdated" read: reported at once, then at most every 30 s, and whenever a turn ends.
+  - **Steady.** In a rebase or a bisect the worktree is on the branch it goes back to (`rebase-merge/head-name`, `rebase-apply/head-name`, `BISECT_START`). Any other detached HEAD is believed on the second look, or at a turn's end. When git fails, the list stays and is asked for again 2, 4 … 60 s later.
+  - **What follows** is about the agent: `spawned` (each record names its `worktree`), its report, its open briefs, passes and holds (a release with the old key still finds them). **What stays** is about the branch: gestures, "keep for me", owner approvals, attestations, the timeline; a delegation ends, its items were the old branch's. The PR info and diff caches of the worktree are dropped, answers in flight for the old branch are discarded, and `pr.exists` is unknown until the new branch's PR is read.
 - **Timeline** (ring per item: 50 entries, 7 days; `{at, kind, actor, text, ref?}`, no generated text):
   - `commit`: a newer branch commit time from the `for-each-ref` scan, at the commit's own time, ref the worktree head.
   - `ci`: CI turned green or red.
