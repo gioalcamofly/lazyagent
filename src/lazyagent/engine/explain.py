@@ -15,6 +15,7 @@ first match:
    same prompt. Never automatic: it starts a process;
 3. **the orchestrator is running**: the same prompt, with pointers to the
    item's notes, diff, CI and timeline;
+   (not for an orchestrator's own brief: only it knows why it asks);
 4. **none**: refused (the view disables the button and offers Open terminal
    and Pass to orchestrator).
 
@@ -38,6 +39,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from lazyagent.engine.decisions import OWN, asker, orch_actor
+from lazyagent.engine.hierarchy import session_orch
 from lazyagent.engine.overlay import one_line
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 
@@ -66,6 +69,13 @@ def cap_lines(text: str) -> tuple[str, bool]:
     lines = [line for line in lines if line]
     cut = len(lines) > MAX_LINES or any(len(line) >= LINE_CHARS for line in lines)
     return "\n".join(lines[:MAX_LINES]), cut
+
+
+def _who(slot: tuple[str, str]) -> str:
+    """The actor a session's agent is: ``agent:<id>``, ``orch:<id>`` or
+    ``orchestrator``."""
+    orch = session_orch(slot[0])
+    return orch_actor(orch) if orch is not None else f"agent:{slot[1]}"
 
 
 class Explainer:
@@ -99,9 +109,11 @@ class Explainer:
                 return entry
         return None
 
-    def route(self, path: str | None, agent: str | None) -> tuple[str | None, Any]:
+    def route(self, path: str | None, agent: str | None, *,
+              own: bool = False) -> tuple[str | None, Any]:
         """``(route, what)``: ``owner`` and the agent id, ``restore`` and the
-        restorable entry, ``orchestrator``, or ``(None, None)``."""
+        restorable entry, ``orchestrator`` (not for an orchestrator's ``own``
+        brief), or ``(None, None)``."""
         if path is not None:
             owner = self._owner(path, agent)
             if owner is not None:
@@ -109,7 +121,7 @@ class Explainer:
             entry = self._restorable(path, agent)
             if entry is not None:
                 return "restore", entry
-        if self._engine.first_responder.alive():
+        if not own and self._engine.first_responder.alive():
             return "orchestrator", None
         return None, None
 
@@ -129,11 +141,12 @@ class Explainer:
             if kind == "rebrief":
                 if record["state"] != "open":
                     raise ValueError(f"Decision {decision_id} is {record['state']}: no new brief")
-                if record.get("source") is not None:
+                if record.get("source") not in (None, OWN):
                     raise ValueError(f"Decision {decision_id} is not an agent's brief")
+            path, agent = asker(record)
             return {
                 "target": decision_id, "id": decision_id, "key": record["key"],
-                "worktree_path": record["worktree_path"], "agent": record["agent"],
+                "worktree_path": path, "agent": agent,
                 "record": record,
             }
         if kind == "rebrief":
@@ -171,7 +184,8 @@ class Explainer:
         if type(restore) is not bool:
             raise ValueError("restore must be a boolean")
         path, agent = target["worktree_path"], target["agent"]
-        route, what = self.route(path, agent)
+        record = target["record"] or {}
+        route, what = self.route(path, agent, own=record.get("source") == OWN)
         if route is None:
             raise ValueError(
                 "Nobody can explain it: its agent is not running and cannot be restored, "
@@ -197,7 +211,7 @@ class Explainer:
             "key": target["key"],
             "kind": kind,
             "route": route,
-            "to": "orchestrator" if route == "orchestrator" else f"agent:{agent}",
+            "to": "orchestrator" if route == "orchestrator" else _who((path, agent)),
             "agent": agent if route != "orchestrator" else target["agent"],
             "worktree_path": path,
             "state": "asked",
@@ -287,7 +301,7 @@ class Explainer:
         if slot[0] == ORCHESTRATOR_KEY:
             by = "orchestrator"
         elif (slot[0], slot[1]) == (req["worktree_path"], req["agent"]):
-            by = f"agent:{slot[1]}"
+            by = _who(slot)
         else:
             raise ValueError("Only the item's own agent or the orchestrator explains it")
         kept, cut = cap_lines(text)

@@ -428,6 +428,10 @@ class Engine:
             self.hierarchy.attach(hierarchy_path(self.repo_root))
         # The first listing came before the config and the store.
         worktree_owners.follow(self)
+        if self.manifest is not None and self.repo_root:
+            from lazyagent.engine.projects import refresh_mandates
+
+            refresh_mandates(self)
         self.actionables.start()
         self.status.start()
         if (

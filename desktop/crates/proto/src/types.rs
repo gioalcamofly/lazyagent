@@ -868,6 +868,9 @@ pub struct OrchestratorRetired {
     pub closed_items: u32,
     pub rerouted: Vec<RetiredBrief>,
     pub open_briefs: Vec<String>,
+    /// What it and its parts asked the user themselves: closed with it.
+    #[serde(default)]
+    pub own_briefs: Vec<String>,
     pub holds_ended: Vec<RetiredHold>,
     pub passes: Vec<String>,
     pub sessions: Vec<RetiredSession>,
@@ -1553,9 +1556,16 @@ pub struct Decision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revertible: Option<bool>,
     /// `question` (a routed plain question) · `auto_delegate` (the
-    /// engine's); absent for a brief.
+    /// engine's) · `retire` (main proposes to retire a project) ·
+    /// `orchestrator` (one asks for itself); absent for an agent's brief.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// `orchestrator`: who asks (`main` or its id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orch: Option<String>,
+    /// `orchestrator`: the worktree its evidence is read in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_path: Option<String>,
     /// `{at, mandate}`: when it went to the orchestrator first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routed: Option<Value>,
@@ -1829,6 +1839,10 @@ pub struct Actionable {
     /// An `attestation_confirm` item's attestation (feature `ci_attest`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation: Option<Attestation>,
+    /// An orchestrator's own item (its session's dialog, its brief), on no
+    /// work item: that orchestrator (feature `hierarchy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<RowOwner>,
     /// The branch's agent can resolve it (Delegate, d) / the orchestrator can
     /// act on it (Pass, ⇧O): the catalog's (feature `item_capabilities`,
     /// I4h). Older engines: absent.

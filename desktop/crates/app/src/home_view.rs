@@ -917,7 +917,7 @@ impl State {
         if let Some(agent) = line.agent() {
             self.tabs.insert(place.clone(), agent);
         }
-        self.selected = Some(place);
+        self.selected = Some(home::place_key(&place));
         self.leave_home();
         self.focus_request = Some(Focus::Agent);
     }
@@ -2664,8 +2664,8 @@ pub fn engine_answer_text(d: &Decision) -> String {
 /// Ctrl+Enter answers), what was tried, reversibility, evidence.
 fn brief_ui(ui: &mut Ui, t: &Theme, d: &Decision, view: bool, picked: Option<&str>, acts: &mut Vec<Act>, l: &Line) {
     if !d.valid && !engine_brief(d) {
-        ui.label(RichText::new(format!("agent {} asks: {}", d.agent, d.brief.question)).color(t.text));
-        ui.label(RichText::new("Answer it in the agent's terminal (o).").small().color(t.muted));
+        ui.label(RichText::new(format!("{} asks: {}", home::asker(d), d.brief.question)).color(t.text));
+        ui.label(RichText::new("Answer it in its terminal (o).").small().color(t.muted));
         return;
     }
     ui.label(RichText::new(&d.brief.question).strong().color(t.text));

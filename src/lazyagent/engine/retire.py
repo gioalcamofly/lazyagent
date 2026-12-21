@@ -32,7 +32,9 @@ What happens, in one call (nothing changes if it is refused):
    ``max_projects`` / ``max_parts_per_project`` and its colour. Its id is not
    reused (``orchestrator_create`` refuses it and says why): its folder is
    kept, with its files.
-5. One ``hierarchy.changed {change: "retired"}`` per orchestrator retired,
+5. **Its own open questions to the user close** (``own_briefs``, its parts'
+   too): nobody is left to act on the answer.
+6. One ``hierarchy.changed {change: "retired"}`` per orchestrator retired,
    parts first, and a line to the new owner's session if it runs.
 
 It never deletes a branch, a worktree or a folder, and never stops an agent
@@ -157,7 +159,7 @@ def _empty(record: Orchestrator, dry_run: bool) -> dict[str, Any]:
     return {
         "id": record.id, "level": record.level, "title": record.title, "outcome": "retired",
         "dry_run": dry_run, "items_to": None, "retired": [], "items": [], "closed_items": 0,
-        "rerouted": [], "open_briefs": [], "holds_ended": [], "passes": [], "sessions": [],
+        "rerouted": [], "open_briefs": [], "own_briefs": [], "holds_ended": [], "passes": [], "sessions": [],
         "workers": [], "folder": record.folder, "worker_path": record.worker_path,
         "decision_id": None,
     }
@@ -233,6 +235,7 @@ def _plan(engine: Engine, record: Orchestrator, dest: Orchestrator, by: str) -> 
                                                   hierarchy_mod.owner_of(engine, brief["key"]))})
     out["holds_ended"] += [{"key": k, "holder": h}
                            for k, h in _stray_holds(engine, nodes, open_items)]
+    out["own_briefs"] = [r["id"] for r in engine.decisions.own_open(nodes)]
     out["passes"] = [k for k in open_items if k in engine.claims.active]
     for oid in nodes[::-1]:
         out["sessions"].append({
@@ -287,7 +290,10 @@ def _apply(engine: Engine, record: Orchestrator, dest: Orchestrator, *, by: str,
         was = moves._routed_holder(brief)
         out["rerouted"].append({"id": brief["id"], "key": brief["key"], "from": was,
                                 "to": engine.first_responder.reroute(brief, now, why)})
-    # 5. The notes, the open proposals about them, the events, the new owner.
+    # 5. Its own questions.
+    for brief in engine.decisions.own_open(nodes):
+        engine.decisions.close(brief, "expired", now, actor, f"expired: {why}")
+    # 6. The notes, the open proposals about them, the events, the new owner.
     text = f"{why} by {actor}; its items ({len(open_items)} open) go to {moves._label(dest.id)}"
     line = f"{moves._date(now)} · {text}" + (f": {note}" if note else "")
     for oid in dict.fromkeys((record.id, record.parent or MAIN, dest.id)):
@@ -360,7 +366,7 @@ def _propose(engine: Engine, record: Orchestrator, dest: Orchestrator,
     brief = next((r for r in old if r["retire"] == about), None)
     if brief is None:
         brief = decisions.retire_brief(
-            key=ref(record.id), worktree_path=engine.repo_root, about=about, now=now,
+            key=ref(record.id), about=about, now=now,
             question=f"Retire the {record.level} \"{record.title}\" (orch:{record.id})?",
             tried=(f"Why: {note}\n" if note else "") + summary(plan),
             accept=f"its open items go to {moves._label(dest.id)}; its session stops; "
@@ -401,6 +407,8 @@ def summary(plan: dict[str, Any]) -> str:
         lines.append("Briefs re-routed: " + ", ".join(
             f"{b['id']} to {'you' if b['to'] is None else moves._label(b['to'])}"
             for b in plan["rerouted"]))
+    if plan.get("own_briefs"):
+        lines.append(f"Its own questions to you close: {', '.join(plan['own_briefs'])}")
     if plan["holds_ended"]:
         lines.append("Holds ended: " + ", ".join(h["key"] for h in plan["holds_ended"]))
     if plan["passes"]:

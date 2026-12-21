@@ -1765,6 +1765,39 @@ class EngineMethods:
             raise ValueError(f"No work item for {path}")
         return path, agent_id, key
 
+    def _asking(self, params: dict, what: str) -> tuple[str, str, str | None, str | None]:
+        """``(session key or worktree_path, agent_id, work item key,
+        orchestrator)`` of who asks the user: an orchestrator's session
+        (main, a project or a part: no work item of its own), or a worker
+        (no orchestrator)."""
+        role, slot = self._caller(params)
+        own = hierarchy_mod.MAIN if role == ORCHESTRATOR_BY else self._project_caller(slot)
+        if own is not None:
+            assert slot is not None
+            return slot[0], slot[1], None, own
+        path, agent_id, key = self._worker(params, what)
+        return path, agent_id, key, None
+
+    def _own_key(self, own: str, key: Any) -> str:
+        """Where orchestrator ``own`` puts its brief: ``key``, one of its
+        items (a row key or a branch), else on its own (``orch:<id>``)."""
+        from lazyagent.engine.status import repo_name
+
+        ref = hierarchy_mod.ref(own)
+        if key is None or key == ref:
+            return ref
+        if not isinstance(key, str) or not key:
+            raise ValueError("key must be a work item key")
+        status = self._engine.status
+        full = f"{repo_name(self._engine)}:{key}"
+        if status.path_of(key) is None:
+            if status.path_of(full) is None:
+                raise ValueError(f"No work item {key!r}: leave key out to ask on your own")
+            key = full
+        if own != hierarchy_mod.MAIN:
+            hierarchy_mod.check_scope(self._engine, own, key, key)
+        return key
+
     async def status_report(self, params: dict) -> Any:
         """An agent reports on its own work item. Params: note (one line),
         ball (agent, others, stalled; optional), needs_user (bool), outward
@@ -1785,11 +1818,19 @@ class EngineMethods:
             raise ValueError("note must be a string")
         project = self._project_caller(slot)
         if role == ORCHESTRATOR_BY or project is not None:
-            if params.get("ball") is not None or params.get("needs_user") \
+            if params.get("needs_user"):
+                raise ValueError(
+                    "An orchestrator asks the user with a brief, not with needs_user: call "
+                    "request_decision (question, 2-4 options, your recommendation, evidence; "
+                    "key=<item> when it is about one of your items). It shows on Home and the "
+                    "answer comes back to you"
+                )
+            if params.get("ball") is not None \
                     or params.get("outward") is not None or params.get("until") is not None:
                 raise ValueError(
                     "The orchestrator reports only a note (what it is doing now): ball, "
-                    "needs_user, outward and until are for a worker's own work item"
+                    "outward and until are for a worker's own work item. A choice for the "
+                    "user is a brief: request_decision"
                 )
             if not note.strip():
                 raise ValueError("note is required: what you are doing now, in one line")
@@ -1899,9 +1940,11 @@ class EngineMethods:
         recommendation (an option's key), tried, evidence [{kind: diff |
         log | file | notes | url, ...}] (1-8), reversible (yes, partly, no),
         impact_if_wrong, class? (deep, quick), blocking?, replaces? (one of
-        its open briefs), caller (the agent's token)."""
+        its open briefs), caller (the agent's token). An orchestrator's
+        token asks for itself, straight to the user: ``key?`` puts the brief
+        on one of its items (decisions.py, "An orchestrator's own brief")."""
         engine = self._engine
-        by = None
+        by = own = root = None
         role, _ = self._caller(params)
         old = engine.explainer.rebrief_for_orchestrator(params.get("replaces"))
         if role == ORCHESTRATOR_BY and old is not None:
@@ -1909,8 +1952,16 @@ class EngineMethods:
             # not running): it writes it for that agent's work item.
             path, agent_id, key, by = old["worktree_path"], old["agent"], old["key"], "orchestrator"
         else:
-            path, agent_id, key = self._worker(params, "request_decision")
-        head = await engine.head_sha(path)
+            path, agent_id, item, own = self._asking(params, "request_decision")
+            if own is not None:
+                key = self._own_key(own, params.get("key"))
+                root = engine.status.path_of(key) or engine.repo_root
+            elif params.get("key") not in (None, item):
+                raise ValueError("key is an orchestrator's: your brief is on your own work item")
+            else:
+                key = item
+        alone = own is not None and key == hierarchy_mod.ref(own)
+        head = None if alone else await engine.head_sha(root or path)
         record, message = engine.decisions.request(
             params,
             key=key,
@@ -1919,13 +1970,16 @@ class EngineMethods:
             head=head,
             now=engine.status.clock(),
             by=by,
+            own=own,
+            root=root,
         )
         engine.status.flush()
         return {"decision": record, "message": message}
 
     async def decision_withdraw(self, params: dict) -> Any:
-        """An agent withdraws one of its open briefs. Params: id, caller."""
-        path, agent_id, _ = self._worker(params, "decision_withdraw")
+        """An agent (or an orchestrator) withdraws one of its open briefs.
+        Params: id, caller."""
+        path, agent_id, _, _ = self._asking(params, "decision_withdraw")
         record = self._engine.decisions.withdraw(
             _decision_id(params), path, agent_id, self._engine.status.clock()
         )

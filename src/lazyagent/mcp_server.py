@@ -673,7 +673,9 @@ async def orchestrator_release(key: str, outcome: str, note: str = "") -> dict:
 
     Call it once you have dealt with the item (``outcome="done"``), or to
     hand it back to the user (``outcome="returned"`` with a short ``note``
-    saying what they need to decide; it shows in their Round). Either way
+    saying what they need to decide; it shows in their Round). ``done``
+    says nothing there waits for the user: with a note like "waiting for
+    your decision" it is wrong, use ``returned``. Either way
     the note shows on the row ("orchestrator: <note>") and on its timeline,
     so always say in a few words what you did. A claim or hold you never
     release lapses at its ``until`` and goes back to the user. An engine
@@ -1226,7 +1228,8 @@ async def status_report(
     on the row with its age. The orchestrator (main, or a project's): call
     it with only a ``note`` saying what you are doing now (e.g. "verifying
     feat-x's fix"); the user sees it on Home. ``ball``, ``needs_user`` and
-    ``outward`` are refused for you.
+    ``outward`` are refused for you: a choice for the user is a
+    ``request_decision`` brief, never only a note.
 
     Args:
         note: One line (≤ 200 chars), e.g. "PR up, waiting for QA".
@@ -1355,6 +1358,7 @@ async def request_decision(
     decision_class: str = "deep",
     blocking: bool = False,
     replaces: str | None = None,
+    key: str | None = None,
 ) -> dict:
     """Ask the user for a choice that needs reading: a decision brief. It
     waits in the user's "To sit down with" zone, with your evidence beside
@@ -1386,6 +1390,11 @@ async def request_decision(
         reversible: "yes" | "partly" | "no"
         impact_if_wrong: "slower failures under load"
 
+    An orchestrator (main, a project's or a part's) asks the same way, for
+    itself: the brief goes straight to the user, under its name, and the
+    answer comes to its session. Its evidence paths are relative to its
+    folder or the repo (with ``key``, to that item's worktree).
+
     Paths are relative to your worktree (outside it they are dropped); a
     diff or file is pinned to your branch head unless you give ``sha``.
 
@@ -1403,6 +1412,8 @@ async def request_decision(
         replaces: The id of one of your open briefs this one replaces; also
             the answer to "The user asks for a new brief instead of ..."
             (the orchestrator may write that one when it was asked).
+        key: Orchestrators only: one of your work items, when the choice is
+            about it (its row then shows it). Leave it out otherwise.
 
     Returns:
         Object with ``decision`` (its id, state, class, valid, ...) and
@@ -1422,6 +1433,8 @@ async def request_decision(
     }
     if replaces is not None:
         params["replaces"] = replaces
+    if key is not None:
+        params["key"] = key
     return await _get_client().call("request_decision", _add_caller(params))
 
 

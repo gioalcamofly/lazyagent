@@ -413,7 +413,7 @@ async def test_with_no_owner_the_orchestrator_writes_the_new_brief():
     _gone(engine, FEAT, "a1")
     methods = EngineMethods(engine)
     # Not asked: the orchestrator writes no briefs.
-    with pytest.raises(ValueError, match="not the orchestrator"):
+    with pytest.raises(ValueError, match="replaces must be one of your open briefs"):
         await methods.request_decision({**BRIEF, "replaces": "d1", "caller": "tok-orch"})
     await methods.decision_rebrief_request({"id": "d1"})
     await _settle(engine)

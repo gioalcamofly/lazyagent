@@ -1509,6 +1509,40 @@ async def _():
     return await _call(_worker_engine(), "request_decision", dict(BRIEF))
 
 
+def _asking_orchestrator():
+    """billing's own session, and its token."""
+    engine = _hierarchy_engine()
+    add_session(engine, _session_in("__orch__:billing", ""), label="billing",
+                kind="orchestrator")
+    engine._tokens["tok-billing"] = ("__orch__:billing", "")
+    return engine
+
+
+OWN_BRIEF = {**BRIEF, "caller": "tok-billing",
+             "evidence": [{"kind": "url", "url": "https://example.com/plan"}]}
+
+
+@case("request_decision/by_a_project_orchestrator")
+async def _():
+    """A project's own brief: on no work item, straight to the user."""
+    return await _call(_asking_orchestrator(), "request_decision", OWN_BRIEF)
+
+
+@case("request_decision/by_an_orchestrator_on_its_item")
+async def _():
+    return await _call(_asking_orchestrator(), "request_decision",
+                       {**OWN_BRIEF, "key": "repo:docs-index"})
+
+
+@case("actionables_list/an_orchestrators_brief")
+async def _():
+    from lazyagent.engine.methods import EngineMethods
+
+    engine = _asking_orchestrator()
+    await EngineMethods(engine).request_decision(OWN_BRIEF)
+    return await _call(engine, "actionables_list", {})
+
+
 @case("request_decision/no_evidence_is_quick")
 async def _():
     return await _call(

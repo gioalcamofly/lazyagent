@@ -85,6 +85,8 @@ pub struct Top {
     /// The engine's (feature `item_capabilities`); None from older ones.
     pub delegable: Option<bool>,
     pub passable: Option<bool>,
+    /// The orchestrator whose own item it is, on no work item.
+    pub owner: Option<lazyagent_proto::types::RowOwner>,
 }
 
 impl Top {
@@ -203,9 +205,10 @@ pub fn project_of(line: &Line) -> Option<&lazyagent_proto::types::RowProject> {
 }
 
 /// The orchestrator that owns a line's work item (feature `hierarchy`, on
-/// every row while it is on); None while it is off.
+/// every row while it is on), or whose own item it is; None while it is off.
 pub fn owner_of(line: &Line) -> Option<&lazyagent_proto::types::RowOwner> {
-    line.row.as_ref().and_then(|r| r.owner.as_ref())
+    let own = || line.top.as_ref().and_then(|t| t.owner.as_ref());
+    line.row.as_ref().and_then(|r| r.owner.as_ref()).or_else(own)
 }
 
 /// Who escalated the line's brief to the user (`⇡ escalated by billing`).
@@ -645,6 +648,27 @@ fn top_of(item: &Actionable) -> Top {
         attestation: item.attestation.clone(),
         delegable: item.delegable,
         passable: item.passable,
+        owner: item.owner.clone(),
+    }
+}
+
+/// Who asks a brief, in words: "agent a2", "the orchestrator" (main),
+/// "orchestrator billing".
+pub fn asker(d: &Decision) -> String {
+    match (d.source.as_deref(), d.orch.as_deref()) {
+        (Some("retire"), _) | (Some("orchestrator"), None | Some("main")) => "the orchestrator".into(),
+        (Some("orchestrator"), Some(id)) => format!("orchestrator {id}"),
+        _ => format!("agent {}", d.agent),
+    }
+}
+
+/// The selection key of a line's place: a project's or a part's session
+/// (`__orch__:billing`) is its page (`orch:billing`); a worktree and main
+/// are themselves.
+pub fn place_key(place: &str) -> String {
+    match place.strip_prefix("__orch__:") {
+        Some(id) => crate::sidebar_cards::orch_key(id),
+        None => place.to_string(),
     }
 }
 
@@ -797,11 +821,13 @@ struct Loose {
     place: Option<String>,
 }
 
-/// Items with no work item, one line per place (the orchestrator; a job).
+/// Items with no work item, one line per place (the orchestrator; a job);
+/// each brief is a line of its own, however many one orchestrator has.
 fn loose_lines(items: impl Iterator<Item = Loose>) -> Vec<Line> {
     let mut groups: BTreeMap<String, Vec<Loose>> = BTreeMap::new();
     for it in items {
-        let group = it.place.clone().unwrap_or_else(|| it.top.id.clone());
+        let place = it.place.clone().filter(|_| it.top.decision_id.is_none());
+        let group = place.unwrap_or_else(|| it.top.id.clone());
         groups.entry(group).or_default().push(it);
     }
     groups
@@ -810,9 +836,16 @@ fn loose_lines(items: impl Iterator<Item = Loose>) -> Vec<Line> {
             its.sort_by(|a, b| {
                 a.zone.cmp(&b.zone).then(b.blocks.cmp(&a.blocks)).then(a.top.since.total_cmp(&b.top.since))
             });
-            let Loose { top, zone, state, blocks, place } = its[0].clone();
+            let Loose { top, zone, mut state, blocks, place } = its[0].clone();
+            if top.decision_id.is_some() && place.is_some() {
+                // Its name says who asks: the question, not five words of it.
+                state = top.label.clone();
+            }
+            let project = top.owner.as_ref().filter(|o| o.level != "main");
             let name = if place.as_deref() == Some(ORCHESTRATOR_KEY) {
                 "orchestrator".to_string()
+            } else if let Some(o) = project {
+                o.title.clone()
             } else if place.is_none() {
                 top.label.clone()
             } else {
@@ -891,6 +924,7 @@ pub fn fallback_lines(
         attestation: None,
         delegable: None,
         passable: None,
+        owner: None,
     };
     let mut by_place: HashMap<&str, Vec<&attention::Item>> = HashMap::new();
     for i in items {

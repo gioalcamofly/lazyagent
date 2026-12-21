@@ -216,6 +216,9 @@ class Item:
     # The kind's unless the item says (a rule item: its rule's).
     delegable: bool | None = None
     passable: bool | None = None
+    # An orchestrator's own item (its session's dialog, its brief), on no
+    # work item: that orchestrator, as a row's owner (hierarchy.fact).
+    owner: dict[str, Any] | None = None
     # A live ask on a closed row; None: by its kind (ASK_KINDS).
     asks: bool | None = None
 
@@ -263,7 +266,8 @@ class Item:
             "delegable": self.can_delegate,
             "passable": self.can_pass,
         } | ({"rule_id": self.rule_id, "verb": self.verb} if self.rule_id is not None else {}) \
-          | ({"attestation": self.attestation} if self.attestation is not None else {})
+          | ({"attestation": self.attestation} if self.attestation is not None else {}) \
+          | ({"owner": self.owner} if self.owner is not None else {})
 
 
 # The kinds read from the PR info (and the item rules on it, the built-in
@@ -1062,6 +1066,7 @@ class ActionableQueue:
                 work = self.found_at.get(item.work_item or "") if item.kind in FOUND_KINDS else None
                 at = min(work, now) if work is not None else now
             item.since = since[item_id] = at
+            item.owner = self._owner(item)
         self._since = since
         self._items = found
 
@@ -1126,6 +1131,20 @@ class ActionableQueue:
         self._visible = visible
         self._save()
         return sorted(visible.values(), key=sort_key)
+
+    def _owner(self, item: Item) -> dict[str, Any] | None:
+        """The orchestrator whose session an item with no work item is from,
+        while the hierarchy is on: Home shows it under its project."""
+        from lazyagent.engine import hierarchy as hierarchy_mod
+
+        if item.work_item is not None or not item.worktree_path:
+            return None
+        orch_id = hierarchy_mod.session_orch(item.worktree_path)
+        engine = self._engine
+        if orch_id is None or not hierarchy_mod.enabled(engine) \
+                or engine.hierarchy.get(orch_id) is None:
+            return None
+        return engine.hierarchy.fact_of(orch_id)
 
     def _asks_after(self, item: Item, closed_at: float) -> bool:
         """The item is an ask, made after its row closed at ``closed_at``

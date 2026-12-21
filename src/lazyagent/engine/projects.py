@@ -67,6 +67,7 @@ from lazyagent.engine.hierarchy import (
     HierarchyError,
     Orchestrator,
 )
+from lazyagent.engine.notes import _atomic_write
 from lazyagent.engine.runtime import state_dir
 from lazyagent.engine.types import ORCHESTRATOR_KIND
 from lazyagent.models import default_base
@@ -160,6 +161,13 @@ def render_mandate(engine: Engine, record: Orchestrator, owner: str) -> str:
         "while the user is away, only quick reversible ones while present. Anything else: "
         f"`decision_escalate` (it goes to {escalation}). One you leave longer than "
         f"{window} min climbs on its own.",
+        "- **A choice only the user can make is a brief of your own**: "
+        "`request_decision` (question, 2-4 options, your recommendation, evidence; "
+        "`key=` when it is about one of your items). It goes straight to the user's "
+        "Home, and the answer comes to you as a line \"Decision <id>: …\". Never leave "
+        "it only in your terminal, in a `status_report` note or in the note of a "
+        "release: the user is not told. `orchestrator_release(key, \"done\", ...)` says "
+        "nothing waits there; when the item waits for the user, use `\"returned\"`.",
         "- Small changes go to the project worker, never to a fresh spawn; spawn a "
         "separate worker for large tasks, tasks that run in parallel with the worker's, "
         "and changes that need their own branch (a task PR into the base branch, a "
@@ -232,6 +240,13 @@ def render_part_mandate(engine: Engine, record: Orchestrator, owner: str) -> str
         "(`decision_answer`, with a reason); never a `reversible: no` one. Anything else: "
         f"`decision_escalate` (it goes to orch:{project.id}). One you leave longer than "
         f"{window} min climbs on its own.",
+        "- **A choice only the user can make is a brief of your own**: "
+        "`request_decision` (question, 2-4 options, your recommendation, evidence; "
+        "`key=` when it is about one of your items). It goes straight to the user's "
+        "Home, and the answer comes to you as a line \"Decision <id>: …\". Never leave "
+        "it only in your terminal, in a `status_report` note or in the note of a "
+        "release: the user is not told. `orchestrator_release(key, \"done\", ...)` says "
+        "nothing waits there; when the item waits for the user, use `\"returned\"`.",
         "- Small changes outside your scope go to the project's worker, through the "
         "project orchestrator.",
         "",
@@ -274,6 +289,33 @@ def write_mandate(engine: Engine, record: Orchestrator, to_default: str = "",
                                    owner or owner_section(record, to_default, scope)),
                     encoding="utf-8")
     return path
+
+
+def refresh_mandates(engine: Engine) -> None:
+    """Render the active projects' and parts' MANDATE.md again (the engine's
+    start), so an existing one follows the config and the rules of this
+    version. The owner's section stays as it is; a file that is gone, or that
+    has no such section any more, is left alone."""
+    if not hierarchy_mod.enabled(engine):
+        return
+    for record in list(engine.hierarchy.records.values()):
+        if record.id == MAIN or not record.active or not record.folder:
+            continue
+        path = Path(record.folder) / "MANDATE.md"
+        try:
+            text = path.read_text(encoding="utf-8")
+            owner = split_owner_section(text)
+            if owner is None:
+                log.warning("orchestrator %s: %s has no owner's section: left as it is",
+                            record.id, path)
+                continue
+            fresh = render_mandate(engine, record, owner)
+            if fresh != text:
+                _atomic_write(path, fresh.encode())
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError) as e:
+            log.warning("orchestrator %s: its MANDATE.md stays as it was: %s", record.id, e)
 
 
 def _write_new(path: Path, text: str) -> None:
@@ -343,6 +385,17 @@ def agents_md(engine: Engine, record: Orchestrator) -> str:
 # --- Prompts ---
 
 
+# How an orchestrator with a session asks the user (its MANDATE.md has it too).
+ASK_USER = (
+    "- **To ask the user for a choice, call `request_decision`** (a brief: question, 2-4 "
+    "options, your recommendation, evidence; `key=<item>` when it is about one of your "
+    "items), then end your turn: it shows on their Home under your name and the answer "
+    "comes to you as \"Decision <id>: …\". A question only in your terminal, in a "
+    "`status_report` note or in a release note reaches nobody. Release an item that waits "
+    "for the user as `\"returned\"`, never `\"done\"`.\n"
+)
+
+
 def project_prompt(engine: Engine, record: Orchestrator) -> str:
     """The project (or part) orchestrator's system prompt."""
     if record.level == "part":
@@ -381,11 +434,13 @@ def project_prompt(engine: Engine, record: Orchestrator) -> str:
            "changes MANDATE.md sends to the default branch.\n"
            if record.kind == "project" else
            "- Pseudo project: every PR targets the default branch.\n")
+        + ASK_USER
         + "- Worktrees you create and workers you spawn belong to this project; "
         "their finished turns are held for you.\n"
         "- Use lazyagent's MCP tools (status_list, orchestrator_list, create_worktree, "
         "spawn_agent with `model`, send_agent_input, orchestrator_hold / "
-        "orchestrator_release, decision_answer / decision_escalate, hierarchy_move "
+        "orchestrator_release, decision_answer / decision_escalate, request_decision, "
+        "hierarchy_move "
         "between this project and its parts). Briefs and "
         "questions of your workers come to you first: answer within MANDATE.md, else "
         "escalate (one hop: main, then the user). You act only on this project's "
@@ -420,7 +475,7 @@ def part_prompt(engine: Engine, record: Orchestrator) -> str:
             "spawn are yours; their finished turns are held for you. Briefs of your "
             "workers come to you first: answer quick ones within MANDATE.md, escalate "
             f"the rest (one hop: orch:{project.id}). You create no orchestrator and move "
-            "nothing. Answer the user in your terminal.\n"
+            "nothing. Answer the user in your terminal.\n" + ASK_USER
         )
     return (
         f"You are the **part orchestrator** \"{record.title}\" (orch:{record.id}) of the "

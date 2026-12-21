@@ -287,15 +287,16 @@ async def test_open_briefs_expire_when_the_item_closes():
     assert _items(engine) == []
 
 
-async def test_only_a_worker_asks():
+async def test_who_asks():
     engine = _engine()
     methods = EngineMethods(engine)
     with pytest.raises(ValueError, match="needs the agent's token"):
         await methods.request_decision(dict(BRIEF))
     _agent(engine, "", path=ORCHESTRATOR_KEY)
     engine._tokens["tok-orch"] = (ORCHESTRATOR_KEY, "")
-    with pytest.raises(ValueError, match="not the orchestrator"):
-        await methods.request_decision({**BRIEF, "caller": "tok-orch"})
+    # An orchestrator asks for itself (test_orchestrator_asks.py).
+    out = await methods.request_decision({**BRIEF, "caller": "tok-orch"})
+    assert (out["decision"]["key"], out["decision"]["holder"]) == ("orch:main", "user")
 
 
 async def test_get_and_list_and_the_timeline():
