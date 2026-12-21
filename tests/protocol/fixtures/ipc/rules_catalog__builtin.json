@@ -2477,14 +2477,14 @@
           "queue_off": false,
           "replaces": null,
           "says": "You parked the row, and something an agent asks waits there though the PR is merged or closed: it comes back when the park ends.",
-          "sentence": "Its PR is merged or closed, or already merged and your gesture is park and there are open inbox items its park hides and there are no open inbox items on the work item",
+          "sentence": "There are open inbox items its park hides and there are no open inbox items on the work item and its PR is merged or closed, or already merged and your gesture is park",
           "state_text": "waiting: \u2039reason\u203a / waiting (\u2039board\u203a) / parked until \u2039when\u203a / parked: \u2039reason\u203a",
           "then": {
             "ball": "you",
             "state_expr": "gesture.waiting ? waiting_text(gesture.source, gesture.text) : park_text(gesture.until, gesture.text)"
           },
           "verb": null,
-          "when": "item.closed and gesture.kind == \"park\" and items.parked > 0 and items.count == 0",
+          "when": "items.parked > 0 and items.count == 0 and item.closed and gesture.kind == \"park\"",
           "zone": "parked"
         },
         {
@@ -2533,14 +2533,14 @@
           "queue_off": false,
           "replaces": null,
           "says": "The PR is merged or closed (or you closed the row), and the orchestrator holds a question an agent asked there.",
-          "sentence": "(its PR is merged or closed, or already merged or your gesture is close) and who holds a routed item here is orchestrator",
+          "sentence": "Who holds a routed item here is orchestrator and (its PR is merged or closed, or already merged or your gesture is close)",
           "state_text": "orchestrator \u00b7 looking",
           "then": {
             "ball": "agent",
             "state": "orchestrator \u00b7 looking"
           },
           "verb": null,
-          "when": "(item.closed or gesture.kind == \"close\") and holder == \"orchestrator\"",
+          "when": "holder == \"orchestrator\" and (item.closed or gesture.kind == \"close\")",
           "zone": "flight"
         },
         {
@@ -2560,14 +2560,14 @@
           "queue_off": false,
           "replaces": null,
           "says": "The PR is merged or closed but an agent still works there: done again once its turn ends.",
-          "sentence": "Its PR is merged or closed, or already merged and there are agents at work and (your gesture is unknown or your gesture is not close)",
+          "sentence": "There are agents at work and its PR is merged or closed, or already merged and (your gesture is unknown or your gesture is not close)",
           "state_text": "working \u00b7 (merged / PR closed / already merged into \u2039the branch that already holds the head\u203a)",
           "then": {
             "ball": "agent",
             "state_expr": "\"working \u00b7 \" + (pr.state == \"merged\" ? \"merged\" : pr.state == \"closed\" ? \"PR closed\" : \"already merged into \" + pr.merged_into)"
           },
           "verb": null,
-          "when": "item.closed and agents.running > 0 and (unknown(gesture.kind) or gesture.kind != \"close\")",
+          "when": "agents.running > 0 and item.closed and (unknown(gesture.kind) or gesture.kind != \"close\")",
           "zone": "flight"
         },
         {

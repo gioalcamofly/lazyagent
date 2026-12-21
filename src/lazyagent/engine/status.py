@@ -195,8 +195,6 @@ class Facts:
     # The user's approval of the PR's head (engine/owner_approvals.py,
     # ApprovalFact), if one stands.
     owner_approval: Any = None
-    # Its open inbox items the row's park hides.
-    parked_items: int = 0
 
     @property
     def commit_time(self) -> float | None:
@@ -1388,7 +1386,9 @@ class StatusProjection:
             holder = "orchestrator" if key in held else None
             ctx = contexts[i] if contexts else None
             if key in parked:
-                facts = evolve(facts, parked_items=parked[key])
+                # How many of its items the park hides, with the park (a field
+                # of Facts would cost every row's copies).
+                facts = evolve(facts, gesture={**(facts.gesture or {}), "hides": parked[key]})
                 ctx = None
             if items or ctx is None or holder is not None or not (
                 claim is None and hold is None and delegation is None

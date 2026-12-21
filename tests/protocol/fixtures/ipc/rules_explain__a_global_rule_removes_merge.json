@@ -16,10 +16,10 @@
           "value": "false"
         },
         {
-          "failed": "item.closed",
+          "failed": "items.parked > 0",
           "id": "closed.parked",
           "origin": "builtin",
-          "said": "Its PR is merged or closed, or already merged",
+          "said": "There are open inbox items its park hides",
           "value": "false"
         },
         {
@@ -30,17 +30,17 @@
           "value": "false"
         },
         {
-          "failed": "(item.closed or gesture.kind == \"close\")",
+          "failed": "holder == \"orchestrator\"",
           "id": "closed.held",
           "origin": "builtin",
-          "said": "(its PR is merged or closed, or already merged or your gesture is close)",
+          "said": "Who holds a routed item here is orchestrator",
           "value": "false"
         },
         {
-          "failed": "item.closed",
+          "failed": "agents.running > 0",
           "id": "closed.working",
           "origin": "builtin",
-          "said": "Its PR is merged or closed, or already merged",
+          "said": "There are agents at work",
           "value": "false"
         },
         {

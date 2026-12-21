@@ -323,7 +323,7 @@ def _items_count(c: RowContext) -> Any:
 
 
 def _items_parked(c: RowContext) -> Any:
-    return UNKNOWN if c.facts.actionables is None else c.facts.parked_items
+    return UNKNOWN if c.facts.actionables is None else (c.facts.gesture or {}).get("hides", 0)
 
 
 def _item_closed(c: RowContext) -> Any:

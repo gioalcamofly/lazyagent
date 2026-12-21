@@ -37,7 +37,7 @@ id = "closed.parked"
 num = 7
 locked = true
 says = "You parked the row, and something an agent asks waits there though the PR is merged or closed: it comes back when the park ends."
-when = 'item.closed and gesture.kind == "park" and items.parked > 0 and items.count == 0'
+when = 'items.parked > 0 and items.count == 0 and item.closed and gesture.kind == "park"'
 [rule.then]
 ball = "you"
 state_expr = '''
@@ -64,7 +64,7 @@ id = "closed.held"
 num = 14
 locked = true
 says = "The PR is merged or closed (or you closed the row), and the orchestrator holds a question an agent asked there."
-when = '(item.closed or gesture.kind == "close") and holder == "orchestrator"'
+when = 'holder == "orchestrator" and (item.closed or gesture.kind == "close")'
 [rule.then]
 ball = "agent"
 state = "orchestrator · looking"
@@ -75,7 +75,7 @@ num = 9
 locked = true
 says = "The PR is merged or closed but an agent still works there: done again once its turn ends."
 when = '''
-item.closed and agents.running > 0
+agents.running > 0 and item.closed
 and (unknown(gesture.kind) or gesture.kind != "close")
 '''
 [rule.then]

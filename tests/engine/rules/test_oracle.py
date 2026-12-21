@@ -104,6 +104,7 @@ def random_facts(r: random.Random) -> tuple[Facts, float]:
             gesture["waiting"] = True
             if r.random() < 0.5:
                 gesture["source"] = "board"
+        gesture["hides"] = r.choice([0, 0, 1])
     elif g < 0.2:
         gesture = {"kind": "close", "at": NOW}
         if r.random() < 0.5:
@@ -140,7 +141,6 @@ def random_facts(r: random.Random) -> tuple[Facts, float]:
         else None,
         delegation=delegation,
         merged_into=_pick(r, "develop", "main", none=0.85),
-        parked_items=r.choice([0, 0, 1]),
         activity_at=_pick(r, NOW - 3600, NOW - 30 * 3600, none=0.7),
     )
     last_change = NOW - r.choice([0, 600, 23 * 3600, 25 * 3600, 48 * 3600])
@@ -219,7 +219,7 @@ def _closed(facts: Facts, last_change: float, stalled_hours: float, old):
     if facts.actionables:
         alone = replace(facts, gesture=None, pr=None, merged_into=None)
         return oracle.derive(alone, NOW, last_change, stalled_hours=stalled_hours)
-    if parked and facts.actionables is not None and facts.parked_items:
+    if parked and facts.actionables is not None and facts.gesture.get("hides"):
         under = replace(facts, pr=None, merged_into=None)
         return replace(oracle.derive(under, NOW, last_change, stalled_hours=stalled_hours),
                        ball="you")

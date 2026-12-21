@@ -16,10 +16,10 @@
           "value": "false"
         },
         {
-          "failed": "item.closed",
+          "failed": "items.parked > 0",
           "id": "closed.parked",
           "origin": "builtin",
-          "said": "Its PR is merged or closed, or already merged",
+          "said": "There are open inbox items its park hides",
           "value": "false"
         }
       ],

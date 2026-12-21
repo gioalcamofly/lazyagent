@@ -179,8 +179,8 @@ Each line's state comes from the first rule that matches, top to bottom. An unkn
 
 | verb | state | when | key |
 |---|---|---|---|
-| orchestrator | orchestrator · looking | (its PR is merged or closed, or already merged or your gesture is close) and who holds a routed item here is orchestrator |  |
-| agent | working · (merged / PR closed / already merged into ‹the branch that already holds the head›) | Its PR is merged or closed, or already merged and there are agents at work and (your gesture is unknown or your gesture is not close) |  |
+| orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator and (its PR is merged or closed, or already merged or your gesture is close) |  |
+| agent | working · (merged / PR closed / already merged into ‹the branch that already holds the head›) | There are agents at work and its PR is merged or closed, or already merged and (your gesture is unknown or your gesture is not close) |  |
 | orchestrator | orchestrator · looking | You passed it to the orchestrator |  |
 | orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |  |
 | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |  |
@@ -206,7 +206,7 @@ Each line's state comes from the first rule that matches, top to bottom. An unkn
 | verb | state | when | key |
 |---|---|---|---|
 | (the ball below) | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Your gesture is park and not (the top inbox item's level is known and the top inbox item's level is now) and its PR is not merged or closed, or already merged |  |
-| you | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Its PR is merged or closed, or already merged and your gesture is park and there are open inbox items its park hides and there are no open inbox items on the work item |  |
+| you | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | There are open inbox items its park hides and there are no open inbox items on the work item and its PR is merged or closed, or already merged and your gesture is park |  |
 
 ### Done
 
@@ -224,10 +224,10 @@ First match wins. *queue off*: rules for an engine without the inbox queue.
 | # | rule | ball | state | when |
 |---|---|---|---|---|
 | 1 | `park` (locked) | (the ball below) | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Your gesture is park and not (the top inbox item's level is known and the top inbox item's level is now) and its PR is not merged or closed, or already merged |
-| 2 | `closed.parked` (locked) | you | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | Its PR is merged or closed, or already merged and your gesture is park and there are open inbox items its park hides and there are no open inbox items on the work item |
+| 2 | `closed.parked` (locked) | you | waiting: ‹reason› / waiting (‹board›) / parked until ‹when› / parked: ‹reason› | There are open inbox items its park hides and there are no open inbox items on the work item and its PR is merged or closed, or already merged and your gesture is park |
 | 3 | `queue` (locked) | you | ‹the top inbox item's state› | There are open inbox items on the work item |
-| 4 | `closed.held` (locked) | orchestrator | orchestrator · looking | (its PR is merged or closed, or already merged or your gesture is close) and who holds a routed item here is orchestrator |
-| 5 | `closed.working` (locked) | agent | working · (merged / PR closed / already merged into ‹the branch that already holds the head›) | Its PR is merged or closed, or already merged and there are agents at work and (your gesture is unknown or your gesture is not close) |
+| 4 | `closed.held` (locked) | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator and (its PR is merged or closed, or already merged or your gesture is close) |
+| 5 | `closed.working` (locked) | agent | working · (merged / PR closed / already merged into ‹the branch that already holds the head›) | There are agents at work and its PR is merged or closed, or already merged and (your gesture is unknown or your gesture is not close) |
 | 6 | `closed.merged` (locked) | done | merged | The PR's state is merged |
 | 7 | `closed.pr_closed` (locked) | done | PR closed | The PR's state is closed |
 | 8 | `closed.already_merged` (locked) | done | already merged into ‹the branch that already holds the head› | The PR's state is open and there is a branch that already holds the head |
