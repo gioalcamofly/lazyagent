@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- With `[hierarchy] enabled`, a project or a part can be retired
+  (`orchestrator_retire {id, items_to?, dry_run?, note?}`, MCP and IPC; "Retire…"
+  in the menu of a project's card or a part's row in the desktop; `lazyagent orch
+  retire <id>` in a terminal, which shows what it does and asks first). Its open
+  items move to main, or to the orchestrator you choose (a part's go to its
+  project by default), with their briefs, as a move does; its parts retire with
+  it; its session stops, with its notes kept, and is not offered to restore. It
+  frees its place under `max_projects` and its colour. No folder, branch,
+  worktree or worker is touched, so a project whose worktree is gone retires
+  too. You may retire any but main, a project its own parts; the main
+  orchestrator only proposes it, with a brief you accept. A retired id is not
+  reused. The TUI's cards follow `hierarchy.changed` at once
 - With `[hierarchy] enabled`, a project's or a part's orchestrator whose
   session is not running (after an engine restart, or an exit) can be
   started like any agent: the desktop offers Start on its card (a part:

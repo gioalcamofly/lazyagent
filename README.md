@@ -397,7 +397,10 @@ remove = "git worktree remove ../{name}"
 # and the desktop's sidebars group the rows in one card per orchestrator, and
 # the desktop's Home groups by owner project, with a filter chip per project and
 # a strip of orchestrators. hierarchy_move (and `m` or a drag in the desktop's
-# card sidebar) gives an item another owner: its open briefs follow it. Off (the
+# card sidebar) gives an item another owner: its open briefs follow it.
+# orchestrator_retire ("Retire…" in a card's menu, or `lazyagent orch retire
+# <id>`) ends a project or a part: its open items go to main or to the one you
+# choose, its folder, notes, branches and worktrees stay. Off (the
 # default): no owner on the rows, nothing is recorded, and everything routes to
 # main as before.
 # enabled = false
