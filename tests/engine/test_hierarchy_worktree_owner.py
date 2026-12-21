@@ -221,6 +221,36 @@ def test_a_retired_owner_is_not_inherited():
     assert "repo:next" not in h.owners
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dest", [MAIN, "bugs"])
+@pytest.mark.parametrize("detached", [False, True])
+async def test_a_retired_projects_worktree_never_goes_back_to_it(tmp_path, dest, detached):
+    """orchestrator_retire, then switches in its worker worktree, with the
+    engine up and down: every branch is the new owner's."""
+    store = tmp_path / "h.json"
+    engine = _engine(store)
+    _switch(engine, WORK, "next")  # billing-rework is left behind, billing's
+    if detached:
+        _switch(engine, WORK, None)
+    assert _owner(engine, engine.status.key_of(WORK)) == "billing"
+    out = await EngineMethods(engine).orchestrator_retire({"id": "billing", "items_to": dest})
+    assert out["outcome"] == "retired"
+    assert _owner(engine, engine.status.key_of(WORK)) == dest
+
+    def switches(engine, new):
+        for branch in ("next", new, None, "billing-rework", f"{new}-2"):
+            _switch(engine, WORK, branch)
+            assert _owner(engine, engine.status.key_of(WORK)) == dest, branch
+
+    switches(engine, "later")
+    _put(engine, WORK, "while-down")
+    again = _engine(store, world=engine.world, tree=False)
+    assert not again.hierarchy.get("billing").active
+    assert _owner(again, "repo:while-down") == dest
+    switches(again, "after")
+    assert "billing" not in {o["owner"] for o in again.hierarchy.owners.values()}
+
+
 # --- Detached, the default branch, the main checkout, a reused path ---
 
 
