@@ -12,6 +12,8 @@
   (proposal 0014).
 - ``lazyagent trackers check [adapter] [repo]``: an issue-tracker adapter's
   config and credentials against its tracker, read-only (needs no engine).
+- ``lazyagent orch retire <id> [repo]``: retire a project or part orchestrator
+  (proposal 0015).
 - ``lazyagent prompts {install,status,uninstall,diff}``: lazyagent's guidance
   in your agent CLIs' prompts (:mod:`lazyagent.prompts.cli`).
 - ``lazyagent host …``: the TUI in a web page (experimental).
@@ -33,7 +35,7 @@ import sys
 from lazyagent import __version__
 
 SUBCOMMANDS = (
-    "engine", "status", "rules", "pr", "trackers", "prompts", "host", "mcp", "desktop", "update",
+    "engine", "status", "rules", "pr", "orch", "trackers", "prompts", "host", "mcp", "desktop", "update",
 )
 
 
@@ -49,6 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
         "credentials, read-only); "
         "lazyagent pr approve <branch|#n> [repo] [--revoke] (your approval of a PR's "
         "head, outside GitHub); "
+        "lazyagent orch retire <id> [repo] [--items-to ID] [--dry-run] (retire a project "
+        "or part orchestrator); "
         "lazyagent prompts {install,status,uninstall,diff} (lazyagent's guidance in "
         "your agent prompts); "
         "lazyagent host [repo] (the web "
@@ -97,6 +101,10 @@ def main(argv: list[str] | None = None) -> None:
         from lazyagent.engine.cli import pr_main
 
         sys.exit(pr_main(argv[1:]))
+    if argv[:1] == ["orch"]:
+        from lazyagent.engine.cli import orch_main
+
+        sys.exit(orch_main(argv[1:]))
     if argv[:1] == ["trackers"]:
         from lazyagent.engine.cli import trackers_main
 

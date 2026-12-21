@@ -113,3 +113,58 @@ def test_why_shows_the_standing_approval(engine_at, capsys):
     text = format_explain(result)
     assert "  owner  you approved aaaaaaa (cli): the PR's head" in text
     assert "lazyagent pr approve repo:feat --revoke" in text
+
+
+PLAN = {
+    "id": "billing", "level": "project", "title": "Billing", "outcome": "retired",
+    "dry_run": True, "items_to": "main", "retired": ["billing.api", "billing"],
+    "items": [{"key": "repo:feat", "from": "billing", "base_mismatch": None}],
+    "closed_items": 0, "rerouted": [], "open_briefs": [], "holds_ended": [], "passes": [],
+    "sessions": [{"id": "billing", "running": True, "restorable": 0, "subagent": False}],
+    "workers": [], "folder": "/srv/projects/billing", "worker_path": None, "decision_id": None,
+}
+
+
+def test_orch_retire_shows_the_dry_run_and_asks(engine_at, capsys, monkeypatch):
+    engine_at(PLAN)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    assert engine_cli.orch_main(["retire", "billing"]) == 1
+    assert engine_at.calls == [("orchestrator_retire", {"id": "billing", "dry_run": True})]
+    out = capsys.readouterr().out
+    assert 'Retire the project "Billing" (orch:billing):' in out
+    assert "1 open item to main: repo:feat" in out and "Parts retired with it: billing.api" in out
+    assert "Folder kept: /srv/projects/billing" in out and "Not retired" in out
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    with pytest.raises(SystemExit) as code:
+        cli.main(["orch", "retire", "billing", "--items-to", "docs", "--note", "done"])
+    assert code.value.code == 0
+    assert engine_at.calls[-1] == ("orchestrator_retire", {
+        "id": "billing", "items_to": "docs", "note": "done", "dry_run": False})
+    assert "billing: retired; 1 open item to main" in capsys.readouterr().out
+
+
+def test_orch_retire_without_a_terminal_or_with_yes(engine_at, capsys, monkeypatch):
+    engine_at(PLAN)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
+    assert engine_cli.orch_main(["retire", "billing"]) == 1
+    assert "pass --yes" in capsys.readouterr().err
+    assert engine_cli.orch_main(["retire", "billing", "--dry-run"]) == 0
+    assert all(params["dry_run"] for _, params in engine_at.calls)
+    assert engine_cli.orch_main(["retire", "billing", "--yes", "--json"]) == 0
+    assert engine_at.calls[-1] == ("orchestrator_retire", {"id": "billing", "dry_run": False})
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == PLAN
+    assert engine_cli.orch_main(["retire", "billing", "--json"]) == 2
+    assert engine_cli.orch_main([]) == 2
+
+
+def test_orch_retire_again_and_its_errors(engine_at, capsys):
+    engine_at({**PLAN, "outcome": "already_retired"})
+    assert engine_cli.orch_main(["retire", "billing"]) == 0
+    assert "billing: already retired" in capsys.readouterr().out
+    engine_at(RequestError(ErrorInfo("VALIDATION_ERROR", "main is never retired")))
+    assert engine_cli.orch_main(["retire", "main", "--yes"]) == 1
+    assert "lazyagent orch: main is never retired" in capsys.readouterr().err
+    engine_at(RequestError(ErrorInfo("UNKNOWN_METHOD", "Unknown method")))
+    assert engine_cli.orch_main(["retire", "billing"]) == 1
+    assert "restart it" in capsys.readouterr().err
