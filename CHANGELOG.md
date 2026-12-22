@@ -307,6 +307,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   failed with "Unable to create index.lock"
 - Nor does reading a worktree's diff: `git diff` rewrote the index, under its
   lock, when a file had a new timestamp and the same content
+- An edited `rules.toml` (yours, or a repo's once allowed) applies at once: the
+  next status pass, `lazyagent status` and `--why` read it. The engine looked at
+  the files only on its one-minute timer, so until then rows and `--why` went on
+  with the old rule and its old line. An edit that keeps the file's size and
+  timestamp is noticed too, a change of only a rule's outputs, `[review]` or
+  `[ci]` now tells clients (`rules.changed`), and a file that cannot be read
+  keeps the last good rules, as one that does not parse does. The engine's log
+  has a line per reload and one per new error in the files
 - A worktree in the middle of a rebase or a bisect keeps its branch and its
   item, instead of one item per commit on the way
 - With `[hierarchy] enabled`, a work item no longer goes to main when its
