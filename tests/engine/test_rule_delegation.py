@@ -205,10 +205,13 @@ def test_the_catalog_shows_the_brief_and_a_narrowed_rule_keeps_it():
         or both.catalog.by_id["verify"].delegate == rule.delegate
 
 
-def test_the_readme_recipe_loads_and_hands_over():
+def test_the_readme_recipe_and_its_opt_in_load(tmp_path):
     readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
-    [recipe] = [b for b in re.findall(r"```toml\n(.*?)```", readme, re.S)
-                if "verify after a person's approval" in b]
+    blocks = re.findall(r"```toml\n(.*?)```", readme, re.S)
+    [recipe] = [b for b in blocks if "verify after a person's approval" in b]
+    [opt_in] = [b for b in blocks if b.endswith('auto_delegate = ["rule:verify"]\n')]
+    (tmp_path / ".lazyagent.toml").write_text(opt_in)
+    assert load_config(tmp_path).inbox.auto_delegate == ["rule:verify"]
     catalog, errors = catalog_of(recipe)
     assert errors == []
     assert "tracker.key" in catalog.by_id["verify"].facts
