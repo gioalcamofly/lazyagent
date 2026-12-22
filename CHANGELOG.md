@@ -305,6 +305,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The engine's `git status` no longer takes the worktree's index lock. It could
   hold it just as an agent ran `git switch`, `add` or `commit` there, which then
   failed with "Unable to create index.lock"
+- Nor does reading a worktree's diff: `git diff` rewrote the index, under its
+  lock, when a file had a new timestamp and the same content
 - A worktree in the middle of a rebase or a bisect keeps its branch and its
   item, instead of one item per commit on the way
 - With `[hierarchy] enabled`, a work item no longer goes to main when its
