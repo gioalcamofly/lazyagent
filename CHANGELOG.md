@@ -259,6 +259,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   as idle; one blocked is named on its card. `orchestrator_list` no longer
   counts a parked item as yours, and the TUI shows an agent's question as
   "input", apart from an idle agent's "waiting"
+- The engine notices by itself, within a couple of seconds and with no
+  client open, when git changes a worktree outside lazyagent: a branch
+  switched or created, a HEAD detached, a worktree added or removed. Before,
+  it listed the worktrees only at its start, after its own create or remove
+  and on a refresh (`r`), so an agent that ran `git switch` went on under
+  its old branch, often a merged PR's done row, and what it asked reached
+  nobody. As an agent's turn ends its branch is read first, so "agent
+  finished", its questions and the orchestrator's holds are on the right
+  item. The new branch never shows the old one's PR or CI (its own PR is
+  asked for at once), and who spawned the agent, its report, its open briefs
+  and the passes and holds on it move to the new item; before, a finished
+  worker that had switched was no longer held for its orchestrator. Labels,
+  parks and the timeline stay with the branch, whose item reads "worktree
+  switched branch" for a day. It reads git's own files and runs `git worktree
+  list` only when they changed; new commits on the same branch update the
+  list's heads at most every 30 seconds, and when a turn ends
+- A worktree in the middle of a rebase or a bisect keeps its branch and its
+  item, instead of one item per commit on the way
 - With `[hierarchy] enabled`, a work item no longer goes to main when its
   worktree switches to a new branch: a branch in a project's worker worktree
   stays the project's, and in any other worktree a new branch keeps the

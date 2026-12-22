@@ -7,11 +7,12 @@ import re
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NamedTuple
 
 from lazyagent import diagnostics as diag
+from lazyagent import git_files
 from lazyagent.models import CiCheck, Commit, GitStatus, PrInfo, WorktreeInfo
 
 log = logging.getLogger(__name__)
@@ -445,15 +446,34 @@ class WorktreeManager:
             ) from e
 
     def list(self) -> list[WorktreeInfo]:
-        """List all worktrees by running `git worktree list --porcelain`."""
-        result = _run(
-            ["git", "worktree", "list", "--porcelain"],
-            capture_output=True,
-            text=True,
-            cwd=self.repo_path,
-            check=True,
-        )
-        return self._parse_porcelain(result.stdout)
+        """List all worktrees by running `git worktree list --porcelain`.
+
+        A worktree in the middle of a rebase or a bisect is on the branch it
+        goes back to, as ``git status`` says, though its HEAD is detached.
+        Raises :class:`WorktreeManagerError` when git cannot list them."""
+        try:
+            result = _run(
+                ["git", "worktree", "list", "--porcelain"],
+                capture_output=True,
+                text=True,
+                cwd=self.repo_path,
+                check=True,
+            )
+        except subprocess.CalledProcessError as e:
+            raise WorktreeManagerError(
+                f"Failed to list worktrees: {(e.stderr or '').strip()}"
+            ) from e
+        except OSError as e:
+            raise WorktreeManagerError(f"Failed to list worktrees: {e}") from e
+        return [self._in_progress(wt) for wt in self._parse_porcelain(result.stdout)]
+
+    @staticmethod
+    def _in_progress(wt: WorktreeInfo) -> WorktreeInfo:
+        if wt.branch or wt.is_bare:
+            return wt
+        gitdir = git_files.git_dir(wt.path)
+        branch = git_files.branch_in_progress(gitdir) if gitdir is not None else None
+        return replace(wt, branch=branch) if branch is not None else wt
 
     @staticmethod
     def _parse_porcelain(raw: str) -> list[WorktreeInfo]:

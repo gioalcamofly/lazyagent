@@ -46,6 +46,10 @@ the hold is the orchestrator's (same ``until``), and with no orchestrator
 either the item is the user's, as before. An unreleased hold expires to the
 user: "agent <id> did not respond".
 
+A pass or a hold follows its worktree to another branch (:meth:`Claims.follow`):
+the item it was made on has no row any more, and a release or a renewal with
+the old key, which the holder was told, still finds it.
+
 A pass or a hold whose worktree goes ends quietly (nothing to return, no
 wake line); so does an automatic hold whose agent is stopped.
 
@@ -286,9 +290,13 @@ def wake_text(claim: Claim) -> str:
 
 def moved_since_spawn(engine: Engine, key: str, agent_id: str) -> bool:
     """Whether ``key`` moved to another owner (hierarchy_move, phase H4)
-    after ``agent_id`` was spawned there."""
+    after ``agent_id`` was spawned there, or before its worktree switched
+    from the item that had."""
     if not hierarchy_mod.enabled(engine):
         return False
+    record = engine.overlay.spawned.get(key, {}).get(agent_id)
+    if isinstance(record, dict) and record.get("moved"):
+        return True
     owner = engine.hierarchy.owners.get(key)
     if owner is None or owner.get("how") != "moved":
         return False
@@ -322,10 +330,12 @@ class Claims:
         self.holds: dict[str, Claim] = {}
         self.returned: dict[str, Returned] = {}
         # Item occurrences already held once on their own (not again), and
-        # (key, agent, turn, kind): one hold per agent turn.
+        # (worktree, agent, turn, kind): one hold per agent turn.
         self._auto_seen: set[str] = set()
         self._auto_turns: set[tuple[str, str, int, str]] = set()
         self._wakes: list[_Wake] = []
+        # Item left by a switch → where its pass or hold went (follow).
+        self._followed: dict[str, str] = {}
         # Whom a wake is being typed to now (None: the orchestrator).
         self._waking: set[tuple[str, str] | None] = set()
         # The record an engine restart reports (claims_path); None: none.
@@ -517,7 +527,7 @@ class Claims:
                 # At its prompt before any turn (a user rule's done may not
                 # say agent.turned): it has finished nothing yet.
                 continue
-            turn = (key, who, engine.status.turn(path, who), item["kind"])
+            turn = (path, who, engine.status.turn(path, who), item["kind"])
             if turn in self._auto_turns:
                 continue
             by, parent_path = spawned[who]
@@ -598,6 +608,7 @@ class Claims:
         worktree gone); an unknown key, or one another holds, is an error."""
         if outcome not in OUTCOMES:
             raise ValueError(f"outcome must be one of {', '.join(OUTCOMES)}")
+        key = self.current(key)
         held = self.active.get(key) or self.holds.get(key)
         if held is None:
             if self._engine.status.row(key) is None:
@@ -651,6 +662,46 @@ class Claims:
         )
         self._changed()
         return hold
+
+    # --- A worktree that switched branch ---
+
+    def follow(self, keys: dict[str, str]) -> None:
+        """Passes, holds and what came back move to their worktree's item
+        now (``keys``: worktree path → key)."""
+        moved = []
+        for table in (self.active, self.holds, self.returned):
+            for key, entry in list(table.items()):
+                claim = entry.claim if isinstance(entry, Returned) else entry
+                now = keys.get(claim.worktree_path or "")
+                if now is not None and now != key:
+                    moved.append((table, now, claim, table.pop(key)))
+        if not moved:
+            return
+        for table, now, claim, entry in moved:
+            old = claim.key
+            if now in table:
+                continue  # another worktree at the same detached commit
+            claim.key = now
+            table[now] = entry
+            self._followed.pop(now, None)
+            self._followed[old] = now
+            for wake in self._wakes:
+                if wake.key == old:
+                    wake.key = now
+                    wake.text = wake.text.replace(f"Item {old}:", f"Item {now}:", 1)
+        self._changed()
+
+    def current(self, key: str) -> str:
+        """Where the pass or hold made on ``key`` is now: ``key`` itself, or
+        the item its worktree switched to when ``key`` has no worktree."""
+        now, seen = key, {key}
+        while now not in self.active and now not in self.holds:
+            nxt = self._followed.get(now)
+            if nxt is None or nxt in seen:
+                return key
+            seen.add(nxt)
+            now = nxt
+        return now if now == key or self._engine.status.path_of(key) is None else key
 
     def _changed(self) -> None:
         self._engine.status.mark_dirty()
