@@ -91,6 +91,7 @@ from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine import worktree_items, worktree_owners
 from lazyagent.engine.hierarchy import PROJECT_WORKER, Hierarchy, hierarchy_path
 from lazyagent.engine.delegation import Delegations
+from lazyagent.engine.rule_runs import RuleRuns
 from lazyagent.engine.explain import Explainer
 from lazyagent.engine.decisions import Decisions
 from lazyagent.engine.orchestrator import FirstResponder
@@ -329,6 +330,7 @@ class Engine:
         self.decisions = Decisions(self)
         # Inbox items the user delegated to the branch's agent.
         self.delegations = Delegations(self)
+        self.rule_runs = RuleRuns(self)
         # Attestations for nondeterministic CI checks (engine/attest.py).
         self.attestations = Attestations(self)
         # The user's approvals of PR heads, outside GitHub (R3d).

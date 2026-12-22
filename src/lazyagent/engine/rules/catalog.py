@@ -212,6 +212,9 @@ class Rule:
     # Given in ``then``; None: by the verb (can_delegate, can_pass).
     delegable: bool | None = None
     passable: bool | None = None
+    # [rule.delegate]: its item goes to the branch's agent with this brief
+    # (rules/delegate.py; user rules only).
+    delegate: Any = None
     test: Any = field(init=False, repr=False)
     cond: Any = field(init=False, repr=False)
 
@@ -220,11 +223,13 @@ class Rule:
             self.cond = _kleene_and(self.base.cond, self.and_when.fn)
         else:
             self.cond = _all_true([t for _, t in self.conditions()]) or self.when.fn
+        if self.delegate is not None:
+            self.cond = self.delegate.gate(self.cond, self.id)
         self.test = _queue_gate(self.cond) if self.item else self.cond
 
     @property
     def can_delegate(self) -> bool:
-        return can_delegate(self.verb, self.delegable)
+        return self.delegate is not None or can_delegate(self.verb, self.delegable)
 
     @property
     def can_pass(self) -> bool:
@@ -232,8 +237,11 @@ class Rule:
 
     @property
     def facts(self) -> frozenset[str]:
-        """Every fact the rule reads: its condition and its outputs."""
+        """Every fact the rule reads: its condition, its outputs and the
+        brief it hands over."""
         names = set(self.when.facts)
+        if self.delegate is not None:
+            names |= self.delegate.facts
         if self.and_when is not None:
             names |= self.and_when.facts
         for out in self.outs.values():
@@ -666,6 +674,9 @@ def _failed(rule: Rule, ctx: RowContext) -> dict[str, Any]:
         if value is not True:
             return {"failed": text, "said": _said(text),
                     "value": "unknown" if value is UNKNOWN else "false"}
+    if rule.delegate is not None and rule.delegate.done(ctx, rule.id):
+        return {"failed": "the branch's agent already did it (once per "
+                f"{rule.delegate.to_dict()['once'] or 'head commit'})", "value": "false"}
     if rule.item:
         # True, but the queue makes the item: shown there, or dismissed or
         # parked.
@@ -733,6 +744,8 @@ def describe(rule: Rule) -> dict[str, Any]:
         "passable": rule.can_pass,
         "replaces": None,
     }
+    if rule.delegate is not None:
+        out["delegate"] = rule.delegate.to_dict()
     if rule.base is not None:
         out["replaces"] = {"origin": rule.base.origin, "file": rule.base.file,
                            "line": rule.base.line}

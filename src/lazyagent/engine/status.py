@@ -195,6 +195,8 @@ class Facts:
     # The user's approval of the PR's head (engine/owner_approvals.py,
     # ApprovalFact), if one stands.
     owner_approval: Any = None
+    # rule id → its run (engine/rule_runs.py): what a rule handed the agent.
+    rule_runs: dict[str, Any] | None = None
 
     @property
     def commit_time(self) -> float | None:
@@ -845,9 +847,11 @@ class StatusProjection:
             out["ci_required"] = tests.required_dict()
             if tests.red:
                 out["answer"] = f"{out['answer']} {required_sentence(tests)}"
-        skipped = self._engine.autodelegate.skipped.get(key)
+        auto = self._engine.autodelegate
+        skipped = auto.skipped.get(key) or auto.lines.get(key)
         if skipped:
-            # The skip list (engine/autodelegate.py): why no agent got it.
+            # Why no agent got it (engine/autodelegate.py), or what became of
+            # the work a rule handed over (engine/rule_runs.py).
             out["auto_delegate"] = skipped
             out["answer"] = f"{out['answer']} {skipped[0].upper()}{skipped[1:]}."
         return out
@@ -1366,6 +1370,7 @@ class StatusProjection:
                 report=overlay.reports.get(facts.key),
                 released=overlay.released_note(facts.key, now),
                 spawned_by=overlay.spawned_by(facts.key),
+                rule_runs=overlay.rule_runs.get(facts.key),
             )
             base.append(evolve(facts, activity_at=self._activity(facts, notes_ids, now)))
         contexts: list[RowContext] = []
@@ -1387,7 +1392,7 @@ class StatusProjection:
         queue: dict[str, list[dict[str, Any]]] = {}
         visible_items = self._engine.actionables.flush(now)
         claims.auto_hold(visible_items, now)
-        delegations.check(now)
+        delegations.check(now, visible_items)
         for item in visible_items:
             if item["work_item"] is not None:
                 queue.setdefault(item["work_item"], []).append(item)

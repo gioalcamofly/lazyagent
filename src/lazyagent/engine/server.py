@@ -210,6 +210,10 @@ FEATURES: tuple[str, ...] = (
     # The orchestrator hierarchy (proposal 0015 H1): orchestrator_list and
     # the row owner {id, level, title, path}, both with [hierarchy] enabled.
     "hierarchy",
+    # A user rule's [rule.delegate] hands its item to the branch's agent
+    # (engine/rule_runs.py): "rule:<id>" in inbox_config auto_delegate,
+    # status_report delegation, row delegation rule / waits.
+    "rule_delegation",
 )
 
 STREAM_RESIZED = "stream.resized"

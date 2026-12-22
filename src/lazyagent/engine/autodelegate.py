@@ -112,6 +112,23 @@ orchestrator:
   the brief asks its owner agent (the project worker) to merge the base in,
   push, and open no PR. It is read every :data:`BEHIND_POLL` seconds, and
   only while no agent works in that worktree.
+
+**A rule's delegation.** ``auto_delegate`` may also name a rule of the user's
+with a ``[rule.delegate]`` table, as ``rule:<id>`` (rules/delegate.py): while
+its item is in the inbox, the branch's agent gets the rule's brief. Everything
+above applies (idle agent first, restore, spawn within the caps, attempts, the
+day's count, the parked / held / passed and protected or teammate's branches),
+except that:
+
+- it always goes to the branch's agent (``auto_delegate_target`` is for the
+  kinds above);
+- it fires once per value of the rule's ``once``, by default the PR's head
+  (rule_runs.py, kept over a restart), one rule's work at a time per row;
+- the row is ``on_it`` meanwhile, over several turns, also while the agent
+  waits for the user (delegation.py). A turn that ends with none of the ends
+  the brief names is a failed attempt; ``cannot`` uses them all up;
+- the brief is the user's text and widens nothing: the letter says that what
+  is never done alone (orchestrator.py ``NEVER_ALONE``) stays the user's.
 """
 
 from __future__ import annotations
@@ -129,6 +146,8 @@ from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine.delegation import CI_KINDS, SUMMARY_WAIT, with_summary
 from lazyagent.engine.methods import SpawnCapRefused
 from lazyagent.engine.orchestrator import _git
+from lazyagent.engine.rule_runs import OPEN, RULE_PREFIX, agent_text
+from lazyagent.engine.rules.catalog import ID_RE
 from lazyagent.models import default_base
 
 if TYPE_CHECKING:
@@ -174,6 +193,14 @@ WAITING_SLOT = "auto-delegation waiting for a free agent slot"
 # Notes sections whose last bullets say where a failed attempt stopped.
 NOTES_SECTIONS = ("Pending", "Doubts")
 NOTES_BULLETS = 2
+
+
+def is_kind(name: Any) -> bool:
+    """A name ``[inbox] auto_delegate`` takes: a kind, or ``rule:<id>``."""
+    if not isinstance(name, str):
+        return False
+    return name in KINDS or (
+        name.startswith(RULE_PREFIX) and ID_RE.match(name[len(RULE_PREFIX):]) is not None)
 
 
 def _letter_tag(slot: tuple[str, str]) -> str:
@@ -332,6 +359,10 @@ class AutoDelegate:
         self._busy: set[tuple[str, str]] = set()
         # key → "auto-delegation skipped: …" (the skip list), last pass.
         self.skipped: dict[str, str] = {}
+        # key → what became of the work a rule handed over (rule_runs.py).
+        self.lines: dict[str, str] = {}
+        # The rule: names already warned about (no such rule, or no brief).
+        self._warned: set[str] = set()
         # key → the U1 reason last logged (once per reason).
         self._logged: dict[str, str] = {}
         # Whether a branch is a teammate's (tests replace it).
@@ -351,6 +382,11 @@ class AutoDelegate:
 
     def check(self, rows: dict[str, dict[str, Any]], items: list[dict[str, Any]], now: float) -> None:
         config = self._engine.config.inbox
+        self.lines = {}
+        for key, row in rows.items():
+            line = self._engine.rule_runs.line(key)
+            if line is not None:
+                self.lines[key] = row["auto_delegate"] = line
         if not config.auto_delegate:
             self.attempts.clear()
             self.skipped = {}
@@ -368,7 +404,10 @@ class AutoDelegate:
             # The catalog may say an agent cannot resolve it (I4h).
             and i.get("delegable", True)
         }
+        rule_items = self._rule_items(items, config.auto_delegate)
         for slot, attempt in list(self.attempts.items()):
+            if slot[1].startswith(RULE_PREFIX):
+                continue
             if slot in open_items:
                 if attempt["in_flight"] and attempt.get("left") and slot not in self._busy:
                     if self._engine.first_responder.mailbox.pending(_letter_tag(slot)):
@@ -443,9 +482,97 @@ class AutoDelegate:
                 continue
             self._busy.add(slot)
             self._spawn(self._attempt(slot, row, item, attempt))
+        self._check_rules(rows, rule_items, items, skipped, logged, now)
         self.skipped = skipped
         self._logged = logged
-        self._close_briefs(rows, open_items)
+        self._close_briefs(rows, open_items | rule_items)
+
+    # --- A rule's delegation ---
+
+    def _rule_items(self, items: list[dict[str, Any]],
+                    names: list[str]) -> dict[tuple[str, str], dict[str, Any]]:
+        """``(key, "rule:<id>")`` → the item of each rule opted in."""
+        runs = self._engine.rule_runs
+        wanted = {n for n in names if n.startswith(RULE_PREFIX)}
+        for name in wanted - self._warned:
+            if runs.rule(name[len(RULE_PREFIX):]) is None:
+                self._warned.add(name)
+                log.warning("[inbox] auto_delegate %r: no rule of that id with [rule.delegate]",
+                            name)
+        return {
+            (i["work_item"], RULE_PREFIX + i["rule_id"]): i
+            for i in items
+            if i.get("rule_id") and RULE_PREFIX + i["rule_id"] in wanted
+            and i["work_item"] is not None and runs.rule(i["rule_id"]) is not None
+        }
+
+    def _check_rules(self, rows: dict[str, dict[str, Any]],
+                     items: dict[tuple[str, str], dict[str, Any]], shown: list[dict[str, Any]],
+                     skipped: dict[str, str], logged: dict[str, str], now: float) -> None:
+        engine = self._engine
+        runs = engine.rule_runs
+        config = engine.config.inbox
+        for slot in [s for s in self.attempts if s[1].startswith(RULE_PREFIX)]:
+            if slot not in items and slot not in self._busy and (
+                    slot[0] not in rows or (run := runs.get(slot[0], slot[1][len(RULE_PREFIX):]))
+                    is None or run["outcome"] not in OPEN):
+                del self.attempts[slot]
+        for slot, item in items.items():
+            key, rule_id = slot[0], item["rule_id"]
+            row = rows.get(key)
+            if row is None or row["worktree_path"] is None or slot in self._busy:
+                continue
+            d = engine.delegations.store.get(key)
+            if d is not None and d["phase"] == "on_it":
+                continue  # its agent has it, or has something else first
+            run = runs.get(key, rule_id)
+            fresh = runs.key_of(key, runs.rule(rule_id))
+            going = run is not None and run["outcome"] in OPEN and run["by"] == "engine"
+            if run is not None and not going and (fresh is None or fresh in run["keys"]):
+                continue  # once per key: it was handed over already
+            if self._at_it(row, now) or self._waiting(key, {}, shown):
+                continue  # at work, or waiting for the user's answer
+            reason = skip_reason(engine, row)
+            if reason is None and fresh is None and not going:
+                reason = "what the rule fires once for is unknown"
+            if reason is not None:
+                text = f"auto-delegation skipped: {reason}"
+                skipped[key] = row["auto_delegate"] = text
+                logged[key] = reason
+                if self._logged.get(key) != reason:
+                    log.info("%s on %s: %s", slot[1], key, text)
+                continue
+            count = run["attempts"] if going and run is not None else 0
+            attempt = self.attempts.get(slot)
+            if attempt is None or (not going and attempt["key"] != fresh):
+                attempt = self.attempts[slot] = {
+                    "count": count, "in_flight": False, "agent": run["agent"] if going else None,
+                    "tries": [], "briefed": False, "key": fresh}
+            attempt["count"] = count
+            if attempt.get("skip"):
+                continue
+            if attempt.get("capped") and engine.spawn_caps.full(
+                    engine, self._share(key)) is not None:
+                skipped[key] = row["auto_delegate"] = WAITING_SLOT
+                continue
+            if count >= MAX_ATTEMPTS:
+                runs.end(key, rule_id, "gave_up", (run or {}).get("note") or "")
+                if not self._open_brief(slot):
+                    self._busy.add(slot)
+                    self._spawn(self._brief(slot, row, item, attempt, now))
+                continue
+            if config.auto_delegate_max_per_day and self.today >= config.auto_delegate_max_per_day:
+                continue
+            if self._protected(row):
+                continue
+            self._busy.add(slot)
+            self._spawn(self._attempt(slot, row, item, attempt))
+
+    def _counted(self, slot: tuple[str, str], attempt: dict[str, Any], count: int) -> None:
+        """``slot``'s attempts so far; a rule's are kept over a restart."""
+        attempt["count"] = count
+        if slot[1].startswith(RULE_PREFIX):
+            self._engine.rule_runs.count(slot[0], slot[1][len(RULE_PREFIX):], count)
 
     # --- The hierarchy (phase H5b-2) ---
 
@@ -592,8 +719,8 @@ class AutoDelegate:
                 decisions.close(record, "superseded", now, "engine", f"replaced by {mine['id']}")
                 continue
             kind = record.get("item_kind")
-            holds = any(k == key and (kind is None or i["kind"] == kind)
-                        for (k, _), i in open_items.items())
+            holds = any(k == key and kind in (None, slot_kind, i["kind"])
+                        for (k, slot_kind), i in open_items.items())
             row = rows.get(key)
             running = row is not None and any(a["status"] in _RUNNING for a in row["agents"])
             if not holds and not running:
@@ -626,7 +753,14 @@ class AutoDelegate:
                 return
             await self._outcome(key, path, attempt)
             n = attempt["count"] + 1
-            if kind == BASE_BEHIND:
+            rule = engine.rule_runs.rule(item.get("rule_id")) \
+                if kind.startswith(RULE_PREFIX) else None
+            if rule is not None:
+                text = agent_text(rule.id, row["branch"], engine.rule_runs.brief(key, rule),
+                                  attempt=n, of=MAX_ATTEMPTS)
+            elif kind.startswith(RULE_PREFIX):
+                return  # the rule went meanwhile
+            elif kind == BASE_BEHIND:
                 text = base_sync_text(row["branch"], item["state"], item.get("base") or "", n)
             else:
                 text = brief_text(row["branch"], kind, item["state"], n, attempt.get("leave"),
@@ -634,26 +768,38 @@ class AutoDelegate:
             if kind in CI_KINDS:
                 text = await self._ci_summary(key, text)
             target = engine.config.inbox.auto_delegate_target
-            if target == "orchestrator":
+            if rule is not None:
+                def adopt(agent_id: str, sent: bool) -> None:
+                    engine.delegations.adopt(key, item, agent_id, text, rule, sent=sent)
+
+                done = await self._to_owner(path, text, attempt, _letter_tag(slot), key, adopt)
+            elif target == "orchestrator":
                 if engine.claims.get(key) is not None:
                     return
                 engine.claims.claim(key, by="engine")
                 done = "passed to the orchestrator"
             else:
                 done = await self._to_owner(path, text, attempt, _letter_tag(slot), key)
-            attempt["count"] = n
+            self._counted(slot, attempt, n)
             attempt["in_flight"] = True
             attempt["tries"].append(f"{time.strftime('%H:%M')} {done}")
             attempt["sent"] = {"head": await engine.head_sha(path), "at": engine.status.clock()}
             self.today += 1
             attempt.pop("capped", None)
+            if rule is not None:
+                # Handed over again: an older head's give-up brief is moot.
+                for record in list(engine.decisions.store.values()):
+                    if record.get("item_kind") == kind and record["key"] == key \
+                            and record["state"] == "open":
+                        engine.decisions.close(record, "resolved", engine.status.clock(),
+                                               "engine", "resolved: handed to the agent again")
             engine.overlay.add(key, "delegate", "engine",
                                f"auto-delegated {kind} (attempt {n}): {done}")
             engine.status.mark_dirty()
         except NotInMandate as e:
             # Not the engine's to spawn for this owner: its orchestrator's.
             log.info("auto-delegation of %s on %s: %s", kind, key, e)
-            attempt["count"] = MAX_ATTEMPTS
+            self._counted(slot, attempt, MAX_ATTEMPTS)
             attempt["tries"].append(f"{time.strftime('%H:%M')} no agent spawned: {e}")
             engine.overlay.add(key, "delegate", "engine", f"auto-delegation: {e}")
             engine.status.mark_dirty()
@@ -667,7 +813,7 @@ class AutoDelegate:
             engine.status.mark_dirty()
         except (ValueError, OSError) as e:
             log.warning("auto-delegation of %s on %s failed: %s", kind, key, e)
-            attempt["count"] += 1
+            self._counted(slot, attempt, attempt["count"] + 1)
             attempt["tries"].append(f"{time.strftime('%H:%M')} could not delegate: {e}")
         finally:
             self._busy.discard(slot)
@@ -687,14 +833,26 @@ class AutoDelegate:
         return with_summary(text, summary, runs)
 
     async def _to_owner(self, path: str, text: str, attempt: dict[str, Any], tag: str,
-                        key: str | None = None) -> str:
+                        key: str | None = None,
+                        adopt: Callable[[str, bool], None] | None = None) -> str:
+        """``text`` to the branch's agent: a live one, a restored one, else
+        a new one. ``adopt(agent, sent)`` instead of a plain letter: a
+        rule's work is a delegation of its own (``sent``: the agent was
+        started with it)."""
         engine = self._engine
         mailbox = engine.first_responder.mailbox
+
+        def post(agent_id: str) -> None:
+            if adopt is not None:
+                adopt(agent_id, False)
+            else:
+                mailbox.post((path, agent_id), text, tag=tag)
+
         mailbox.drop(tag)  # at most one brief per item waits in the queue
         live = engine.agent_ids(path)
         if live:
             agent_id = live[0]
-            mailbox.post((path, agent_id), text, tag=tag)
+            post(agent_id)
             mailbox.flush()
             attempt["agent"] = agent_id
             return f"sent to agent {agent_id}"
@@ -706,7 +864,7 @@ class AutoDelegate:
             restored = result.get("restored") or []
             if restored:
                 agent_id = restored[0].get("agent_id", "")
-                mailbox.post((path, agent_id), text, tag=tag)
+                post(agent_id)
                 attempt["agent"] = agent_id
                 return f"restored agent {agent_id} with the brief"
         owner = self.owner(key) if key is not None else None
@@ -723,6 +881,8 @@ class AutoDelegate:
             raise
         caps.done(reserved)
         attempt["agent"] = info.agent_id
+        if adopt is not None:
+            adopt(info.agent_id, True)
         if owner is not None:
             # On the owner orchestrator's behalf: its finished turns are
             # held for it, as for a worker it spawned itself.
@@ -787,13 +947,19 @@ class AutoDelegate:
                      attempt: dict[str, Any], now: float) -> None:
         try:
             await self._outcome(slot[0], row["worktree_path"], attempt)
-            self._write_brief(row, item, attempt, now)
+            self._write_brief(row, item, attempt, now, slot[1])
         finally:
             self._busy.discard(slot)
 
     def _write_brief(self, row: dict[str, Any], item: dict[str, Any], attempt: dict[str, Any],
-                     now: float) -> None:
+                     now: float, kind: str) -> None:
         engine = self._engine
+        what = "Auto-delegation failed twice"
+        run = engine.rule_runs.get(row["key"], item["rule_id"]) \
+            if kind.startswith(RULE_PREFIX) else None
+        if run is not None:
+            what = f"Rule {item['rule_id']}: " + (
+                f"agent {run['agent']} cannot do it" if run["note"] else "no agent got it done")
         lines: list[str] = []
         agent_id = attempt.get("agent") or ""
         if agent_id and agent_id in engine.agent_ids(row["worktree_path"]):
@@ -802,16 +968,18 @@ class AutoDelegate:
             except ValueError:
                 lines = []
         tried = "\n".join(attempt["tries"])
+        if run is not None and run["note"]:
+            tried += f"\nit said: {run['note']}"
         if lines:
             tried += "\nlast lines:\n" + "\n".join(lines)
         engine.decisions.engine_brief(
             key=row["key"],
             worktree_path=row["worktree_path"],
             agent_id=agent_id,
-            question=f"Auto-delegation failed twice: {item['state']} on {row['branch']}",
+            question=f"{what}: {item['state']} on {row['branch']}",
             tried=tried,
             now=now,
-            item_kind=item["kind"],
+            item_kind=kind,
             # A project's item: to its owner orchestrator first (H5b-2).
             route=self.owner(row["key"]) is not None,
         )

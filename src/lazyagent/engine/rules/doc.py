@@ -532,7 +532,8 @@ def _rules(payload: dict[str, Any]) -> list[str]:
     for r in mine:
         replaces = " · replaces the built-in" if r.get("replaces") else ""
         out.append(f"- `{r['id']}` ({r['origin']}, {r.get('file')}:{r.get('line')}){replaces}: "
-                   f"{r['sentence']} → {r['state_text'] or r['ball_text']}")
+                   f"{r['sentence']} → {r['state_text'] or r['ball_text']}"
+                   + (" · hands it to the branch's agent" if r.get("delegate") else ""))
     for p in payload["errors"]:
         out.append(f"- error: {p.get('file') or 'rules'}:{p.get('line') or ''} {p['message']} ({p['fallback']})")
     for p in payload["warnings"]:

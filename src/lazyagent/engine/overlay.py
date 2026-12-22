@@ -49,6 +49,8 @@ The rows themselves stay a projection (status.py); this store keeps only:
   ``moved``: the item had moved to another owner since.
 - **delegations**, inbox items the user delegated to the branch's agent
   (delegation.py).
+- **rule_runs**, per work item and rule, what became of the work a rule of
+  the user's handed to the branch's agent (rule_runs.py).
 - **orchestrator_report**, the orchestrator's own last ``status_report``
   (``{note, at}``): what it says it is doing, tied to no work item.
 - **attestations**, agents' claims that a nondeterministic check's red is
@@ -106,6 +108,7 @@ REPORT_BALLS = ("agent", "others", "stalled")
 REPORT_FOR = 2 * 3600.0
 MAX_REPORT_FOR = 8 * 3600.0
 CLOSE_HOW = ("done", "dropped")
+RUN_OUTCOMES = ("on_it", "returned", "done", "cleared", "gave_up", "taken_back")
 TIMELINE_KINDS = (
     "commit",
     "ci",
@@ -137,6 +140,13 @@ OUTWARD_REF_CHARS = 300
 TEXT_CHARS = 200
 DEFAULT_CLIENT = "user"
 CLIENT_CHARS = 64
+
+
+def _is_run(r: Any) -> bool:
+    """A stored rule run with what the engine reads of it (rule_runs.py)."""
+    return isinstance(r, dict) and isinstance(r.get("keys"), list) \
+        and isinstance(r.get("agent"), str) and type(r.get("attempts")) is int \
+        and isinstance(r.get("at"), (int, float)) and r.get("outcome") in RUN_OUTCOMES
 
 
 def one_line(text: str, limit: int) -> str:
@@ -286,6 +296,7 @@ class Overlay:
         self.released: dict[str, dict[str, Any]] = {}
         self.spawned: dict[str, dict[str, Any]] = {}
         self.delegations: dict[str, dict[str, Any]] = {}
+        self.rule_runs: dict[str, dict[str, Any]] = {}
         self.orchestrator_report: dict[str, Any] | None = None
         # A project or part orchestrator's own last report (proposal 0015
         # H5): orch id → {note, at}. Saved only when there is one.
@@ -360,6 +371,10 @@ class Overlay:
             k: d for k, d in table("delegations").items()
             if isinstance(d.get("agent"), str) and isinstance(d.get("item"), str)
         }
+        self.rule_runs = {
+            k: found for k, runs in table("rule_runs").items()
+            if (found := {rid: r for rid, r in runs.items() if _is_run(r)})
+        }
         orchestrator = data.get("orchestrator")
         if isinstance(orchestrator, dict):
             self.orchestrator = orchestrator
@@ -419,6 +434,7 @@ class Overlay:
                if self.attestations or self.next_attestation > 1 else {})
             | ({"owner_approvals": self.owner_approvals} if self.owner_approvals else {})
             | ({"owner_revokes": self.owner_revokes} if self.owner_revokes else {})
+            | ({"rule_runs": self.rule_runs} if self.rule_runs else {})
             | ({"orch_reports": self.orch_reports} if self.orch_reports else {}),
             indent=1,
             sort_keys=True,
@@ -555,7 +571,7 @@ class Overlay:
         """A tombstone ran out: drop what was kept for the item."""
         for table in (self.gestures, self.reports, self.closed, self.timeline, self.kept,
                       self.released, self.spawned, self.delegations, self.owner_approvals,
-                      self.owner_revokes):
+                      self.owner_revokes, self.rule_runs):
             table.pop(key, None)
         for marks in self.seen.values():
             marks.pop(key, None)

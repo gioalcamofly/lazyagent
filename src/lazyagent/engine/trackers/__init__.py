@@ -70,6 +70,12 @@ QA_UNKNOWN = "unknown"
 # from a field of its own (Jira) takes the field and its value mapping.
 QA_FIELD = "qa_field"
 QA_FIELD_VALUES = "qa_field_values"
+# Which source of QA wins when an adapter has several ("QA sources" in
+# :meth:`TrackerConfig.qa_from`).
+QA_SOURCES_KEY = "qa_precedence"
+QA_STATUS = "status"
+QA_FROM_FIELD = "field"
+QA_SOURCES = (QA_STATUS, QA_FROM_FIELD)
 _QA_FIELD_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 # When several of an issue's values map (labels, a multi-select), the most
 # conservative wins: a stale "passed" never masks a "failed".
@@ -80,6 +86,7 @@ def conservative_qa(values: Iterable[str | None]) -> str | None:
     """The most conservative of ``values`` (None ones ignored)."""
     found = {v for v in values if v in QA_PRECEDENCE}
     return next((v for v in QA_PRECEDENCE if v in found), None)
+
 
 # models.ticket_id's pattern: the default key in a branch name.
 GENERIC_KEY = TICKET_PATTERN
@@ -121,10 +128,12 @@ class TrackerConfig:
     status: dict[str, StatusRule] = field(default_factory=dict)
     # ``[<adapter>.qa]``: a name (status, label) → a QA value, in file order.
     qa: dict[str, str] = field(default_factory=dict)
-    # Jira: read QA from this field instead of the status, its values mapped
-    # by ``qa_field_values``.
+    # Jira: a field QA is also read from, its values mapped by
+    # ``qa_field_values``.
     qa_field: str | None = None
     qa_field_values: dict[str, str] = field(default_factory=dict)
+    # The sources in order, first known value wins (:meth:`qa_from`).
+    qa_precedence: tuple[str, ...] = QA_SOURCES
     # The adapter's own keys (status_from, base_url, token_env, ...).
     options: dict[str, Any] = field(default_factory=dict)
 
@@ -149,6 +158,21 @@ class TrackerConfig:
         folded = name.casefold()
         for key, value in table.items():
             if key.casefold() == folded:
+                return value
+        return None
+
+
+    def qa_from(self, found: dict[str, str | None]) -> str | None:
+        """One QA value from what each source says (``status``: the mapped
+        status; ``field``: the mapped ``qa_field``), by ``qa_precedence``:
+        the first entry whose source has a value. An entry
+        ``<source>:<value>`` takes that source only when it says that value,
+        so ``["status:tested", "field", "status"]`` lets the status win only
+        with "tested". A source not listed is not read."""
+        for entry in self.qa_precedence:
+            source, _, only = entry.partition(":")
+            value = found.get(source)
+            if value is not None and only in ("", value):
                 return value
         return None
 
@@ -294,12 +318,31 @@ def _qa_values(name: str, data: object) -> dict[str, str]:
     return out
 
 
+def _qa_precedence(name: str, value: object) -> tuple[str, ...] | None:
+    """``qa_precedence`` as given; None (with a warning) when it is not a
+    list of ``<source>`` or ``<source>:<qa value>`` entries."""
+    def ok(entry: object) -> bool:
+        if not isinstance(entry, str):
+            return False
+        source, colon, only = entry.partition(":")
+        return source in QA_SOURCES and (only in QA_VALUES if colon else True)
+
+    if isinstance(value, list) and value and all(ok(e) for e in value):
+        return tuple(value)
+    log.warning(
+        "tracker %s: %s must be a list of %s (or <source>:<%s>), not %r", name, QA_SOURCES_KEY,
+        ", ".join(QA_SOURCES), " | ".join(QA_VALUES), value,
+    )
+    return None
+
+
 def _apply_qa(config: TrackerConfig, data: object) -> None:
     """``[<adapter>.qa]`` onto ``config``: names on top of the mapping so
-    far; ``qa_field`` / ``qa_field_values`` replace."""
+    far; ``qa_field`` / ``qa_field_values`` / ``qa_precedence`` replace."""
     if not isinstance(data, dict):
         return
-    names = {k: v for k, v in data.items() if k not in (QA_FIELD, QA_FIELD_VALUES)}
+    reserved = (QA_FIELD, QA_FIELD_VALUES, QA_SOURCES_KEY)
+    names = {k: v for k, v in data.items() if k not in reserved}
     config.qa.update(_qa_values(config.name, names))
     qa_field = data.get(QA_FIELD)
     if qa_field is not None:
@@ -309,6 +352,9 @@ def _apply_qa(config: TrackerConfig, data: object) -> None:
             log.warning("tracker %s: bad qa_field %r", config.name, qa_field)
     if QA_FIELD_VALUES in data:
         config.qa_field_values = _qa_values(config.name, data[QA_FIELD_VALUES])
+    if QA_SOURCES_KEY in data:
+        config.qa_precedence = (
+            _qa_precedence(config.name, data[QA_SOURCES_KEY]) or config.qa_precedence)
 
 
 _SHARED = {

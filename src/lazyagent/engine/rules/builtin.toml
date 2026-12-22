@@ -164,6 +164,8 @@ when = 'delegation.phase == "on_it"'
 ball = "agent"
 state_expr = '''
 delegation.held != "" ? clip(delegation.held, 10)
+  : delegation.waits != "" ? clip("agent " + delegation.agent + " waits for you · " + delegation.waits, 12)
+  : delegation.rule != "" ? clip("agent " + delegation.agent + " · " + delegation.fact, 12)
   : clip("agent " + delegation.agent + " · fixing "
          + (delegation.fact == "" ? "it" : delegation.fact), 8)
 '''

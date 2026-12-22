@@ -35,6 +35,7 @@ from lazyagent.engine.notes import MODES as NOTES_MODES
 from lazyagent.engine.notes import Notes, NotesConflict, NotesStore
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.reviews import check_comment_id
+from lazyagent.engine.rule_runs import ENDS
 from lazyagent.engine.status import clip_words
 from lazyagent.engine.types import AGENT_KIND, ORCHESTRATOR_KIND
 from lazyagent.models import AgentStatus
@@ -1809,7 +1810,9 @@ class EngineMethods:
         time or a duration such as "45m"; at most 8 h; default 2 h for ball
         agent, none for the others), caller
         (the agent's token). While the ball holds, the agent's ended turn is
-        not "agent finished" (it works on in the background).
+        not "agent finished" (it works on in the background). delegation
+        (done, cannot): it ends the work a rule of the user's handed it
+        (engine/rule_runs.py); cannot needs a note.
 
         With the orchestrator's token: only ``note``, what it is doing now
         (``status_list`` ``orchestrator.report``), tied to no work item. A
@@ -1829,10 +1832,11 @@ class EngineMethods:
                     "answer comes back to you"
                 )
             if params.get("ball") is not None \
-                    or params.get("outward") is not None or params.get("until") is not None:
+                    or params.get("outward") is not None or params.get("until") is not None \
+                    or params.get("delegation") is not None:
                 raise ValueError(
                     "The orchestrator reports only a note (what it is doing now): ball, "
-                    "outward and until are for a worker's own work item. A choice for the "
+                    "outward, delegation and until are for a worker's own work item. A choice for the "
                     "user is a brief: request_decision"
                 )
             if not note.strip():
@@ -1861,14 +1865,26 @@ class EngineMethods:
             for name in ("ref", "text"):
                 if outward.get(name) is not None and not isinstance(outward[name], str):
                     raise ValueError(f"outward.{name} must be a string")
-        if not note.strip() and outward is None and ball is None and not needs_user:
+        ends = params.get("delegation")
+        if ends is not None:
+            if ends not in ENDS:
+                raise ValueError(f"delegation must be one of {', '.join(ENDS)}")
+            if ball is not None or needs_user:
+                raise ValueError(
+                    "delegation ends the work: leave ball and needs_user out (to ask the user "
+                    "first, request_decision and end your turn; the work stays yours)")
+            if ends == "cannot" and not note.strip():
+                raise ValueError("note is required with delegation=\"cannot\": say why")
+            self._engine.rule_runs.ending(key, agent_id)  # refused before anything is kept
+        if not note.strip() and outward is None and ball is None and not needs_user \
+                and ends is None:
             raise ValueError("Nothing to report: give a note, a ball, needs_user or outward")
         engine = self._engine
         now = engine.status.clock()
         until = overlay_mod.report_until(params.get("until"), now)
         overlay = engine.overlay
         report = None
-        if note.strip() or ball is not None or needs_user:
+        if note.strip() or ball is not None or needs_user or ends is not None:
             info = engine.get_agent(path, agent_id)
             report = overlay.report(
                 key, path, agent_id,
@@ -1886,8 +1902,13 @@ class EngineMethods:
                 ref=overlay_mod.one_line(outward.get("ref") or "", overlay_mod.OUTWARD_REF_CHARS)
                 or None,
             )
+        out = {"key": key, "report": report, "outward": entry}
+        if ends is not None:
+            rule_id = engine.rule_runs.end_by_agent(
+                key, agent_id, ends, overlay_mod.one_line(note, overlay_mod.NOTE_CHARS))
+            out["delegation"] = {"rule": rule_id, "outcome": ends}
         engine.status.mark_dirty()
-        return {"key": key, "report": report, "outward": entry}
+        return out
 
     @staticmethod
     def _client(params: dict) -> str:
@@ -2511,18 +2532,20 @@ class EngineMethods:
     async def inbox_config_set(self, params: dict) -> Any:
         """Write the repo's auto-delegation settings in .lazyagent.toml
         (the file stays the source of truth; other content is kept).
-        Params: repo?, auto_delegate (kinds), auto_delegate_target (owner,
+        Params: repo?, auto_delegate (kinds, and rule:<id>), auto_delegate_target (owner,
         orchestrator), auto_delegate_skip_checks? (check names or globs;
         left out, the file's stay). The user's only."""
         from lazyagent.config import write_inbox_config
-        from lazyagent.engine.autodelegate import KINDS, TARGETS
+        from lazyagent.engine.autodelegate import KINDS, TARGETS, is_kind
 
         self._user_only(params, "inbox_config_set")
         root = self._repo(params)
         inbox = self._engine.config.inbox
         kinds = params.get("auto_delegate", inbox.auto_delegate)
-        if not isinstance(kinds, list) or any(k not in KINDS for k in kinds):
-            raise ValueError(f"auto_delegate must be a list of {', '.join(KINDS)}")
+        if not isinstance(kinds, list) or any(not is_kind(k) for k in kinds):
+            raise ValueError(
+                f"auto_delegate must be a list of {', '.join(KINDS)}, or rule:<id> for a rule "
+                "of yours with [rule.delegate]")
         target = params.get("auto_delegate_target", inbox.auto_delegate_target)
         if target not in TARGETS:
             raise ValueError(f"auto_delegate_target must be one of {', '.join(TARGETS)}")

@@ -174,7 +174,7 @@ fragment review on PullRequest {
   labels(first: 50) { pageInfo { hasNextPage } nodes { name } }
   reviews(last: 100) {
     totalCount pageInfo { hasPreviousPage }
-    nodes { state author { __typename login } }
+    nodes { state submittedAt author { __typename login } }
   }
   timelineItems(last: 100, itemTypes: [READY_FOR_REVIEW_EVENT, PULL_REQUEST_COMMIT,
                                        HEAD_REF_FORCE_PUSHED_EVENT]) {
@@ -245,7 +245,13 @@ def is_bot_login(author: object) -> bool:
 
 
 def _approved_by(conn: object, pr_author: str) -> list[str] | None:
-    """The logins whose latest review that is not a comment is an approval:
+    """The logins of :func:`_approvals`."""
+    found = _approvals(conn, pr_author)
+    return None if found is None else [login for login, _ in found]
+
+
+def _approvals(conn: object, pr_author: str) -> tuple[tuple[str, str], ...] | None:
+    """The logins (with when) whose latest review that is not a comment is an approval:
     a later CHANGES_REQUESTED or DISMISSED cancels it, COMMENTED and PENDING
     do not count. Apps, deleted accounts and the PR's author are left out.
     None when the reviews were not fetched or the window is cut short (an
@@ -254,7 +260,7 @@ def _approved_by(conn: object, pr_author: str) -> list[str] | None:
         return None
     if (conn.get("pageInfo") or {}).get("hasPreviousPage"):
         return None
-    latest: dict[str, str] = {}
+    latest: dict[str, tuple[str, str]] = {}
     for review in conn["nodes"]:
         if not isinstance(review, dict):
             continue
@@ -264,10 +270,10 @@ def _approved_by(conn: object, pr_author: str) -> list[str] | None:
             continue
         if not isinstance(author, dict) or not author.get("login") or is_bot_login(author):
             continue
-        latest[author["login"]] = state
+        latest[author["login"]] = (state, review.get("submittedAt") or "")
     me = pr_author.lower()
-    return sorted(login for login, state in latest.items()
-                  if state == "APPROVED" and login.lower() != me)
+    return tuple(sorted((login, at) for login, (state, at) in latest.items()
+                        if state == "APPROVED" and login.lower() != me))
 
 
 class _AfterReady(NamedTuple):
@@ -893,6 +899,7 @@ class WorktreeManager:
             labels=_labels(data.get("labels")),
             author=(data.get("author") or {}).get("login") or "",
             approved_by=data.get("approvedBy"),
+            approvals=data.get("approvals"),
             commits_after_ready=data.get("commitsAfterReady"),
             ready_at=data.get("readyAt") or "",
             after_ready_merges=tuple(data.get("afterReadyMerges") or ()),
@@ -947,6 +954,7 @@ class WorktreeManager:
             # Only the batched query has them (gh pr view's --json has no
             # timeline, nor the reviewers' account types): unknown otherwise.
             "approvedBy": _approved_by(node.get("reviews"), author.get("login") or ""),
+            "approvals": _approvals(node.get("reviews"), author.get("login") or ""),
             "commitsAfterReady": after.count,
             "readyAt": after.ready_at,
             "afterReadyMerges": after.merges,

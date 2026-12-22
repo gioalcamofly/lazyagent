@@ -1209,6 +1209,7 @@ async def status_report(
     needs_user: bool = False,
     outward: dict | None = None,
     until: str | float | None = None,
+    delegation: str | None = None,
 ) -> dict:
     """Tell the user's inbox where your work item stands, in one line.
 
@@ -1241,10 +1242,16 @@ async def status_report(
             others). Past it, or once you run again and end a turn without
             a new report, the engine reads your status again (your
             finished turn reaches the orchestrator or the user).
+        delegation: Only for work a rule of the user's handed you (its
+            message says so): "done" when it is done, with the result as
+            the note; "cannot" when you cannot do it, with why. Until then
+            it stays yours over your turns, also while you wait for the
+            answer to a request_decision.
 
     Returns:
         Object with key (your work item; null for the orchestrator), report
-        and outward (the timeline entry, if any).
+        and outward (the timeline entry, if any); with delegation, the rule
+        and the outcome.
     """
     params: dict[str, Any] = {"note": note, "needs_user": needs_user}
     if ball is not None:
@@ -1253,6 +1260,8 @@ async def status_report(
         params["outward"] = outward
     if until is not None:
         params["until"] = until
+    if delegation is not None:
+        params["delegation"] = delegation
     return await _get_client().call("status_report", _add_caller(params))
 
 

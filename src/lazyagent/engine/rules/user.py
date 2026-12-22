@@ -12,6 +12,8 @@ A user rule::
     # or: when = '...' and a full [rule.then]
     before = "changes_requested"  # or after = "...": a non-locked id
     # disabled = true             # turn a non-locked rule off
+    # [rule.delegate]             # hand its item to the branch's agent
+    # brief = "..."               # (rules/delegate.py)
 
 Order (Q-R3/Q-R4): the locked prefix (code-fixed), then the repo's new
 rules, the global new rules, then the built-ins; a replacement keeps the
@@ -31,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lazyagent.engine.ci_tests import CiPart, merge_parts, parse_tables
+from lazyagent.engine.rules import delegate as delegate_mod
 from lazyagent.engine.rules.catalog import (
     ID_RE,
     INHERITABLE,
@@ -48,6 +51,8 @@ from lazyagent.engine.rules.catalog import (
     capabilities,
     _WANT,
 )
+from lazyagent.engine.rules.facts import SCOPES as FACT_SCOPES
+from lazyagent.engine.rules.lang import RuleError
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -56,7 +61,8 @@ else:  # pragma: no cover - the tomli dependency on 3.10
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_RULES = 200
-RULE_KEYS = frozenset({"id", "says", "when", "and_when", "then", "before", "after", "disabled"})
+RULE_KEYS = frozenset({"id", "says", "when", "and_when", "then", "before", "after", "disabled",
+                       "delegate"})
 TOP_KEYS = frozenset({"version", "rule", "review", "ci", "ci_unrelated"})
 REVIEW_KEYS = frozenset({"not_human", "generated_paths"})
 # Tables later phases read: accepted, not read yet.
@@ -65,6 +71,7 @@ SCOPES = ("global", "repo")
 
 _HEADER = re.compile(r"^\s*\[\[\s*rule\s*\]\]")
 _TABLE = re.compile(r"^\s*\[")
+_SUBTABLES = ("[rule.then]", "[rule.delegate]")
 _TOML_LINE = re.compile(r"at line (\d+)")
 
 
@@ -126,7 +133,7 @@ def _lines(text: str) -> list[tuple[int, dict[str, int]]]:
             current = {}
             out.append((n, current))
             continue
-        if _TABLE.match(line) and not line.strip().startswith("[rule.then]"):
+        if _TABLE.match(line) and not line.strip().startswith(_SUBTABLES):
             current = None
             continue
         if current is not None:
@@ -337,6 +344,16 @@ def compile_rule(entry: Entry, base: Rule | None, scope: str, path: str) -> Rule
     else:
         # A user rule that puts the ball with you is an inbox item.
         item = is_you and not inherit
+    handed = base.delegate if and_when is not None and base is not None else None
+    if "delegate" in raw:
+        try:
+            handed = delegate_mod.parse(raw["delegate"], FACT_SCOPES["row"])
+        except RuleError as e:
+            key = next((k for k in delegate_mod.DELEGATE_KEYS if str(e).startswith(k)), "delegate")
+            raise _Bad(f"{where}: {e}", key) from None
+    if handed is not None and (not item or delegable is False):
+        raise _Bad(f"{where}: [rule.delegate] hands over an inbox item: it needs "
+                   'ball = "you", and neither item = false nor delegable = false', "delegate")
     rule = Rule(
         rid,
         base.num if base is not None else 0,
@@ -355,6 +372,7 @@ def compile_rule(entry: Entry, base: Rule | None, scope: str, path: str) -> Rule
         and_when,
         delegable,
         passable,
+        handed,
     )
     if item:
         _check_item(where, rule)

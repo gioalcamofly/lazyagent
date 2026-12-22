@@ -23,11 +23,13 @@ only for the fields shown:
 The status is ``fields.status.name``; when that name is not mapped but its
 category's name (``To Do``, ``In Progress``, ``Done``) is, the category's.
 QA (``tracker.qa``): the ``[jira.qa]`` mapping names statuses (the name,
-else its category's name); with ``qa_field = "customfield_10042"`` the QA
-value comes from that field instead (asked for in both calls), its value
-(text, a select option's ``value``, or a multi-select's options: the most
-conservative one mapped) mapped by ``qa_field_values``. The category is
-read only when the status name is unmapped, so one value maps at most.
+else its category's name; the category is read only when the status name is
+unmapped). With ``qa_field = "customfield_10042"`` that field is read too
+(asked for in both calls), its value (text, a select option's ``value``, or
+a multi-select's options: the most conservative one mapped) mapped by
+``qa_field_values``. When both say something, ``qa_precedence`` decides
+(``TrackerConfig.qa_from``): the status first, the field where the status
+maps to nothing, unless the config orders them another way.
 
 The changelog is not read: the hub's first-seen edge already turns a status
 change between two polls into an entry, and a leave-and-return inside one
@@ -62,6 +64,8 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 
 from lazyagent.engine.trackers import (
+    QA_FROM_FIELD,
+    QA_STATUS,
     RateLimited,
     TrackerConfig,
     TrackerError,
@@ -348,16 +352,25 @@ class Jira:
         return name
 
     def qa_of(self, fields: dict) -> str | None:
+        """The issue's QA value from its status and its ``qa_field``."""
+        return self.config.qa_from({
+            QA_STATUS: self._status_qa(fields), QA_FROM_FIELD: self._field_qa(fields)})
+
+    def _field_qa(self, fields: dict) -> str | None:
         config = self.config
-        if config.qa_field:
-            value = fields.get(config.qa_field)
-            found = []
-            for option in value if isinstance(value, list) else [value]:
-                if isinstance(option, dict):
-                    option = option.get("value", option.get("name"))
-                if isinstance(option, str):
-                    found.append(config.qa_of(option, config.qa_field_values))
-            return conservative_qa(found)
+        if not config.qa_field:
+            return None
+        value = fields.get(config.qa_field)
+        found = []
+        for option in value if isinstance(value, list) else [value]:
+            if isinstance(option, dict):
+                option = option.get("value", option.get("name"))
+            if isinstance(option, str):
+                found.append(config.qa_of(option, config.qa_field_values))
+        return conservative_qa(found)
+
+    def _status_qa(self, fields: dict) -> str | None:
+        config = self.config
         status = fields.get("status")
         if not config.qa or not isinstance(status, dict):
             return None

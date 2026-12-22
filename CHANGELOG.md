@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- A rule of yours can hand its item to the branch's agent: `[rule.delegate]`
+  with a `brief` (your text, with facts as `{pr.number}` placeholders) and an
+  optional `once` (what it fires once for; the PR's head by default). Opt in
+  per repo with `auto_delegate = ["rule:<id>"]`; without it, Delegate (`d`)
+  sends the same brief. Same caps, attempts, restore and give-up as
+  auto-delegation. The work may take several turns and ask you on the way; the
+  row says who has it, that it waits for you, and how it ended. The agent ends
+  it with `status_report(delegation="done" | "cannot", note=...)`. It gives the
+  agent no new permission. New facts: `item.head_sha`, `pr.url`,
+  `pr.last_approval`, `tracker.key`, `tracker.url`, `delegation.rule`,
+  `delegation.waits`; protocol feature `rule_delegation`
 - Your approval of a PR in Home (⇧A) or with `lazyagent pr approve` reaches the
   branch's agent, so you need not say it again in its terminal: one line with
   the PR, the head and your note, once its turn is over, or when it runs again.
@@ -236,6 +247,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names a mode other than "cli"
 
 ### Changed
+- `tracker.qa` can come from two sources at once: with a `qa_field` in
+  `[jira.qa]`, the status mapping is read too, and `qa_precedence` says which
+  wins (default `["status", "field"]`: the status, then the field where the
+  status maps to nothing). An entry may be narrowed to one value
+  (`"status:tested"`). **Different from before** only for a config with both a
+  `qa_field` and status names in `[jira.qa]`: the names used to be ignored. Set
+  `qa_precedence = ["field"]` to keep reading only the field
 - Auto-delegation leaves alone what is not an agent's to touch: a parked or
   feeder-waiting row, and an item an orchestrator holds or you passed to it.
   The row and Why? say `auto-delegation skipped: <reason>`. An approved PR is
