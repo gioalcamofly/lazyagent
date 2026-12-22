@@ -184,7 +184,7 @@ Each line's state comes from the first rule that matches, top to bottom. An unkn
 | orchestrator | orchestrator · looking | You passed it to the orchestrator |  |
 | orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |  |
 | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |  |
-| agent | ‹why its letter waits› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |  |
+| agent | ‹why its letter waits› / agent ‹the agent it was delegated to› waits for you · ‹what the agent waits for you for› / agent ‹the agent it was delegated to› · ‹what the agent is fixing› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |  |
 | ‹your label's ball› | (the state below) | Your gesture is label |  |
 | agent | fixing CI / starting / working | There are agents at work |  |
 | agent | CI running | The PR's state is open and CI on the PR is running |  |
@@ -235,7 +235,7 @@ First match wins. *queue off*: rules for an engine without the inbox queue.
 | 10 | `claim` (locked) | orchestrator | orchestrator · looking | You passed it to the orchestrator |
 | 11 | `hold` (locked) | orchestrator | ‹who holds it: orchestrator, or agent <id>› · (holding / ‹the hold's note›) | The orchestrator or the worker's spawning agent holds it and not ((the agents' statuses include running or the agents' statuses include starting)) |
 | 12 | `held` (locked) | orchestrator | orchestrator · looking | Who holds a routed item here is orchestrator |
-| 13 | `delegated` (locked) | agent | ‹why its letter waits› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |
+| 13 | `delegated` (locked) | agent | ‹why its letter waits› / agent ‹the agent it was delegated to› waits for you · ‹what the agent waits for you for› / agent ‹the agent it was delegated to› · ‹what the agent is fixing› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›) | The delegation's phase is on it |
 | 14 | `approve` *queue off* | you | approve: ‹the agent's detail› | The inbox queue is off and the agents' statuses include waiting for approval |
 | 15 | `answer` *queue off* | you | answer: ‹the agent's detail› | The inbox queue is off and the agents' statuses include waiting for user |
 | 16 | `agent_failed` *queue off* | you | agent failed | The inbox queue is off and the agents' statuses include failed |
@@ -417,6 +417,7 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `item.key` | the work item | text | worktree scan | on worktrees.changed | free |
 | `item.repo` | the repo | text | worktree scan | on worktrees.changed | free |
 | `item.branch` | the branch | text | worktree scan | on worktrees.changed | free |
+| `item.head_sha` | the worktree's head commit | text | worktree scan | on worktrees.changed | free |
 | `item.restorable` | the agents to restore | num | restart manifest | on restorable.changed | free |
 | `item.idle` | the time since the last sign of work | duration | projection (activity, else the facts' last change) | per pass | free |
 | `config.stalled_after` | the stalled threshold | duration | config [status] stalled_hours | on start | free |
@@ -446,12 +447,14 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `pr.review_requested_from_me` | the PR asks you for a review (you, or a team of yours) | bool | review requests search | ≤ 60 s | poll |
 | `pr.labels` | the PR's labels (lower case) | set label | PR poller (review query) | ≤ 60 s | extra |
 | `pr.human_approvals` | the PR's approvals by people (latest review each; no apps) | num | PR poller (review query) | ≤ 60 s | extra |
+| `pr.last_approval` | the newest approval by a person: login and time (empty: none) | text | PR poller (review query) | ≤ 60 s | extra |
 | `pr.commits_after_ready` | the pushes since the PR was marked ready (0: a draft; clean merges of the base left out) | num | PR poller (review query) | ≤ 60 s | extra |
 | `pr.base_merges_after_ready` | the clean merges of the base since the PR was marked ready (not counted in pr.commits_after_ready) | num | PR poller (review query) | ≤ 60 s | extra |
 | `pr.commits_after_owner_approval` | the pushes since the newer of the PR's ready event and your approval of its head (0: a draft; clean merges of the base left out) | num | your approval (owner_approve, Approve, lazyagent pr approve) and git, PR poller (review query) | ≤ 60 s | extra |
 | `pr.owner_approved` | you approved a commit still in the PR's history (lazyagent's record, not GitHub's) | bool | your approval (owner_approve, Approve, lazyagent pr approve) and git | per head | free |
 | `pr.owner_approved_sha` | the commit you approved (empty: none) | text | your approval (owner_approve, Approve, lazyagent pr approve) and git | on approval | free |
 | `pr.number` | the PR's number | num | PR poller | ≤ 60 s | poll |
+| `pr.url` | the PR's link | text | PR poller | ≤ 60 s | poll |
 | `pr.base` | the PR's base branch | text | PR poller | ≤ 60 s | poll |
 | `pr.head_sha` | the PR's head commit | text | PR poller | ≤ 60 s | poll |
 | `pr.merged_into` | the branch that already holds the head (empty: none) | text | git (merged_into) | per head | free |
@@ -488,6 +491,8 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `items.level` | the most urgent level among the open inbox items | enum level (now, round, deep) | ActionableQueue | per pass | free |
 | `items.blocks_agent` | an open inbox item blocks an agent | bool | ActionableQueue | per pass | free |
 | `tracker.linked` | a tracker task is linked | bool | tracker hub, else a feeder's facts | poll_s | poll |
+| `tracker.key` | the task's key | text | tracker adapter, else a feeder's item | poll_s | poll |
+| `tracker.url` | the task's link | text | tracker adapter, else a feeder's item | poll_s | poll |
 | `tracker.status` | the task's status | text | tracker adapter, else a feeder's facts | poll_s | poll |
 | `tracker.qa` | the task's QA (unknown: no task, or nothing maps it) | enum tracker_qa (tested, not_required, pending, failed) | tracker adapter [<adapter>.qa] mapping, else a feeder's facts | poll_s | poll |
 | `tracker.state` | the task's mapped state | text | tracker adapter mapping | poll_s | poll |
@@ -510,6 +515,8 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `delegation.agent` | the agent it was delegated to | text | delegation | per pass | free |
 | `delegation.fact` | what the agent is fixing (empty: unsaid) | text | delegation | per pass | free |
 | `delegation.held` | why its letter waits (empty: sent) | text | delegation | per pass | free |
+| `delegation.rule` | the rule of yours that handed it over (empty: none) | text | delegation | per pass | free |
+| `delegation.waits` | what the agent waits for you for (empty: nothing) | text | delegation | per pass | free |
 | `report.needs_user` | the agent reported it needs you | bool | overlay | per pass | free |
 | `report.ball` | the agent's reported ball (empty: none) | text | overlay | per pass | free |
 | `report.note` | the agent's report note (empty: none) | text | overlay | per pass | free |

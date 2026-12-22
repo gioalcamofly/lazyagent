@@ -402,6 +402,25 @@ def _tracker_qa(c: RowContext) -> Any:
     return _feeder_fact(c, "tracker.qa")
 
 
+def _linked(attr: str, feeder_key: str) -> Getter:
+    """The task's ``attr``: the adapter's, else the feeder's item's."""
+    def get(c: RowContext) -> Any:
+        t = c.facts.tracker
+        value = getattr(t, attr) if t is not None else (c.facts.feeder or {}).get(feeder_key)
+        return value or UNKNOWN
+
+    return get
+
+
+def _last_approval(c: RowContext) -> Any:
+    """``<login> <time>`` of the newest approval pr.human_approvals counts."""
+    pr = c.facts.pr
+    if pr is None or pr.approvals is None:
+        return UNKNOWN
+    found = [(at, login) for login, at in pr.approvals if login.lower() not in c.not_human]
+    return "{1} {0}".format(*max(found)) if found else ""
+
+
 def _holder_name(hold: dict[str, Any]) -> str:
     holder = hold.get("holder") or "orchestrator"
     return "agent " + holder[len("agent:"):] if holder.startswith("agent:") else holder
@@ -698,6 +717,8 @@ _fact("item.repo", TEXT, "the repo", _W, "on worktrees.changed", "free",
       row=lambda c: c.facts.repo)
 _fact("item.branch", TEXT, "the branch", _W, "on worktrees.changed", "free",
       row=lambda c: UNKNOWN if c.facts.branch is None else c.facts.branch)
+_fact("item.head_sha", TEXT, "the worktree's head commit", _W, "on worktrees.changed", "free",
+      row=lambda c: c.facts.head or UNKNOWN)
 _fact("item.restorable", NUM, "the agents to restore", "restart manifest",
       "on restorable.changed", "free", row=lambda c: c.facts.restorable)
 _fact("item.idle", DURATION, "the time since the last sign of work",
@@ -774,6 +795,9 @@ _fact("pr.labels", LABELS, "the PR's labels (lower case)", _PRR, "≤ 60 s", "ex
 _fact("pr.human_approvals", NUM,
       "the PR's approvals by people (latest review each; no apps)", _PRR, "≤ 60 s", "extra",
       row=_human_approvals, item=_item_human_approvals)
+_fact("pr.last_approval", TEXT,
+      "the newest approval by a person: login and time (empty: none)", _PRR, "≤ 60 s", "extra",
+      row=_last_approval)
 _fact("pr.commits_after_ready", NUM,
       "the pushes since the PR was marked ready (0: a draft; clean merges of the base left out)",
       _PRR, "≤ 60 s", "extra",
@@ -794,6 +818,8 @@ _fact("pr.owner_approved_sha", TEXT, "the commit you approved (empty: none)", _O
       "on approval", "free", row=_owner_approved_sha)
 _fact("pr.number", NUM, "the PR's number", _PRP, "≤ 60 s", "poll",
       row=_pr_attr("number"))
+_fact("pr.url", TEXT, "the PR's link", _PRP, "≤ 60 s", "poll",
+      row=lambda c: UNKNOWN if c.facts.pr is None or not c.facts.pr.url else c.facts.pr.url)
 _fact("pr.base", TEXT, "the PR's base branch", _PRP, "≤ 60 s", "poll",
       row=_pr_attr("base_ref"))
 _fact("pr.head_sha", TEXT, "the PR's head commit", _PRP, "≤ 60 s", "poll",
@@ -886,6 +912,10 @@ _fact("items.blocks_agent", BOOL, "an open inbox item blocks an agent", "Actiona
 
 _fact("tracker.linked", BOOL, "a tracker task is linked",
       "tracker hub, else a feeder's facts", "poll_s", "poll", row=_tracker_linked)
+_fact("tracker.key", TEXT, "the task's key",
+      "tracker adapter, else a feeder's item", "poll_s", "poll", row=_linked("key", "ticket"))
+_fact("tracker.url", TEXT, "the task's link",
+      "tracker adapter, else a feeder's item", "poll_s", "poll", row=_linked("url", "url"))
 _fact("tracker.status", TEXT, "the task's status",
       "tracker adapter, else a feeder's facts", "poll_s", "poll", row=_tracker_status)
 _fact("tracker.qa", TRACKER_QA,
@@ -937,6 +967,10 @@ _fact("delegation.fact", TEXT, "what the agent is fixing (empty: unsaid)", "dele
       "per pass", "free", row=_delegation("fact"))
 _fact("delegation.held", TEXT, "why its letter waits (empty: sent)", "delegation",
       "per pass", "free", row=_delegation("held"))
+_fact("delegation.rule", TEXT, "the rule of yours that handed it over (empty: none)",
+      "delegation", "per pass", "free", row=_delegation("rule"))
+_fact("delegation.waits", TEXT, "what the agent waits for you for (empty: nothing)",
+      "delegation", "per pass", "free", row=_delegation("waits"))
 
 _fact("report.needs_user", BOOL, "the agent reported it needs you", _OV, "per pass",
       "free", row=lambda c: bool(c.facts.report and c.facts.report.get("needs_user")))
@@ -1048,7 +1082,7 @@ ROW_FUNCTIONS = {
 }
 
 # What the PR poll's second query fetches, only while a rule reads it.
-REVIEW_FACTS = frozenset({"pr.labels", "pr.human_approvals", "pr.commits_after_ready",
+REVIEW_FACTS = frozenset({"pr.labels", "pr.human_approvals", "pr.last_approval", "pr.commits_after_ready",
                           "pr.base_merges_after_ready", "pr.commits_after_owner_approval"})
 
 RowContext.getters = {n: f.row for n, f in FACTS.items() if f.row is not None}

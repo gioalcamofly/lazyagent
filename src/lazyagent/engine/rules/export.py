@@ -186,7 +186,7 @@ def format_rules(payload: dict[str, Any]) -> str:
         when = r["when"] + (f" and ({r['and_when']})" if r.get("and_when") else "")
         if len(when) > 70:
             when = when[:69] + "…"
-        extra = " [item]" if r["item"] else ""
+        extra = " [item, delegates]" if r.get("delegate") else " [item]" if r["item"] else ""
         out.append(f"{r['position'] + 1:>3} {r['id']:<24} {tag:<7} {when}{extra}{where}")
     for p in payload["errors"]:
         line = f":{p['line']}" if p.get("line") else ""

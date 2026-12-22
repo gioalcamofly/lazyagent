@@ -39,6 +39,17 @@ red".
 Every step is a ``delegate`` timeline entry. A returned delegation ends when
 its item resolves or is dismissed, or with a new delegation; the user's
 ``clear`` takes it back.
+
+**Work a rule hands over** (``[rule.delegate]``, rules/delegate.py), sent by
+auto-delegation (:meth:`Delegations.adopt`) or by the user's Delegate: its
+item carries ``rule`` and its letter is the rule's brief. It may take several
+turns, so its turn's end is not its end: it stays ``on_it`` while the agent
+waits for the user (``waits``: an open brief, a question, an approval, a
+``needs_user`` report) or holds the ball by its report, and for
+:data:`RESUME_AFTER` after the user's answer. It ends when the agent says so
+(``status_report(delegation=...)``, rule_runs.py), when a turn ends and the
+rule no longer matches, or as a failed attempt when a turn ends with none of
+these.
 """
 
 from __future__ import annotations
@@ -59,6 +70,11 @@ TEXT_CHARS = 4000
 CI_KINDS = frozenset({"ci", "ci_failed"})
 # How long a delegation waits for the failed log before it goes without.
 SUMMARY_WAIT = 90.0
+# How long an agent may take to run again once the user answered it, and how
+# long a rule's condition must stay false under one that waits for the user.
+RESUME_AFTER = 600.0
+_WAITS_STATUS = {"waiting_for_user": "an answer", "waiting_for_approval": "an approval"}
+_WAITS_KIND = {"approval": "an approval", "question": "an answer", "turn_question": "an answer"}
 
 
 def with_summary(text: str, summary: dict[str, Any] | None, runs: list[Any]) -> str:
@@ -95,7 +111,8 @@ def letter_text(key: str, items: list[dict[str, Any]]) -> str:
         if i.get("detail") and i["detail"] not in i["fact"]:
             line += f" {i['detail']}."
         if i.get("text"):
-            line += f" The user adds: {i['text']}"
+            line += f" What to do: {i['text']}" if i.get("rule") else \
+                f" The user adds: {i['text']}"
         lines.append(line)
     return "\n".join(lines)
 
@@ -215,20 +232,19 @@ class Delegations:
                 raise ValueError(f"Agent {agent_id} already has it")
         else:
             # A new delegation ends one that came back.
-            record = {"agent": agent_id, "items": [], "at": now, "by": by, "phase": "on_it",
-                      "sent_at": None, "ran": False, "state": "", "letters": 0}
-            self.store[key] = record
+            record = self.store[key] = _record(agent_id, now, by)
         n = record.get("letters", 0)
         if not (self._reading.get(key) == n
                 or engine.first_responder.mailbox.has(_tag(key, n))):
             n = record["letters"] = n + 1
         for f in found:
             item = f.to_dict()
-            record["items"].append({
-                "id": f.id, "occurrence": f.occurrence, "kind": f.kind, "fact": item["state"],
-                "title": item["title"], "detail": item["detail"], "text": text, "at": now,
-                "letter": n, "sent_at": None,
-            })
+            rule = engine.rule_runs.rule(f.rule_id)
+            words = text
+            if rule is not None:
+                words = self._rule_text(key, row, rule, text)
+                engine.rule_runs.start(key, rule.id, agent_id, by)
+            record["items"].append(_entry(item, words, now, n, rule))
         _summarize(record)
         self._post(key, record, n)
         facts = "; ".join(one_line(f.to_dict()["state"], 80) for f in found)
@@ -238,6 +254,58 @@ class Delegations:
         engine.overlay.changed()
         engine.first_responder.mailbox.flush()
         return self.get(key) or {}
+
+    def _rule_text(self, key: str, row: dict[str, Any], rule: Any, text: str | None) -> str:
+        from lazyagent.engine.rule_runs import agent_text
+
+        brief = self._engine.rule_runs.brief(key, rule)
+        if text:
+            brief += f"\n\nThe user adds: {text}"
+        return agent_text(rule.id, row["branch"] or key, brief)
+
+    def adopt(self, key: str, item: dict[str, Any], agent_id: str, text: str, rule: Any,
+              *, sent: bool) -> None:
+        """Auto-delegation gives ``rule``'s item to ``agent_id`` with
+        ``text``: a letter, or already its instruction (``sent``: it was
+        spawned with it)."""
+        engine = self._engine
+        now = engine.status.clock()
+        old = self.store.get(key)
+        if old is not None:
+            self._drop(key, old)
+        record = self.store[key] = _record(agent_id, now, "engine")
+        record["letters"] = 1
+        record["items"].append(_entry(item, text, now, 1, rule))
+        if sent:
+            record["sent_at"] = record["items"][0]["sent_at"] = now
+        _summarize(record)
+        engine.rule_runs.start(key, rule.id, agent_id, "engine")
+        if not sent:
+            self._post(key, record, 1)
+            engine.first_responder.mailbox.flush()
+        engine.overlay.changed()
+
+    def rule_done(self, key: str, rule_id: str) -> None:
+        """Its agent said it is done: the item goes, any other stays."""
+        d = self.store.get(key)
+        if d is None or _rule_of(d) != rule_id:
+            return
+        d["items"] = [i for i in _items(d) if i.get("rule") != rule_id]
+        if d["items"]:
+            _summarize(d)
+            self._engine.overlay.changed()
+        else:
+            self._drop(key, d)
+
+    def rule_returned(self, key: str, rule_id: str, what: str) -> None:
+        """Its agent said it cannot: back to the user (or to auto-delegation,
+        which gives it up)."""
+        d = self.store.get(key)
+        if d is None or _rule_of(d) != rule_id or d["phase"] != "on_it":
+            return
+        d.update(phase="returned", what=what, waits="")
+        d["state"] = clip_words(f"{what}; still {d['fact']}", 8)
+        self._engine.overlay.changed()
 
     def delegates(self, key: str, shown: Iterable[str], agent_id: str | None) -> list[str]:
         """Of the ``shown`` items of ``key``, the ones Delegate sends to
@@ -375,9 +443,17 @@ class Delegations:
                 self._post(key, d, n)
 
     def clear(self, key: str) -> bool:
-        d = self.store.pop(key, None)
+        """Take it back (the user), or drop what is left of it."""
+        d = self.store.get(key)
         if d is None:
             return False
+        rule_id = _rule_of(d)
+        if rule_id and d["phase"] == "on_it":
+            self._engine.rule_runs.end(key, rule_id, "taken_back")
+        return self._drop(key, d)
+
+    def _drop(self, key: str, d: dict[str, Any]) -> bool:
+        self.store.pop(key, None)
         self._reading.pop(key, None)
         for n in _letters(d):
             self._engine.first_responder.mailbox.drop(_tag(key, n))
@@ -386,7 +462,51 @@ class Delegations:
 
     # --- On each status pass ---
 
-    def check(self, now: float) -> None:
+    def _waits(self, key: str, d: dict[str, Any], status: str,
+               shown: Iterable[dict[str, Any]]) -> str:
+        """What the agent waits for the user for; empty: nothing."""
+        engine, agent = self._engine, d["agent"]
+        if status in _WAITS_STATUS:
+            return _WAITS_STATUS[status]
+        if any(r["key"] == key and r["state"] == "open" and r["agent"] == agent
+               and r.get("source") in (None, "question") for r in engine.decisions.store.values()):
+            return "a decision"
+        for i in shown:
+            if i["work_item"] == key and i["kind"] in _WAITS_KIND \
+                    and i.get("agent_id") in (None, agent):
+                return _WAITS_KIND[i["kind"]]
+        report = engine.overlay.reports.get(key)
+        if report is not None and report.get("needs_user") and report.get("agent") == agent \
+                and report["at"] >= d["at"]:
+            return "you to act"
+        return ""
+
+    def _rule_waits(self, key: str, d: dict[str, Any], status: str, holds: bool,
+                    shown: Iterable[dict[str, Any]], now: float) -> bool:
+        """A rule's work whose agent is idle, and not done with it: it waits
+        for the user, or was just answered. False: its turn's end counts."""
+        waits = self._waits(key, d, status, shown)
+        before = d.get("waits") or ""
+        if waits != before:
+            d["waits"] = waits
+            if waits:
+                # It must run again after the answer to be done with it.
+                d["ran"] = False
+                d.pop("answered_at", None)
+            else:
+                d["answered_at"] = now
+            self._engine.overlay.changed()
+        if waits:
+            if holds:
+                d.pop("gone_at", None)
+                return True
+            # Settled some other way (the user did it themself)?
+            return now - d.setdefault("gone_at", now) < RESUME_AFTER
+        answered = d.get("answered_at")
+        return answered is not None and now - answered < RESUME_AFTER
+
+    def check(self, now: float, shown: Iterable[dict[str, Any]] = ()) -> None:
+        """``shown``: the inbox's items (what an agent asks is one)."""
         engine = self._engine
         for key, d in list(self.store.items()):
             items = _items(d)
@@ -394,7 +514,12 @@ class Delegations:
             # The same condition (its id), even as a new occurrence: a CI or
             # conflict item leaves while an agent runs and comes back after.
             holds = [i for i in items if engine.actionables.found(i["id"]) is not None]
+            rule_id = _rule_of(d)
             if d["phase"] == "returned":
+                if rule_id and all(i.get("rule") != rule_id for i in holds):
+                    run = engine.rule_runs.get(key, rule_id)
+                    if run is not None and run["outcome"] == "returned":
+                        engine.rule_runs.end(key, rule_id, "cleared")
                 if not holds:
                     del self.store[key]
                     engine.overlay.changed()
@@ -405,10 +530,16 @@ class Delegations:
                 continue
             if path is None:
                 # The work item is gone: nothing to come back to.
-                self.clear(key)
+                if rule_id and d["phase"] == "on_it":
+                    engine.rule_runs.end(key, rule_id, "cleared")
+                self._drop(key, d)
                 continue
             agent = d["agent"]
+            ruled = any(i.get("rule") for i in holds)
             if agent not in engine.agent_ids(path):
+                if rule_id and self._rule_waits(key, d, "", ruled, shown, now) \
+                        and d.get("waits") == "a decision":
+                    continue  # its brief stands; a restored agent gets the answer
                 self._finish(key, d, holds, f"agent {agent} gone", now)
                 continue
             if any(i.get("sent_at") is None for i in items):
@@ -418,13 +549,22 @@ class Delegations:
             state = engine.agent_states(path).get(agent)
             status = state.status.value if state is not None else "starting"
             if status in _RUNNING:
-                if not d["ran"]:
+                if not d["ran"] or d.get("waits"):
                     d["ran"] = True
+                    if rule_id:
+                        d["waits"] = ""
+                        for name in ("answered_at", "gone_at"):
+                            d.pop(name, None)
                     engine.overlay.changed()
-            elif d["ran"] and status in _IDLE:
+            elif rule_id and status in _WAITS_STATUS:
+                self._rule_waits(key, d, status, ruled, shown, now)
+            elif status in _IDLE and (
+                    d["ran"] or (rule_id and (d.get("waits") or d.get("answered_at")))):
                 if engine.overlay.holding(key, now) is not None:
                     # Its report holds the ball: the items are folded, not
                     # cleared; it is not done with them yet (I4i).
+                    continue
+                if rule_id and self._rule_waits(key, d, status, ruled, shown, now):
                     continue
                 self._finish(key, d, holds, f"agent {agent} finished", now)
 
@@ -437,9 +577,13 @@ class Delegations:
         kept = {i["id"] for i in holds}
         cleared = [i for i in _items(d) if i["id"] not in kept]
         done = "; ".join(self._cleared(key, i) for i in cleared)
+        for i in _items(d):
+            if i.get("rule"):
+                engine.rule_runs.end(key, i["rule"], "returned" if i in holds else "cleared")
+        d.pop("answered_at", None)
         if holds:
             still = "; ".join(i["fact"] for i in holds)
-            d.update(phase="returned", items=holds, what=what)
+            d.update(phase="returned", items=holds, what=what, waits="")
             _summarize(d)
             d["state"] = clip_words(f"{what}; still {still}", 8)
             text = f"{what}: {done}; still {still}" if done else f"{what}; still {still}"
@@ -496,6 +640,26 @@ class Delegations:
         return undo
 
 
+def _record(agent_id: str, now: float, by: str) -> dict[str, Any]:
+    return {"agent": agent_id, "items": [], "at": now, "by": by, "phase": "on_it",
+            "sent_at": None, "ran": False, "state": "", "letters": 0}
+
+
+def _entry(item: dict[str, Any], text: str | None, now: float, letter: int,
+           rule: Any) -> dict[str, Any]:
+    return {
+        "id": item["id"], "occurrence": item["occurrence"], "kind": item["kind"],
+        "fact": item["state"], "title": item["title"], "detail": item["detail"], "text": text,
+        "at": now, "letter": letter, "sent_at": None,
+    } | ({"rule": rule.id} if rule is not None else {})
+
+
+def _rule_of(d: dict[str, Any]) -> str:
+    """The rule whose work is in the delegation (at most one: a row has one
+    rule item at a time); empty: none."""
+    return next((i["rule"] for i in _items(d) if i.get("rule")), "")
+
+
 def _tag(key: str, n: int) -> str:
     """The mailbox tag of letter ``n``; follow-ups are numbered."""
     return f"delegate:{key}" if n == 1 else f"delegate:{key}:{n}"
@@ -525,6 +689,11 @@ def _summarize(d: dict[str, Any]) -> None:
         d["item"], d["kind"] = items[0]["id"], items[0]["kind"]
         d["occurrence"] = items[0]["occurrence"]
     d["fact"] = " + ".join(i["fact"] for i in items)
+    rule_id = _rule_of(d)
+    if rule_id:
+        d["rule"] = rule_id
+    else:
+        d.pop("rule", None)
 
 
 def _why_not(found: Item, row: dict[str, Any], key: str) -> str:

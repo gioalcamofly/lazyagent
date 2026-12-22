@@ -316,7 +316,9 @@ provider = "claude"
 # for it, and what fails twice goes to it first (then one hop at a time up to
 # you). "base_sync" (hierarchy only): a real project's integration branch that
 # fell behind the repo's base gets a brief to its project worker to merge the
-# base in and push (no PR).
+# base in and push (no PR). "rule:<id>": a rule of yours with [rule.delegate]
+# hands its item to the branch's agent with your own brief (see "A rule that
+# hands work to the agent"); auto_delegate_target does not apply to it.
 # auto_delegate = []
 # auto_delegate_target = "owner"   # or "orchestrator"
 # auto_delegate_max_per_day = 10
@@ -997,7 +999,7 @@ generated_paths = ["**/generated-map.json", "docs/api/*.lock"]
 
 These facts are unknown when the PR could not be
 read: none of these rules matches then, and the built-ins below decide.
-`pr.labels`, `pr.human_approvals`, `pr.commits_after_ready` and
+`pr.labels`, `pr.human_approvals`, `pr.last_approval`, `pr.commits_after_ready` and
 `pr.commits_after_owner_approval` cost one more GitHub query per PR poll (1 point of the rate limit for up to 25
 branches), made only while one of your rules reads them.
 
@@ -1016,6 +1018,76 @@ Every rule asks `pr.mine`: checking out a teammate's branch (to try it,
 or for your review) must not read "waiting for peer review" when you are
 the peer. While `pr.mine` is unknown (the engine has not read your login
 yet) none of them matches.
+
+**A rule that hands work to the agent.** A `[rule.delegate]` table gives the
+rule's item to the branch's agent, with a brief you write. Two switches: the
+rule (in `rules.toml`) and the opt-in per repo, by its id, in
+`.lazyagent.toml`. For example, after a person approves the PR: have the
+agent verify it, cover what it can, then ask you before it moves the task on.
+
+```toml
+# ~/.config/lazyagent/rules.toml: verify after a person's approval
+version = 1
+
+[[rule]]
+id = "verify"
+after = "label"
+says = "A person approved it: verify it before the task moves on."
+when = '''
+pr.state == "open" and pr.mine and not pr.draft and pr.human_approvals >= 1
+and tracker.status == "In review"
+'''
+[rule.then]
+ball = "you"
+verb = "Verify"
+state = "approved: verify it"
+[rule.delegate]
+brief = '''
+PR #{pr.number} ({pr.url}) was approved by a person, at {pr.head_sha}.
+1. Run the verification steps in docs/verify.md on branch {item.branch}.
+2. Cover what is missing and can be checked locally, then run them again.
+3. Ask me with request_decision, with the results as evidence: move task
+   {tracker.key} ({tracker.url}) to "Testing", or straight to "Ready to merge"?
+   Change nothing in the tracker before I answer.
+4. Do what I chose, then say you are done.
+'''
+```
+
+```toml
+# <repo>/.lazyagent.toml
+[inbox]
+auto_delegate = ["rule:verify"]
+```
+
+- **The brief** is your text. `{pr.number}` puts a fact in (any fact of the
+  list in [How lazyagent works](docs/guides/how-lazyagent-works.md), on one
+  line; `(unknown)` when it is); `{{` and `}}` are plain braces. A name that
+  is no fact is an error of the rules file. At most 4000 characters. A task's
+  key, a branch name or a status is other people's text: it goes in as is.
+- **Once.** The rule fires once per head commit of the PR (else of the
+  worktree). `once` names another key, a text expression: `once =
+  'pr.last_approval'` fires once per approval, `once = 'pr.head_sha + " " +
+  pr.last_approval'` for a new commit or a new approval. The agent's own
+  commits, made before it ends the work, do not fire it again.
+- **The limits** are auto-delegation's: at most 2 attempts,
+  `auto_delegate_max_per_day`, the spawn caps, never the default branch or a
+  teammate's, nothing on a parked, held or passed row. It waits for the agent
+  to be idle; a stopped agent is restored, else one is spawned.
+- **Meanwhile** the row is in flight, over as many turns as it takes: `rule
+  verify: agent a5 is on it`, or `agent a5 waits for you` when it asked you
+  something (the brief is in your inbox, and the answer goes to the agent).
+- **It ends**, and the row says how, when the agent says so
+  (`status_report(delegation="done", note="…")`): the rule then stops matching
+  for that key and your rules below it decide the row; when its turn ends and
+  the rule no longer matches; when it cannot (`delegation="cannot"`) or two
+  turns end with no result: the item is yours again, with a brief of what was
+  tried; or when you take it back (`u`).
+- Without the opt-in nothing is sent by itself: the item is yours, and
+  Delegate (`d`) sends the agent the same brief.
+- **It widens nothing.** The agent gets your text and its usual permissions.
+  Merging to the default branch, publishing, force-pushing, deleting unpushed
+  work and closing or reopening a PR stay yours, and the letter says so. As for
+  any agent, the hard stop for an outside tool is its permission settings.
 
 **Reviewing others' PRs.** A teammate who asks you (or a team you are in)
 for a review gets a Round line of its own, "Review" ·

@@ -717,6 +717,18 @@
   },
   {
    "cost": "free",
+   "freshness": "on worktrees.changed",
+   "name": "item.head_sha",
+   "phrase": "the worktree's head commit",
+   "scopes": [
+    "row"
+   ],
+   "source": "worktree scan",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "free",
    "freshness": "on restorable.changed",
    "name": "item.restorable",
    "phrase": "the agents to restore",
@@ -1122,6 +1134,18 @@
   {
    "cost": "extra",
    "freshness": "≤ 60 s",
+   "name": "pr.last_approval",
+   "phrase": "the newest approval by a person: login and time (empty: none)",
+   "scopes": [
+    "row"
+   ],
+   "source": "PR poller (review query)",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "extra",
+   "freshness": "≤ 60 s",
    "name": "pr.commits_after_ready",
    "phrase": "the pushes since the PR was marked ready (0: a draft; clean merges of the base left out)",
    "scopes": [
@@ -1189,6 +1213,18 @@
    ],
    "source": "PR poller",
    "type": "num",
+   "values": []
+  },
+  {
+   "cost": "poll",
+   "freshness": "≤ 60 s",
+   "name": "pr.url",
+   "phrase": "the PR's link",
+   "scopes": [
+    "row"
+   ],
+   "source": "PR poller",
+   "type": "text",
    "values": []
   },
   {
@@ -1671,6 +1707,30 @@
   {
    "cost": "poll",
    "freshness": "poll_s",
+   "name": "tracker.key",
+   "phrase": "the task's key",
+   "scopes": [
+    "row"
+   ],
+   "source": "tracker adapter, else a feeder's item",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "poll",
+   "freshness": "poll_s",
+   "name": "tracker.url",
+   "phrase": "the task's link",
+   "scopes": [
+    "row"
+   ],
+   "source": "tracker adapter, else a feeder's item",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "poll",
+   "freshness": "poll_s",
    "name": "tracker.status",
    "phrase": "the task's status",
    "scopes": [
@@ -1951,6 +2011,30 @@
    "freshness": "per pass",
    "name": "delegation.held",
    "phrase": "why its letter waits (empty: sent)",
+   "scopes": [
+    "row"
+   ],
+   "source": "delegation",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "free",
+   "freshness": "per pass",
+   "name": "delegation.rule",
+   "phrase": "the rule of yours that handed it over (empty: none)",
+   "scopes": [
+    "row"
+   ],
+   "source": "delegation",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "free",
+   "freshness": "per pass",
+   "name": "delegation.waits",
+   "phrase": "what the agent waits for you for (empty: nothing)",
    "scopes": [
     "row"
    ],
@@ -2754,10 +2838,10 @@
    "replaces": null,
    "says": "",
    "sentence": "The delegation's phase is on it",
-   "state_text": "‹why its letter waits› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›)",
+   "state_text": "‹why its letter waits› / agent ‹the agent it was delegated to› waits for you · ‹what the agent waits for you for› / agent ‹the agent it was delegated to› · ‹what the agent is fixing› / agent ‹the agent it was delegated to› · fixing (it / ‹what the agent is fixing›)",
    "then": {
     "ball": "agent",
-    "state_expr": "delegation.held != \"\" ? clip(delegation.held, 10) : clip(\"agent \" + delegation.agent + \" · fixing \" + (delegation.fact == \"\" ? \"it\" : delegation.fact), 8)"
+    "state_expr": "delegation.held != \"\" ? clip(delegation.held, 10) : delegation.waits != \"\" ? clip(\"agent \" + delegation.agent + \" waits for you · \" + delegation.waits, 12) : delegation.rule != \"\" ? clip(\"agent \" + delegation.agent + \" · \" + delegation.fact, 12) : clip(\"agent \" + delegation.agent + \" · fixing \" + (delegation.fact == \"\" ? \"it\" : delegation.fact), 8)"
    },
    "verb": null,
    "when": "delegation.phase == \"on_it\"",

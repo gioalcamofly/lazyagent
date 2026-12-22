@@ -216,6 +216,8 @@ class PrInfo:
     # last ready-for-review event (ready_at; the PR's creation when it was
     # opened ready). None when not fetched: only the batched query has them.
     approved_by: list[str] | None = None
+    # Each of approved_by with when it approved (ISO 8601).
+    approvals: tuple[tuple[str, str], ...] | None = None
     commits_after_ready: int | None = None
     ready_at: str = ""
     # The merge commits and the force pushes (before, after) counted in

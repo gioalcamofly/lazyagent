@@ -10,11 +10,9 @@ lazyagent runs coding agents in git worktrees and shows the user one inbox
 The engine already sees commits, PRs, CI and your terminal status. Tell it
 only what it cannot see.
 
-This applies when lazyagent's MCP tools are there: the server is
-`lazyagent_app` in an agent lazyagent started, `lazyagent` when the user
-registered it by hand. `status_report` and `request_decision` need the agent
-token lazyagent gives the agents it starts; in any other session they are
-refused, so skip those parts there.
+The MCP server is `lazyagent_app` in an agent lazyagent started, `lazyagent`
+when the user registered it by hand. `status_report` and `request_decision`
+need the token of an agent lazyagent started: elsewhere, skip those parts.
 
 ## Where the ball is: status_report
 
@@ -30,8 +28,7 @@ chatter.
 | After an action outside the repo (tracker comment, PR, PR comment) | `status_report(outward={"kind": "pr_create", "ref": "<url>", "text": "..."})` |
 
 A finished hand-off to the user ("your turn to review") is `needs_user=true`,
-never `ball="others"` (a third party: QA, a reviewer). One report per work
-item: your first `status_report` replaces an older agent's on the same row.
+never `ball="others"`. Your first report replaces an older agent's on the row.
 
 When the user says they approve your PR ("approved", "LGTM, approve"), call
 `owner_approve()` right away: lazyagent records the pushed head as reviewed.
@@ -40,15 +37,19 @@ When the user says they approve your PR ("approved", "LGTM, approve"), call
 Unix time. Past it, or once you end a later turn without a new report, the
 engine reads your status again.
 
+**Work a rule of the user's hands you** ("the user's rule … hands you this")
+is yours until you end it, over as many turns as it takes:
+`status_report(delegation="done", note="<result>")`, or `"cannot"` with why.
+To ask the user on the way, `request_decision`, then end your turn: it stays
+yours. A turn that ends with neither, nor `ball="agent"`, is a failed attempt.
+
 ## A choice that needs reading: request_decision
 
 Two designs, a trade-off, a risky or hard-to-undo step, what to do after your
-tries failed, this branch or a separate task. Whenever you need the user to
-choose, write a brief, then end your turn: a choice left only as prose at the
-end of a turn reaches the inbox as a bare "Asks you" line, with no options or
-evidence. Only a quick yes/no stays in the conversation.
-While the user is talking to you in your terminal, ask there in plain text: a
-brief is for when they are away or the question must reach the inbox.
+tries failed, this branch or a separate task: write a brief, then end your turn.
+Left as prose it reaches the inbox as a bare "Asks you" line, with no evidence.
+Only a quick yes/no stays in the conversation.
+While the user is talking to you in your terminal, ask there in plain text.
 
 ```
 request_decision(
@@ -66,8 +67,7 @@ request_decision(
   Paths are relative to your worktree. A brief with fewer than 2 options or no
   evidence becomes a quick question.
 - At most 2 open briefs. `blocking=true` only when you cannot go on without
-  the answer; then end your turn. Otherwise keep working on what does not
-  depend on it.
+  the answer; otherwise keep working on what does not depend on it.
 - The answer arrives as `Decision <id>: <choice> ...`: follow it. Withdraw a
   brief you no longer need with `decision_withdraw(id)`.
 - A brief of yours answered in conversation: `decision_withdraw(id)` right

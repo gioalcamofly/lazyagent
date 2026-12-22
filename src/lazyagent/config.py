@@ -490,12 +490,11 @@ def _inbox_config(data: object) -> InboxConfig:
     briefs = data.get("max_briefs_per_agent")
     if type(briefs) is int and briefs >= 0:
         config.max_briefs_per_agent = briefs
-    from lazyagent.engine.autodelegate import KINDS as AUTO_KINDS
-    from lazyagent.engine.autodelegate import TARGETS
+    from lazyagent.engine.autodelegate import TARGETS, is_kind
 
     auto = data.get("auto_delegate")
     if isinstance(auto, list):
-        config.auto_delegate = [k for k in auto if k in AUTO_KINDS]
+        config.auto_delegate = [k for k in auto if is_kind(k)]
     target = data.get("auto_delegate_target")
     if target in TARGETS:
         config.auto_delegate_target = target
