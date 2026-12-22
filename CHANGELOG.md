@@ -249,6 +249,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Desktop, with `[hierarchy] enabled`: the sidebar cards' 🚩 means what
+  Home's inbox means. An agent idle at its prompt raised one too, so it came
+  back after every answered question; now a worktree, a part and a card count
+  one per work item that is yours (however many agents it has), so a
+  dismissed, parked, held or passed one has none, and an agent blocked on a
+  question or an approval shows at once, before its row does. A card also
+  counts its items with no worktree. An orchestrator idle at its prompt shows
+  as idle; one blocked is named on its card. `orchestrator_list` no longer
+  counts a parked item as yours, and the TUI shows an agent's question as
+  "input", apart from an idle agent's "waiting"
 - The engine notices by itself, within a couple of seconds and with no
   client open, when git changes a worktree outside lazyagent: a branch
   switched or created, a HEAD detached, a worktree added or removed. Before,

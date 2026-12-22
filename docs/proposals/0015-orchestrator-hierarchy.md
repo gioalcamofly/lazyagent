@@ -536,7 +536,7 @@ A project is a folder (as above); its orchestrator is a **regular agent** starte
 - **Cards**: one per orchestrator (main, each project); parts are a labelled block inside their project's card. Order: main, then projects (pinned order, then most recent activity); in a card, the integration row with its project worker, the project's own worktrees, then each part.
 - **Compact density, icon badges** (● running, ⚑ waiting for you, ✖ red CI or conflict, ✔ done, ○ idle), the text in a tooltip.
 - **Project colour**: a stable hue from the project id, as the card's top band (parts share it), and on the project's lines on Home.
-- **Counts per card**: needs-you, red and running for its whole subtree; a card folds to its header with those counts (persisted per card).
+- **Counts per card**: needs-you (its cards in Home's inbox; an idle agent is none), red and running for its whole subtree; a card folds to its header with those counts (persisted per card).
 - **Actions on hover or focus** (Talk, Pass, Move…, New part / Retire), plus the context menu. An orchestrator's header selects its terminal, as main's row does today.
 - **Move**: drag a worktree onto another card (the user and main anywhere, a project within its own subtree); the same confirmation as the `m` dialog, which is the keyboard path.
 - **Keys**: Tab between cards, ↑ ↓ between rows, Enter opens, `←/→` fold and unfold, `m` move, `N` new project (or part when a project is selected).

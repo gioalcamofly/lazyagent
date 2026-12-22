@@ -5840,6 +5840,8 @@ mod h5;
 // H3: the card sidebar, its keys and the create-orchestrator dialog
 // (proposal 0015).
 mod h3;
+// What raises the sidebar's flag: Home's inbox, never an idle agent.
+mod flags;
 
 // H4: "Move to…" and dragging a worktree onto a card (proposal 0015).
 mod h4;

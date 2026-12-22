@@ -19,6 +19,12 @@ fn is_orch_session(path: &str) -> bool {
     path.starts_with("__orch__:")
 }
 
+/// The orchestrator whose session has this registry key: main, a project
+/// or a part.
+pub fn session_orch(path: &str) -> Option<&str> {
+    if path == ORCHESTRATOR_KEY { Some("main") } else { path.strip_prefix("__orch__:") }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Store {
     pub worktrees: Vec<Worktree>,
@@ -188,6 +194,13 @@ pub enum Tone {
     Done,
     Bad,
     Idle,
+}
+
+/// Blocked on the user's answer: a question or an approval. Not the plain
+/// `waiting`, an agent idle at its prompt after a turn, though both share
+/// [`Tone::Waiting`].
+pub fn blocked(status: &str) -> bool {
+    matches!(status, "waiting_for_user" | "waiting_for_approval")
 }
 
 pub fn tone(status: &str) -> Tone {

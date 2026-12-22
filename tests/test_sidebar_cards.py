@@ -245,3 +245,20 @@ async def test_a_tui_on_a_separate_engine_asks_for_the_tree_only_when_on(monkeyp
             await settle(pilot)
         assert ("orchestrator_list" in asked) is hierarchy
         assert (app._hierarchy_cards is not None) is hierarchy
+
+
+def test_a_question_does_not_read_as_an_idle_agent():
+    from lazyagent.models import AgentState, AgentStatus, LifecycleConfidence
+
+    card = build_cards({"orchestrators": [{"id": "main", "level": "main"},
+                                          {"id": "bugs", "level": "project", "parent": "main"}],
+                        "owners": {}}, [])[1]
+
+    def label(status: AgentStatus) -> str:
+        state = AgentState(status=status, confidence=LifecycleConfidence.HIGH)
+        return OrchestratorCardItem(card, {"": state})._build_label()
+
+    idle = label(AgentStatus.WAITING)
+    assert "waiting" in idle and "bold yellow" not in idle
+    assert "[bold yellow]input" in label(AgentStatus.WAITING_FOR_USER)
+    assert "[bold yellow]approving" in label(AgentStatus.WAITING_FOR_APPROVAL)
