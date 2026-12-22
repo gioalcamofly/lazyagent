@@ -641,8 +641,11 @@ class Hierarchy:
 
     def fact(self, key: str, project_id: str | None = None) -> dict[str, Any]:
         """The ``owner`` row fact: ``{id, level, title, path}``."""
-        oid = self.owner_id(key, project_id)
-        record = self.records[oid]
+        return self.fact_of(self.owner_id(key, project_id))
+
+    def fact_of(self, orch_id: str) -> dict[str, Any]:
+        """The same fact for an orchestrator's own inbox items."""
+        record = self.records[orch_id]
         return {"id": record.id, "level": record.level, "title": record.title,
                 "path": self.path_of(record.id)}
 

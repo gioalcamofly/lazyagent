@@ -10,7 +10,80 @@
 
 version = 1
 
+# --- Locked prefix: park ---------------------------------------------------
+
+[[rule]]
+id = "park"
+num = 7
+locked = true
+says = "The whole work item waits in Parked, with the ball it would have; its open items wait with it (R4c), but a Now one (an agent blocked on you) takes it out until answered."
+when = '''
+gesture.kind == "park" and not (known(items.top.level) and items.top.level == "now")
+and not item.closed
+'''
+[rule.then]
+inherit = ["ball"]
+state_expr = '''
+gesture.waiting ? waiting_text(gesture.source, gesture.text)
+                : park_text(gesture.until, gesture.text)
+'''
+
+# --- Locked prefix: the inbox queue ----------------------------------------
+# Above the closed rules: the queue itself leaves on a closed row only the
+# asks that are still live (engine/actionables.py, "Closed rows").
+
+[[rule]]
+id = "closed.parked"
+num = 7
+locked = true
+says = "You parked the row, and something an agent asks waits there though the PR is merged or closed: it comes back when the park ends."
+when = 'items.parked > 0 and items.count == 0 and item.closed and gesture.kind == "park"'
+[rule.then]
+ball = "you"
+state_expr = '''
+gesture.waiting ? waiting_text(gesture.source, gesture.text)
+                : park_text(gesture.until, gesture.text)
+'''
+
+[[rule]]
+id = "queue"
+num = 2
+locked = true
+says = "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them. On a merged or closed PR, or a row you closed, only what an agent asks is open: a brief, an approval, a question, needs_user, a failure while it works."
+when = 'items.count > 0'
+[rule.then]
+ball = "you"
+state_expr = 'items.top.state'
+level_expr = 'items.level'
+blocks_agent_expr = 'items.blocks_agent'
+
 # --- Locked prefix: closed -------------------------------------------------
+
+[[rule]]
+id = "closed.held"
+num = 14
+locked = true
+says = "The PR is merged or closed (or you closed the row), and the orchestrator holds a question an agent asked there."
+when = 'holder == "orchestrator" and (item.closed or gesture.kind == "close")'
+[rule.then]
+ball = "agent"
+state = "orchestrator · looking"
+
+[[rule]]
+id = "closed.working"
+num = 9
+locked = true
+says = "The PR is merged or closed but an agent still works there: done again once its turn ends."
+when = '''
+agents.running > 0 and item.closed
+and (unknown(gesture.kind) or gesture.kind != "close")
+'''
+[rule.then]
+ball = "agent"
+state_expr = '''
+"working · " + (pr.state == "merged" ? "merged"
+  : pr.state == "closed" ? "PR closed" : "already merged into " + pr.merged_into)
+'''
 
 [[rule]]
 id = "closed.merged"
@@ -50,34 +123,7 @@ when = 'gesture.kind == "close"'
 ball = "done"
 state_expr = 'gesture.how == "dropped" ? "dropped by you" : "closed by you"'
 
-# --- Locked prefix: park ---------------------------------------------------
-
-[[rule]]
-id = "park"
-num = 7
-locked = true
-says = "The whole work item waits in Parked, with the ball it would have; its open items wait with it (R4c), but a Now one (an agent blocked on you) takes it out until answered."
-when = 'gesture.kind == "park" and not (known(items.top.level) and items.top.level == "now")'
-[rule.then]
-inherit = ["ball"]
-state_expr = '''
-gesture.waiting ? waiting_text(gesture.source, gesture.text)
-                : park_text(gesture.until, gesture.text)
-'''
-
-# --- Locked prefix: the inbox queue and the first responder ---------------
-
-[[rule]]
-id = "queue"
-num = 2
-locked = true
-says = "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them."
-when = 'items.count > 0'
-[rule.then]
-ball = "you"
-state_expr = 'items.top.state'
-level_expr = 'items.level'
-blocks_agent_expr = 'items.blocks_agent'
+# --- Locked prefix: the first responder -------------------------------------
 
 [[rule]]
 id = "claim"

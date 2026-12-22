@@ -955,6 +955,8 @@ class Claims:
                 detail=back.detail,
                 work_item=key,
                 worktree_path=path,
+                # Handed back on purpose: the user's, the PR merged or not.
+                asks=back.reason == "returned",
             )
 
     def _dismissed(self, item: Item) -> Callable[[], None] | None:

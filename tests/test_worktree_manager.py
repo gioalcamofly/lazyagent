@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 
@@ -119,6 +119,7 @@ class TestCreate:
             text=True,
             cwd=repo,
             check=True,
+            env=ANY,
         )
 
     def test_create_default_base_branch(self, tmp_path):
@@ -176,6 +177,7 @@ class TestRemove:
             text=True,
             cwd=repo,
             check=True,
+            env=ANY,
         )
 
     def test_remove_with_force_flag(self, tmp_path):
@@ -280,6 +282,7 @@ class TestGetGitStatus:
             text=True,
             cwd="/path/to/worktree",
             check=True,
+            env=ANY,
         )
 
     def test_returns_default_on_failure(self, tmp_path):
@@ -317,6 +320,7 @@ class TestGetLastCommitSubject:
             text=True,
             cwd="/path/to/worktree",
             check=True,
+            env=ANY,
         )
 
     def test_returns_empty_on_failure(self, tmp_path):
@@ -581,11 +585,12 @@ class TestGetPrInfo:
 
         mock_run.assert_called_once_with(
             ["gh", "pr", "view", "--json", "number,title,state,statusCheckRollup,url,reviewDecision,mergeable,baseRefName,"
-             "headRefOid,reviewRequests,latestReviews,isDraft,labels,author"],
+             "headRefOid,reviewRequests,latestReviews,isDraft,labels,author,closedAt"],
             capture_output=True,
             text=True,
             cwd="/path/to/worktree",
             timeout=10,
+            env=ANY,
         )
 
     def test_none_on_failure(self):

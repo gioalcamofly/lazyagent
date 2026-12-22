@@ -73,6 +73,11 @@ pub enum Route {
     Nobody,
 }
 
+/// A route's agent in words: "agent a2"; an orchestrator is named already.
+fn named(who: &str) -> String {
+    if who.contains("orchestrator") { who.to_string() } else { format!("agent {who}") }
+}
+
 /// The option preselected: the orchestrator's suggestion, else the
 /// recommendation.
 pub fn preselected(d: &Decision) -> Option<String> {
@@ -195,6 +200,21 @@ impl State {
         Route::Nobody
     }
 
+    /// Who would answer Explain this on a brief: its agent, as
+    /// [`State::explain_route`]; an orchestrator's own only itself.
+    pub fn brief_route(&self, d: &Decision) -> Route {
+        if d.source.as_deref() != Some("orchestrator") {
+            return self.explain_route(Some(&d.worktree_path), Some(&d.agent));
+        }
+        if self.store.agents(&d.worktree_path).iter().any(|a| a.status != "exited") {
+            Route::Owner(home::asker(d))
+        } else if self.restorable.iter().any(|e| e.worktree_path == d.worktree_path) {
+            Route::Restore(home::asker(d))
+        } else {
+            Route::Nobody
+        }
+    }
+
     /// The request (Explain or a new brief) of `target` (a decision id, or
     /// `key:<work item>`), as last heard.
     pub fn explain_of(&self, kind: &str, target: &str) -> Option<&DecisionExplain> {
@@ -309,7 +329,7 @@ impl State {
         let id = view.id.clone();
         let Some(d) = self.decisions.get(&id) else { return };
         let Some(e) = d.brief.evidence.get(index).cloned() else { return };
-        let path = d.worktree_path.clone();
+        let path = d.evidence_path.clone().unwrap_or_else(|| d.worktree_path.clone());
         let kind = e["kind"].as_str().unwrap_or("").to_string();
         if kind == "url" {
             return;
@@ -380,10 +400,7 @@ impl State {
             }) {
                 Ok(r) => {
                     let d = r.decision;
-                    let who = match d.source.as_deref() {
-                        Some("retire") => "the orchestrator".to_string(),
-                        _ => format!("agent {}", d.agent),
-                    };
+                    let who = home::asker(&d);
                     s.toast(
                         Severity::Info,
                         format!("Answered {}: {who} gets it once its turn is over.", d.choice().unwrap_or("?")),
@@ -436,18 +453,18 @@ impl State {
         }
         let brief =
             line.top.as_ref().and_then(|t| t.decision_id.clone()).and_then(|id| self.decisions.get(&id).cloned());
-        let (path, agent) = match &brief {
-            Some(d) => (Some(d.worktree_path.clone()), Some(d.agent.clone())),
-            None => (line.place.clone(), line.top.as_ref().and_then(|t| t.agent_id.clone())),
-        };
         if line.row.is_none() && brief.is_none() {
             self.toast(Severity::Info, "Nothing to explain: it is not a work item.");
             return;
         }
-        match self.explain_route(path.as_deref(), agent.as_deref()) {
+        let route = match &brief {
+            Some(d) => self.brief_route(d),
+            None => self.explain_route(line.place.as_deref(), line.top.as_ref().and_then(|t| t.agent_id.as_deref())),
+        };
+        match route {
             Route::Restore(a) if !restore => {
                 self.home.expanded = Some(line.key.clone());
-                self.toast(Severity::Info, format!("Agent {a} is not running: ⇧Y restores it and asks."));
+                self.toast(Severity::Info, format!("{} is not running: ⇧Y restores it and asks.", named(&a)));
             }
             Route::Nobody => self.toast(
                 Severity::Info,
@@ -502,9 +519,9 @@ impl State {
         let Some(d) = d else { return take(Modifiers::NONE, Key::Questionmark) };
         let shift = take(Modifiers::SHIFT, Key::Y);
         if shift || take(Modifiers::NONE, Key::Y) {
-            match self.explain_route(Some(&d.worktree_path), Some(&d.agent)) {
+            match self.brief_route(&d) {
                 Route::Restore(a) if !shift => {
-                    self.toast(Severity::Info, format!("Agent {a} is not running: ⇧Y restores it and asks."))
+                    self.toast(Severity::Info, format!("{} is not running: ⇧Y restores it and asks.", named(&a)))
                 }
                 Route::Nobody => {
                     self.toast(Severity::Info, "Nobody can explain it: open its terminal (o) or pass it (O).")
@@ -518,7 +535,7 @@ impl State {
         }
         if take(Modifiers::NONE, Key::B) {
             if d.state == "open"
-                && d.source.is_none()
+                && matches!(d.source.as_deref(), None | Some("orchestrator"))
                 && let Some(v) = self.decision.as_mut()
             {
                 v.rebrief = Some(v.rebrief.take().unwrap_or_default());
@@ -543,7 +560,7 @@ impl State {
     fn open_decision_terminal(&mut self, d: &Decision) {
         self.decision = None;
         self.tabs.insert(d.worktree_path.clone(), d.agent.clone());
-        self.selected = Some(d.worktree_path.clone());
+        self.selected = Some(home::place_key(&d.worktree_path));
         self.leave_home();
         self.focus_request = Some(crate::app::Focus::Agent);
     }
@@ -592,7 +609,7 @@ impl App {
                 let by = match d.source.as_deref() {
                     Some("auto_delegate") => "by the engine".to_string(),
                     Some("retire") => "proposed by the orchestrator".to_string(),
-                    _ => format!("brief by agent {}", d.agent),
+                    _ => format!("brief by {}", home::asker(d)),
                 };
                 ui.label(RichText::new(format!("{by} · {} ago", home::age(now - d.created_at))).small().color(t.muted));
             }
@@ -602,7 +619,7 @@ impl App {
             self.apply(acts);
             return;
         };
-        let head = s.store.worktree(&d.worktree_path).map(|w| w.head.clone());
+        let head = s.store.worktree(d.evidence_path.as_deref().unwrap_or(&d.worktree_path)).map(|w| w.head.clone());
         if d.state == "open"
             && let Some(text) = outdated(&d, head.as_deref())
         {
@@ -623,14 +640,16 @@ impl App {
                 let mut text = format!("Answered: {}", d.choice().unwrap_or("?"));
                 if let Some(answer) = &d.answer {
                     if answer.get("delivered_at").and_then(Value::as_f64).is_some() {
-                        text.push_str(&format!(" · agent {} has it", d.agent));
+                        text.push_str(&format!(" · {} has it", home::asker(&d)));
                     } else if answer.get("delivery").is_some() {
-                        text.push_str(&format!(
-                            " · agent {} is gone: it gets it when restored (its notes have it)",
-                            d.agent
-                        ));
+                        text.push_str(&match d.source.as_deref() {
+                            Some("orchestrator") => {
+                                format!(" · {} is not running: it gets it once it is", home::asker(&d))
+                            }
+                            _ => format!(" · agent {} is gone: it gets it when restored (its notes have it)", d.agent),
+                        });
                     } else {
-                        text.push_str(&format!(" · sent to agent {} once its turn is over", d.agent));
+                        text.push_str(&format!(" · sent to {} once its turn is over", home::asker(&d)));
                     }
                 }
                 banner(ui, &t, t.green, &text);
@@ -669,7 +688,7 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        let route = s.explain_route(Some(&d.worktree_path), Some(&d.agent));
+        let route = s.brief_route(&d);
         let explain = s.explain_of("explain", &d.id).cloned();
         let rebrief = s.explain_of("rebrief", &d.id).cloned();
         let avail = ui.available_size();
@@ -747,7 +766,7 @@ impl App {
                 Do::OpenDiff => {
                     if let Some(d) = d {
                         s.decision = None;
-                        s.selected = Some(d.worktree_path.clone());
+                        s.selected = Some(d.evidence_path.clone().unwrap_or_else(|| d.worktree_path.clone()));
                         s.leave_home();
                         if !s.diff_open {
                             s.toggle_diff();
@@ -922,7 +941,7 @@ fn explain_ui(
             }
         }
     }
-    if d.state != "open" || d.source.is_some() {
+    if d.state != "open" || !matches!(d.source.as_deref(), None | Some("orchestrator")) {
         return;
     }
     heading(ui, t, "NOT THE RIGHT QUESTION?");
@@ -969,17 +988,17 @@ fn explain_buttons(ui: &mut Ui, t: &Theme, route: &Route, kind: &str, acts: &mut
     ui.horizontal_wrapped(|ui| match route {
         Route::Owner(a) => {
             let label = if kind == "explain" { format!("{verb}  (y)") } else { verb.to_string() };
-            if ui.button(label).on_hover_text(format!("agent {a} answers when its turn is over")).clicked() {
+            if ui.button(label).on_hover_text(format!("{} answers when its turn is over", named(a))).clicked() {
                 acts.push(act(false));
             }
-            ui.label(RichText::new(format!("agent {a}")).small().color(t.muted));
+            ui.label(RichText::new(named(a)).small().color(t.muted));
         }
         Route::Restore(a) => {
             let label = if kind == "explain" { "Restore agent and explain  (⇧Y)" } else { "Restore agent and ask" };
             if ui.button(label).on_hover_text("Starts its process again, with its notes").clicked() {
                 acts.push(act(true));
             }
-            ui.label(RichText::new(format!("agent {a} is not running")).small().color(t.muted));
+            ui.label(RichText::new(format!("{} is not running", named(a))).small().color(t.muted));
         }
         Route::Orchestrator => {
             if ui.button(format!("{verb}  ({})", if kind == "explain" { "y" } else { "orchestrator" })).clicked() {

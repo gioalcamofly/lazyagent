@@ -104,6 +104,7 @@ def random_facts(r: random.Random) -> tuple[Facts, float]:
             gesture["waiting"] = True
             if r.random() < 0.5:
                 gesture["source"] = "board"
+        gesture["hides"] = r.choice([0, 0, 1])
     elif g < 0.2:
         gesture = {"kind": "close", "at": NOW}
         if r.random() < 0.5:
@@ -158,6 +159,8 @@ def both(facts: Facts, last_change: float, stalled_hours: float = 24):
     old = oracle.derive(facts, NOW, last_change, stalled_hours=stalled_hours)
     catalog = builtin()
     ctx = RowContext(facts, NOW, last_change, stalled_hours)
+    if old.rule == 1:
+        return new, _closed(facts, last_change, stalled_hours, old)
     if (facts.gesture or {}).get("kind") == "park" and facts.actionables \
             and facts.actionables[0]["level"] == "now":
         # R4c: the Now item, as with no park.
@@ -206,6 +209,26 @@ def both(facts: Facts, last_change: float, stalled_hours: float = 24):
             assert new.state.startswith("agent ")
             old = replace(old, state=new.state)
     return new, old
+
+
+def _closed(facts: Facts, last_change: float, stalled_hours: float, old):
+    """A closed row, which the oracle always calls done: an ask still open
+    there leads it, then who looks at one, then an agent at work."""
+    by_user = (facts.gesture or {}).get("kind") == "close"
+    parked = (facts.gesture or {}).get("kind") == "park"
+    if facts.actionables:
+        alone = replace(facts, gesture=None, pr=None, merged_into=None)
+        return oracle.derive(alone, NOW, last_change, stalled_hours=stalled_hours)
+    if parked and facts.actionables is not None and facts.gesture.get("hides"):
+        under = replace(facts, pr=None, merged_into=None)
+        return replace(oracle.derive(under, NOW, last_change, stalled_hours=stalled_hours),
+                       ball="you")
+    if facts.holder == "orchestrator":
+        return replace(old, rule=14, ball="agent", state="orchestrator · looking",
+                       suggestion=None)
+    if not by_user and any(a.status in ("running", "starting") for a in facts.agents):
+        return replace(old, rule=9, ball="agent", state=f"working · {old.state}", suggestion=None)
+    return old
 
 
 @pytest.mark.parametrize("case", sorted(DERIVATION))

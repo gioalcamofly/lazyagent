@@ -178,7 +178,7 @@ async def test_rules_explain_and_rules_catalog_answer_from_the_engine(engine, mo
     assert result["text"].splitlines()[2].startswith("  rule   ")
 
     catalog = await mcp_server.rules_catalog()
-    assert [r["id"] for r in catalog["rules"]][:1] == ["closed.merged"]
+    assert [r["id"] for r in catalog["rules"]][:1] == ["park"]
     assert {"pr.review", "tracker.linked"} <= {f["name"] for f in catalog["facts"]}
     assert catalog["errors"] == []
 

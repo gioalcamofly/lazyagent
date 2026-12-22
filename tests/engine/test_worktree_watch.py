@@ -13,8 +13,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lazyagent import worktree_manager
 from lazyagent.config import Config, HierarchyConfig, OrchestratorConfig
 from lazyagent.engine.engine import Engine
+from lazyagent.engine.methods import EngineMethods
+from lazyagent.engine.orchestrator import unpushed
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.session import StatusChanged
 from lazyagent.models import AgentState, AgentStatus, LifecycleConfidence, PrInfo
@@ -500,3 +503,165 @@ async def test_an_item_moved_before_the_switch_stays_the_new_owners(repo):
         await engine.wait_idle()
         engine.status.flush()
         assert engine.status.row("repo:next")["hold"]["holder"] == "orch:docs"
+
+
+# --- Git's locks ---
+
+
+def _switch_inside_status(repo) -> None:
+    """While git status reads f.txt in ``feat``, its clean filter runs a ``git
+    switch`` there and logs whether it could: the race, every time."""
+    repo.git(repo.root, "branch", "other", "main")
+    repo.commit(repo.feat, "work", "g.txt")
+    script = repo.tmp / "clean.sh"
+    script.write_text(
+        '#!/bin/sh\n'
+        'if [ -z "$INNER" ]; then\n'
+        '  export INNER=1\n'
+        f'  if git switch -q other 2>>"{repo.tmp}/errors" && git switch -q feat; then\n'
+        f'    echo ok >>"{repo.tmp}/log"\n'
+        f'  else echo blocked >>"{repo.tmp}/log"; fi\n'
+        'fi\n'
+        'exec cat\n')
+    script.chmod(0o755)
+    repo.git(repo.root, "config", "filter.race.clean", str(script))
+    (repo.root / ".git" / "info" / "attributes").write_text("f.txt filter=race\n")
+    (repo.feat / "f.txt").write_text("BASE")  # changed, the same size
+
+
+def _switches(repo) -> set[str]:
+    log = repo.tmp / "log"
+    done = set(log.read_text().split()) if log.exists() else set()
+    log.unlink(missing_ok=True)
+    return done
+
+
+async def test_the_engines_git_status_never_blocks_an_agents_switch(repo):
+    _switch_inside_status(repo)
+    # Plain git status holds the index lock then.
+    repo.git(repo.feat, "status", "--porcelain")
+    assert "blocked" in _switches(repo)
+    assert "index.lock" in (repo.tmp / "errors").read_text()
+    assert WorktreeManager(str(repo.root)).get_git_status(repo.feat).dirty_count == 1
+    assert _switches(repo) == {"ok"}
+    assert await unpushed(str(repo.feat)) is not None
+    assert _switches(repo) == {"ok"}
+
+
+async def test_an_env_of_the_callers_keeps_the_locks_off(monkeypatch):
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: seen.append(kw["env"]))
+    worktree_manager._run(["git", "fetch"], env={"LC_ALL": "C"})
+    worktree_manager._run(["git", "status"])
+    assert seen[0] == {"LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
+    # The engine's own env (its values kept out of a failure's output).
+    assert seen[1]["GIT_OPTIONAL_LOCKS"] == "0" and set(os.environ) <= set(seen[1])
+
+
+# --- What orchestrators and closed rows ask, across a switch ---
+
+
+BRIEF = {
+    "question": "Ship before the freeze?",
+    "options": [{"key": "A", "label": "Yes"}, {"key": "B", "label": "No"}],
+    "recommendation": "A", "tried": "both", "reversible": "yes",
+    "impact_if_wrong": "a late release",
+    "evidence": [{"kind": "url", "url": "https://example.com/plan"}],
+}
+ORCHESTRATED = {"hierarchy": HierarchyConfig(enabled=True), "orchestrator": OrchestratorConfig()}
+
+
+def _asker(engine, path, agent_id, token):
+    _agent(engine, path, agent_id, "waiting")
+    engine._tokens[token] = (str(path), agent_id)
+
+
+async def _ask(engine, token, **changes) -> str:
+    out = await EngineMethods(engine).request_decision({**BRIEF, **changes, "caller": token})
+    return out["decision"]["id"]
+
+
+async def _switch(engine, repo, *args) -> None:
+    repo.git(repo.feat, "switch", "-q", *args)
+    await engine.worktree_service.watch()
+    engine.status.flush()
+    engine.status.flush()
+
+
+def _on_home(engine) -> dict[str, tuple]:
+    return {i["decision_id"]: (i["work_item"], i["worktree_path"], (i.get("owner") or {}).get("id"))
+            for i in engine.actionables.list()["items"] if i["kind"] == "decision"}
+
+
+async def test_an_orchestrators_briefs_never_follow_a_worktree(repo):
+    async with running(repo, watch=600, **ORCHESTRATED) as engine:
+        engine.hierarchy.create("bugs", level="project", title="Bugs")
+        engine.hierarchy.default_owner("repo:feat", "bugs", "orch:bugs")
+        _asker(engine, "__orch__:bugs", "", "tok-bugs")
+        _asker(engine, ORCHESTRATOR_KEY, "", "tok-main")
+        _asker(engine, repo.feat, "a1", "tok-a1")
+        alone = await _ask(engine, "tok-bugs")
+        anchored = await _ask(engine, "tok-bugs", key="feat")
+        mains = await _ask(engine, "tok-main")
+        workers = await _ask(engine, "tok-a1")
+        assert engine.decisions.get(anchored)["key"] == "repo:feat"
+        await _switch(engine, repo, "-c", "next")
+        keys = {d: engine.decisions.get(d)["key"] for d in (alone, anchored, mains, workers)}
+        assert keys == {alone: "orch:bugs", anchored: "orch:bugs", mains: "orch:main",
+                        workers: "repo:next"}
+        assert all(engine.decisions.get(d)["state"] == "open" for d in keys)
+        # The one on the item stands alone now, under its project.
+        home = _on_home(engine)
+        assert home[alone] == home[anchored] == (None, "__orch__:bugs", "bugs")
+        assert home[mains] == (None, ORCHESTRATOR_KEY, "main")
+        # And the answer still goes to who asked.
+        await EngineMethods(engine).decision_answer({"id": anchored, "choice": "A"})
+        assert engine.decisions.get(anchored)["state"] == "answered"
+        assert engine.decisions.get(anchored)["worktree_path"] == "__orch__:bugs"
+
+
+async def test_a_closed_rows_asks_follow_and_the_branch_left_stays_closed(repo):
+    async with running(repo, watch=600) as engine:
+        path = str(repo.feat)
+        _asker(engine, repo.feat, "a1", "tok-a1")
+        engine.worktree_service._pr_infos[path] = PrInfo(
+            7, "Feat", "MERGED", [], closed_at="2023-11-14T22:13:20Z")
+        engine.status.flush()
+        assert engine.status.row("repo:feat")["ball"] == "done"
+        did = await _ask(engine, "tok-a1")
+        engine.status.flush()
+        assert engine.status.row("repo:feat")["zone"] == "inbox"
+        await _switch(engine, repo, "-c", "next")
+        assert engine.status.row("repo:next")["zone"] == "inbox"
+        assert engine.status.row("repo:feat")["ball"] == "done"
+        assert _on_home(engine)[did][0] == "repo:next"
+        # Back on the merged branch: closed, and what is asked there shows.
+        await EngineMethods(engine).decision_answer({"id": did, "choice": "A"})
+        await _switch(engine, repo, "feat")
+        engine.worktree_service._pr_infos[path] = PrInfo(
+            7, "Feat", "MERGED", [], closed_at="2023-11-14T22:13:20Z")
+        engine.status.mark_dirty()
+        engine.status.flush()
+        assert engine.status.row("repo:feat")["ball"] == "done"
+        engine.registry.states[path]["a1"].question = "Shall I send it?"
+        engine.status.mark_dirty()
+        engine.status.flush()
+        row = engine.status.row("repo:feat")
+        assert (row["zone"], row["ball"]) == ("inbox", "you")
+
+
+async def test_a_parked_orchestrators_brief_on_a_merged_item_survives_the_switch(repo):
+    async with running(repo, watch=600, **ORCHESTRATED) as engine:
+        engine.hierarchy.create("bugs", level="project", title="Bugs")
+        engine.hierarchy.default_owner("repo:feat", "bugs", "orch:bugs")
+        _asker(engine, "__orch__:bugs", "", "tok-bugs")
+        did = await _ask(engine, "tok-bugs", key="feat")
+        engine.actionables.mark(f"Decision:{did}", "park", until=engine.status.clock() + 3600)
+        engine.worktree_service._pr_infos[str(repo.feat)] = PrInfo(
+            7, "Feat", "MERGED", [], closed_at="2023-11-14T22:13:20Z")
+        engine.status.mark_dirty()
+        engine.status.flush()
+        assert engine.overlay.closed["repo:feat"]["how"] == "merged"
+        await _switch(engine, repo, "-c", "next")
+        record = engine.decisions.get(did)
+        assert (record["state"], record["key"]) == ("open", "orch:bugs")

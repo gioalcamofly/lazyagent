@@ -92,6 +92,13 @@ pub fn lines(d: &RetireDialog, p: &OrchestratorRetired) -> Vec<String> {
         });
         out.push(line);
     }
+    if !p.own_briefs.is_empty() {
+        out.push(format!(
+            "Closes {} it asked you: {}",
+            plural(p.own_briefs.len(), "question"),
+            p.own_briefs.join(", ")
+        ));
+    }
     if !p.holds_ended.is_empty() {
         let on = names(p.holds_ended.iter().map(|h| h.key.as_str()));
         out.push(format!("{} it has: {on}", if p.holds_ended.len() == 1 { "Ends the hold" } else { "Ends the holds" }));

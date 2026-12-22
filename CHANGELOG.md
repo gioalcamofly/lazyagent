@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- An orchestrator (main, a project's or a part's) can ask you through Home:
+  `request_decision` with its token files a decision brief of its own. It shows
+  in the inbox under its project (name, colour, filter chip), or on one of its
+  items with `key`, and opens and is answered like any brief; the answer goes to
+  its session, or waits until it runs again. It comes straight to you: no
+  orchestrator can answer it, whatever `escalate_via_main` says. Explain, a new
+  brief, `replaces` and withdraw work as for an agent; the same brief sent twice
+  is one; retiring the orchestrator closes them (the dry run lists them,
+  `own_briefs`). `status_report` with `needs_user` stays refused for
+  orchestrators and now points here. Their prompts and MANDATE.md say that a
+  choice for you is a brief, never only a note, and that an item that waits for
+  you is released as `returned`, not `done`
+- The engine renders existing projects' MANDATE.md again when it starts, so they
+  get the rules of the installed version; the owner's section is kept
 - With `[hierarchy] enabled`, a project or a part can be retired
   (`orchestrator_retire {id, items_to?, dry_run?, note?}`, MCP and IPC; "Retire…"
   in the menu of a project's card or a part's row in the desktop; `lazyagent orch
@@ -249,6 +263,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Desktop: a question or an approval in a project orchestrator's terminal shows on
+  Home with its project's name and colour, and "Open terminal" opens it (it named
+  the line after an internal key and opened nothing)
+- A merged or closed PR no longer hides a live question. An open brief, an
+  approval, a question (a dialog, or the one a finished turn ends with), a
+  `needs_user` said after the PR ended, a failure or a hang, an exit in the
+  middle of a turn and an item an orchestrator returned put the row back in the
+  inbox; answering takes it back to done. A finished turn, and the dead PR's red
+  CI, reviews and conflicts, do not. While an agent works on such a row it reads
+  "working · merged" with the ball at the agent, not done. A row you closed opens
+  only for something asked after that. Open briefs no longer expire when the PR
+  merges while their agent can still get the answer; hidden ones over a day old
+  expire at the first start instead of coming back
 - Desktop, with `[hierarchy] enabled`: the sidebar cards' 🚩 means what
   Home's inbox means. An agent idle at its prompt raised one too, so it came
   back after every answered question; now a worktree, a part and a card count
@@ -275,6 +302,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   switched branch" for a day. It reads git's own files and runs `git worktree
   list` only when they changed; new commits on the same branch update the
   list's heads at most every 30 seconds, and when a turn ends
+- The engine's `git status` no longer takes the worktree's index lock. It could
+  hold it just as an agent ran `git switch`, `add` or `commit` there, which then
+  failed with "Unable to create index.lock"
 - A worktree in the middle of a rebase or a bisect keeps its branch and its
   item, instead of one item per commit on the way
 - With `[hierarchy] enabled`, a work item no longer goes to main when its

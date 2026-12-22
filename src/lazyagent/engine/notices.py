@@ -173,4 +173,6 @@ class Notices:
                     worktree_path=None if orchestrator else path,
                     agent_id=agent_id,
                     since=block.since,
+                    # An answer may be what waits, on a closed row too.
+                    asks=True,
                 )

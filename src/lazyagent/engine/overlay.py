@@ -17,7 +17,9 @@ The rows themselves stay a projection (status.py); this store keeps only:
   is gone (it exited or was stopped) its ball clears, but ``needs_user``
   (a hand-off) stays until the user acts on it (:meth:`Overlay.end_handoff`):
   dismisses the item, answers, looks at the item, takes back a gesture on
-  it, or a new agent starts in the worktree; or the item closes.
+  it, or a new agent starts in the worktree; or the item closes. Once the
+  PR is merged or closed, only a ``needs_user`` said after that counts: the
+  merge answered the ones before (:func:`said_after`).
   The ball also lapses at the report's ``until`` (at most
   :data:`MAX_REPORT_FOR`; ball ``agent``, background work, defaults to
   :data:`REPORT_FOR`, the others to none). While it holds, the agent's
@@ -62,6 +64,7 @@ by the engine that owns the repo, written at most once per :data:`SAVE_EVERY`.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import re
@@ -246,6 +249,18 @@ def _place(facts: Any) -> Any:
 
 def overlay_path(repo_root: str) -> Path:
     return state_dir() / "status" / f"{repo_digest(repo_root)}.json"
+
+
+def said_after(at: float, pr: Any) -> bool | None:
+    """Whether something said at ``at`` came after ``pr`` was merged or
+    closed; None when that time is not known."""
+    closed_at = getattr(pr, "closed_at", "") or ""
+    if not closed_at:
+        return None
+    try:
+        return at >= dt.datetime.fromisoformat(closed_at.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 class Overlay:
@@ -924,6 +939,7 @@ class Overlay:
             place = snap.place(path)
             if place is None or place.work_item != key:
                 continue
+            after = said_after(r["at"], place.pr)
             yield Item(
                 _id(REPORT, f"{path}/{r['agent']}"),
                 REPORT.name,
@@ -933,4 +949,6 @@ class Overlay:
                 work_item=key,
                 worktree_path=path,
                 agent_id=r["agent"],
+                # Not known when the PR ended: a live agent's counts.
+                asks=not self._handoff(r) if after is None else after,
             )

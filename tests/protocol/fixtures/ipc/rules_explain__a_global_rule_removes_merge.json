@@ -9,6 +9,41 @@
     "result": {
       "above": [
         {
+          "failed": "gesture.kind == \"park\"",
+          "id": "park",
+          "origin": "builtin",
+          "said": "Your gesture is park",
+          "value": "false"
+        },
+        {
+          "failed": "items.parked > 0",
+          "id": "closed.parked",
+          "origin": "builtin",
+          "said": "There are open inbox items its park hides",
+          "value": "false"
+        },
+        {
+          "failed": "items.count > 0",
+          "id": "queue",
+          "origin": "builtin",
+          "said": "There are open inbox items on the work item",
+          "value": "false"
+        },
+        {
+          "failed": "holder == \"orchestrator\"",
+          "id": "closed.held",
+          "origin": "builtin",
+          "said": "Who holds a routed item here is orchestrator",
+          "value": "false"
+        },
+        {
+          "failed": "agents.running > 0",
+          "id": "closed.working",
+          "origin": "builtin",
+          "said": "There are agents at work",
+          "value": "false"
+        },
+        {
           "failed": "pr.state == \"merged\"",
           "id": "closed.merged",
           "origin": "builtin",
@@ -34,20 +69,6 @@
           "id": "closed.by_you",
           "origin": "builtin",
           "said": "Your gesture is close",
-          "value": "false"
-        },
-        {
-          "failed": "gesture.kind == \"park\"",
-          "id": "park",
-          "origin": "builtin",
-          "said": "Your gesture is park",
-          "value": "false"
-        },
-        {
-          "failed": "items.count > 0",
-          "id": "queue",
-          "origin": "builtin",
-          "said": "There are open inbox items on the work item",
           "value": "false"
         },
         {

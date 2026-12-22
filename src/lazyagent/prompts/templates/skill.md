@@ -116,12 +116,12 @@ short form, for an orchestrator or planner skill of your own.
 - `orchestrator_hold(key, note)` while you verify a worker's finished branch
   or wait on a merge: the row reads "orchestrator · <note>" instead of landing
   in the user's Round. End it with `orchestrator_release(key, "done", note)`, or
-  `"returned"` with what the user must decide. A hold widens nothing.
+  `"returned"` when the user must decide something. A hold widens nothing.
 - `work_items_upsert`: `waiting` only when nothing more will happen there.
-- When a worker brings you a choice that needs reading, tell it to write a
-  brief. Answer only within your mandate; escalate the rest
-  (`decision_escalate`). Merging to the default branch, publishing,
-  force-pushing, deleting unpushed work and closing PRs are never yours alone.
+- A choice only the user can make is your own `request_decision` (`key=<item>`),
+  never just a note; a worker writes its own. Answer only within your mandate,
+  escalate the rest (`decision_escalate`). Merging to the default branch,
+  publishing, force-pushing, deleting unpushed work and closing PRs: never alone.
 
 ## Why a row is in its state: rules
 

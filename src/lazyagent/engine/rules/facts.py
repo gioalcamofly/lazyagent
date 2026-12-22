@@ -322,6 +322,16 @@ def _items_count(c: RowContext) -> Any:
     return UNKNOWN if queue is None else len(queue)
 
 
+def _items_parked(c: RowContext) -> Any:
+    return UNKNOWN if c.facts.actionables is None else (c.facts.gesture or {}).get("hides", 0)
+
+
+def _item_closed(c: RowContext) -> Any:
+    from lazyagent.engine.status import pr_closed
+
+    return pr_closed(c.facts)
+
+
 def _items_level(c: RowContext) -> Any:
     from lazyagent.engine.status import LEVELS
 
@@ -859,6 +869,10 @@ _fact("queue.enabled", BOOL, "the inbox queue is on", "ActionableQueue", "static
       row=lambda c: c.facts.actionables is not None)
 _fact("items.count", NUM, "the open inbox items on the work item", "ActionableQueue",
       "per pass", "free", row=_items_count)
+_fact("items.parked", NUM, "the open inbox items its park hides", "ActionableQueue",
+      "per pass", "free", row=_items_parked)
+_fact("item.closed", BOOL, "its PR is merged or closed, or already merged",
+      _PRP, "≤ 60 s", "free", row=_item_closed)
 _fact("items.top.kind", TEXT, "the top inbox item's kind", "ActionableQueue", "per pass",
       "free", row=_items_top("kind"))
 _fact("items.top.level", LEVEL, "the top inbox item's level", "ActionableQueue",

@@ -26,8 +26,22 @@ At most ``[inbox] max_briefs_per_agent`` (2) open briefs per agent: a third
 is refused with a message (a ``replaces`` brief takes its place instead).
 Lifecycle: ``open`` → ``answered`` → ``resolved`` (I5); ``withdrawn`` by the
 agent; ``superseded`` by a brief that ``replaces`` it; ``expired`` when its
-work item closes. Every brief carries ``holder`` and ``replaces``. Briefs are
+work item closes: the user closed it, its worktree went, or its PR ended and
+nobody is left to get the answer (:meth:`Decisions.reachable`; an open brief
+of a live agent keeps a merged row in the inbox). Every brief carries ``holder`` and ``replaces``. Briefs are
 kept in the status overlay (overlay.py), closed ones for 30 days.
+
+**An orchestrator's own brief** (main, a project or a part; ``source:
+"orchestrator"``, ``orch: <id>``): the same call with its session's token. It
+goes straight to the user, never through first responders (the asker is one,
+and nobody above it may answer for the user), so ``[hierarchy]
+escalate_via_main`` does not apply and no orchestrator can answer it. ``key``
+puts it on one of the asker's own items; without it its key is ``orch:<id>``
+and its inbox item stands alone, with the orchestrator as its ``owner``. Its
+``worktree_path`` and ``agent`` are the asker's session (``__orch__:<id>``,
+``""``), where the answer goes. The same brief sent again is the open one.
+Main's proposal to retire an orchestrator (retire.py, ``source: "retire"``)
+is kept the same way.
 
 The orchestrator as first responder (engine/orchestrator.py, I4b) may hold a
 new brief before the user sees it (``holder: "orchestrator"``: no inbox
@@ -48,6 +62,7 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
+from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine.actionables import DECISION, Item, Snapshot
 from lazyagent.engine.notes import _section_bounds
 from lazyagent.engine.overlay import one_line
@@ -57,6 +72,10 @@ if TYPE_CHECKING:
     from lazyagent.engine.engine import Engine
 
 log = logging.getLogger(__name__)
+
+# Open briefs an engine that hid them left on a closed row: older ones expire
+# at the first pass.
+HIDDEN_FOR = 86400.0
 
 DECISION_CREATED = "decision.created"
 DECISION_RESOLVED = "decision.resolved"
@@ -110,14 +129,22 @@ def inside(worktree_path: str, path: Any) -> str | None:
 
 
 def _evidence(
-    entry: Any, worktree_path: str, head: str | None, problems: list[str]
+    entry: Any, worktree_path: str, head: str | None, problems: list[str],
+    folder: str | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(entry, dict) or entry.get("kind") not in EVIDENCE_KINDS:
         problems.append(f"evidence of unknown kind dropped (kinds: {', '.join(EVIDENCE_KINDS)})")
         return None
     kind = entry["kind"]
     out: dict[str, Any] = {"kind": kind}
-    if kind in ("diff", "file"):
+    if kind == "diff" and folder is not None:
+        problems.append("diff evidence needs key (the work item whose diff it is): dropped")
+        return None
+    if kind == "file" and folder and (own := inside(folder, entry.get("path"))) is not None \
+            and os.path.isfile(os.path.join(folder, own)):
+        # An orchestrator's own file (PLAN.md): read there.
+        out.update(path=own, root=folder)
+    elif kind in ("diff", "file"):
         path = inside(worktree_path, entry.get("path"))
         if path is None:
             problems.append(f"{kind} evidence dropped: its path is not inside the worktree")
@@ -152,12 +179,13 @@ def _evidence(
 
 
 def check_brief(
-    params: dict[str, Any], worktree_path: str, head: str | None
+    params: dict[str, Any], worktree_path: str, head: str | None, folder: str | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """``(brief, invalid, problems)``: the brief as kept (capped, plain
     text, evidence inside the worktree), why it is not a valid brief (empty
     when it is), and what was dropped or capped. Raises ValueError only
-    when there is no question at all."""
+    when there is no question at all. ``folder``: an orchestrator asks, on no
+    work item: its files are looked for there first ("" when it has none)."""
     question = _text(params.get("question"), QUESTION_CHARS)
     if not question:
         raise ValueError("question is required: the one thing you need decided")
@@ -199,7 +227,7 @@ def check_brief(
     evidence: list[dict[str, Any]] = []
     raw = params.get("evidence")
     for entry in raw if isinstance(raw, list) else []:
-        kept = _evidence(entry, worktree_path, head, problems)
+        kept = _evidence(entry, worktree_path, head, problems, folder)
         if kept is not None:
             evidence.append(kept)
     if len(evidence) > MAX_EVIDENCE:
@@ -265,6 +293,13 @@ async def _git_show(path: str, sha: str | None, rel: str) -> str | None:
 
 # ``source`` of main's proposal to retire an orchestrator.
 RETIRE = "retire"
+# ``source`` of an orchestrator's own brief.
+OWN = "orchestrator"
+
+
+def orch_name(orch_id: str) -> str:
+    """How a brief names the orchestrator that asks."""
+    return "the orchestrator" if orch_id == hierarchy_mod.MAIN else f"orchestrator {orch_id}"
 
 
 def level_of(record: dict[str, Any]) -> str:
@@ -317,6 +352,7 @@ class Decisions:
             for r in self.store.values()
             if r["state"] == "open"
             and (r["worktree_path"], r["agent"]) == (worktree_path, agent_id)
+            and r.get("source") != RETIRE
         ]
 
     async def evidence(self, decision_id: str, index: Any) -> dict[str, Any]:
@@ -330,7 +366,7 @@ class Decisions:
             raise ValueError(f"index must be 0-{len(evidence) - 1}")
         e = evidence[index]
         out: dict[str, Any] = {"id": decision_id, "index": index, "kind": e["kind"]}
-        path = record["worktree_path"]
+        path = e.get("root") or record.get("evidence_path") or record["worktree_path"]
         engine = self._engine
         if e["kind"] == "file":
             text = await _git_show(path, e.get("sha"), e["path"]) if e.get("sha") else None
@@ -350,7 +386,7 @@ class Decisions:
             if agent is not None:
                 agent = agent if agent and agent != "agent" else record["agent"]
                 try:
-                    lines, _ = engine.read_agent_output(path, agent, 2000)
+                    lines, _ = engine.read_agent_output(record["worktree_path"], agent, 2000)
                 except ValueError:
                     out["error"] = f"agent {agent} is not running: its output is gone"
                     return out
@@ -431,14 +467,22 @@ class Decisions:
         now: float,
         holder: str = "user",
         by: str | None = None,
+        own: str | None = None,
+        root: str | None = None,
     ) -> tuple[dict[str, Any], str]:
         """Keep a brief from ``agent_id`` on ``key``; returns it and the
         message for the agent. Raises ValueError (no question, over the
         limit, a bad ``replaces``). ``by``: the orchestrator writing it for
-        ``agent_id`` (a new brief the user asked it for)."""
+        ``agent_id`` (a new brief the user asked it for). ``own``: the
+        orchestrator that asks for itself (``worktree_path`` is then its
+        session's key), and ``root`` where its evidence is read."""
         if holder not in HOLDERS:
             raise ValueError(f"holder must be one of {', '.join(HOLDERS)}")
-        brief, invalid, problems = check_brief(params, worktree_path, head)
+        orch = self._engine.hierarchy.get(own) if own is not None else None
+        alone = own is not None and key == hierarchy_mod.ref(own)
+        folder = (orch.folder if orch is not None else None) or ""
+        brief, invalid, problems = check_brief(
+            params, root or worktree_path, head, folder if alone else None)
         replaces = params.get("replaces")
         mine = self.open_for(worktree_path, agent_id)
         old = None
@@ -448,6 +492,11 @@ class Decisions:
                 raise ValueError(
                     f"replaces must be one of your open briefs ({_ids(mine) or 'none'})"
                 )
+        if own is not None and old is None:
+            same = next((r for r in mine if (r["key"], r["brief"]) == (key, brief)), None)
+            if same is not None:
+                return dict(same), f"Brief {same['id']} is already open, with the same " \
+                                   "question. " + _message(same)
         limit = self._engine.config.inbox.max_briefs_per_agent
         if old is None and limit and len(mine) >= limit:
             raise ValueError(
@@ -482,14 +531,16 @@ class Decisions:
             "closed_at": None,
             "answer": None,
         }
+        if own is not None:
+            record.update(source=OWN, orch=own, evidence_path=root or worktree_path)
         self.store[decision_id] = record
-        actor = by or f"agent:{agent_id}"
+        actor = by or (orch_actor(own) if own is not None else f"agent:{agent_id}")
         # The user asked for this one (Request a new brief): theirs, not routed.
         rebrief = old is not None and old.get("rebrief", {}).get("state") == "asked"
         if old is not None:
             self.close(old, "superseded", now, actor, f"replaced by {decision_id}")
             self._engine.explainer.rebriefed(old, decision_id, actor)
-        if holder == "user" and not rebrief:
+        if holder == "user" and not rebrief and own is None:
             self._engine.first_responder.route(record, now)
         overlay.add(key, "decision", actor, f"asked: {brief['question']}", ref=decision_id)
         self._engine.events.emit(DECISION_CREATED, {"decision": dict(record)})
@@ -589,17 +640,18 @@ class Decisions:
         return record
 
     def retire_brief(
-        self, *, key: str, worktree_path: str, about: dict[str, str], question: str,
-        tried: str, accept: str, now: float,
+        self, *, key: str, about: dict[str, str], question: str, tried: str, accept: str,
+        now: float,
     ) -> dict[str, Any]:
         """Main proposes to retire an orchestrator (retire.py): the user's to
         answer, never routed. It is about no work item: its key is
-        ``orch:<id>``, and its inbox item stands on its own. ``about``: ``{id, items_to}``, what accepting
-        it does. The answer goes to main's session."""
+        ``orch:<id>``, and its inbox item stands on its own. ``about``:
+        ``{id, items_to}``, what accepting it does. The answer goes to main's
+        session."""
         record = self._new(
             key=key,
-            worktree_path=worktree_path,
-            agent="orchestrator",
+            worktree_path=hierarchy_mod.session_key(hierarchy_mod.MAIN),
+            agent="",
             source=RETIRE,
             retire=about,
             valid=True,
@@ -630,17 +682,77 @@ class Decisions:
             raise ValueError(f"No brief {decision_id!r} of yours")
         if record["state"] != "open":
             raise ValueError(f"Brief {decision_id} is {record['state']}: nothing to withdraw")
-        self.close(record, "withdrawn", now, f"agent:{agent_id}", "withdrawn")
+        own = hierarchy_mod.session_orch(worktree_path)
+        actor = orch_actor(own) if own is not None else f"agent:{agent_id}"
+        self.close(record, "withdrawn", now, actor, "withdrawn")
         return dict(record)
 
     # --- The engine's ---
 
-    def expire_item(self, key: str, how: str) -> None:
-        """The work item closed: its open briefs expire."""
-        now = self._engine.status.clock()
+    def reachable(self, record: dict[str, Any]) -> bool:
+        """Its agent runs, or can be restored: an answer gets to it."""
+        engine = self._engine
+        path, agent = record["worktree_path"], record["agent"]
+        if agent in engine.agent_ids(path):
+            return True
+        entries = engine._offerable() if engine.manifest is not None else ()
+        return any((e.worktree_path, e.agent_id) == (path, agent) for e in entries)
+
+    def asks(self, record: dict[str, Any]) -> bool:
+        """A live ask, even on a closed row: not the engine's own brief
+        about the dead PR, nor one with nobody to answer to."""
+        return record.get("source") != "auto_delegate" and self.reachable(record)
+
+    def asks_on_closed(self, key: str, after: float) -> bool:
+        """The orchestrator holds a live ask on the closed row ``key``, made
+        after ``after``."""
+        return any(
+            r["key"] == key and r["state"] == "open" and r.get("holder") == "orchestrator"
+            and r["created_at"] > after and self.asks(r)
+            for r in self.store.values()
+        )
+
+    def drop_old_hidden(self, now: float) -> None:
+        """The first pass: briefs left open on rows already closed, out of
+        sight for over a day, expire instead of all coming back at once."""
+        closed = self._engine.overlay.closed
         for record in list(self.store.values()):
+            if record["state"] == "open" and record["key"] in closed \
+                    and now - record["created_at"] > HIDDEN_FOR \
+                    and not self._engine.actionables.is_parked(f"Decision:{record['id']}"):
+                how = str(closed[record["key"]].get("how") or "closed").replace("_", " ")
+                self.close(record, "expired", now, "engine", f"expired: {how}")
+
+    def expire_item(self, key: str, how: str) -> None:
+        """The work item closed: its open briefs expire. When its PR ended
+        (not the user, nor its worktree), one the user parked waits on."""
+        now = self._engine.status.clock()
+        parked = self._engine.actionables.is_parked
+        for record in list(self.store.values()):
+            if how in ("merged", "closed") and parked(f"Decision:{record['id']}"):
+                continue
             if record["key"] == key and record["state"] == "open":
+                if record.get("source") == OWN and how not in ("done", "dropped"):
+                    # Its orchestrator still asks, the item gone or not.
+                    record["key"] = hierarchy_mod.ref(record["orch"])
+                    self._changed()
+                    continue
                 self.close(record, "expired", now, "engine", f"expired: {how.replace('_', ' ')}")
+
+    def stand_alone(self, key: str) -> None:
+        """``key`` has no row any more: the open briefs orchestrators put on
+        it go on as their own."""
+        for record in self.store.values():
+            if record["key"] == key and record["state"] == "open" \
+                    and record.get("source") == OWN:
+                record["key"] = hierarchy_mod.ref(record["orch"])
+                self._changed()
+
+    def own_open(self, orch_ids: Iterable[str]) -> list[dict[str, Any]]:
+        """The open briefs these orchestrators asked for themselves."""
+        ids = set(orch_ids)
+        return [r for r in self.store.values()
+                if r["state"] == "open" and r.get("source") == OWN and r.get("orch") in ids]
 
     def close(self, record: dict[str, Any], state: str, now: float, actor: str, text: str) -> None:
         record["state"] = state
@@ -665,6 +777,16 @@ class Decisions:
             agent = record["agent"]
             question = brief["question"]
             source = record.get("source")
+            # An orchestrator's, on no work item: an item of its own.
+            alone = record["key"].startswith(hierarchy_mod.REF_PREFIX)
+            path: str | None = record["worktree_path"]
+            who = f"agent {agent}"
+            if source == RETIRE:
+                path, agent = asker(record)
+            elif source == OWN:
+                who = orch_name(record["orch"])
+                if not alone:
+                    path, agent = self._engine.status.path_of(record["key"]), None
             if source == "auto_delegate":
                 label = question
                 detail = "auto-delegation failed: see what was tried"
@@ -681,19 +803,19 @@ class Decisions:
                 label = question
                 reversible = brief["reversible"] or "reversibility not given"
                 detail = (
-                    f"brief by agent {agent} · {len(brief['options'])} options · {reversible}"
+                    f"brief by {who} · {len(brief['options'])} options · {reversible}"
                 )
                 state = clip_words(f"decide: {question}")
             else:
-                label = f"agent {agent} asks: {question}"
+                label = f"{who} asks: {question}"
                 detail = "open terminal"
                 state = clip_words(f"asks: {question}")
             escalation = record.get("escalation")
             if escalation is not None:
                 by = escalation.get("by") or ""
-                who = by if by.startswith("orch:") else "orchestrator"
+                via = by if by.startswith("orch:") else "orchestrator"
                 if escalation.get("suggestion"):
-                    detail = f"{who} suggests {escalation['suggestion']}: {escalation['note']}"
+                    detail = f"{via} suggests {escalation['suggestion']}: {escalation['note']}"
                 else:
                     detail = f"{escalation['note']} · {detail}"
                 if escalation.get("via"):
@@ -707,12 +829,13 @@ class Decisions:
                 state,
                 label=label,
                 detail=detail,
-                work_item=record["key"] if source != RETIRE else None,
-                worktree_path=record["worktree_path"] if source != RETIRE else None,
-                agent_id=agent if source != RETIRE else None,
+                work_item=None if alone else record["key"],
+                worktree_path=path,
+                agent_id=agent,
                 level=level_of(record),
                 blocks_agent=record["blocking"],
                 decision_id=record["id"],
+                asks=self.asks(record),
             )
 
     def _briefed(self, found: dict[str, Item]) -> None:
@@ -728,6 +851,20 @@ class Decisions:
                 found.pop(f"Turn_question:{slot}", None)
 
 
+def asker(record: dict[str, Any]) -> tuple[str, str]:
+    """The session a brief's answer goes to: its agent's, or its
+    orchestrator's (main's, for a proposal to retire one: older records name
+    no session)."""
+    if record.get("source") == RETIRE:
+        return hierarchy_mod.session_key(hierarchy_mod.MAIN), ""
+    return record["worktree_path"], record["agent"]
+
+
+def orch_actor(orch_id: str) -> str:
+    """The timeline actor of an orchestrator (orchestrator.actor)."""
+    return "orchestrator" if orch_id == hierarchy_mod.MAIN else hierarchy_mod.ref(orch_id)
+
+
 def _ids(records: Iterable[dict[str, Any]]) -> str:
     return ", ".join(r["id"] for r in records)
 
@@ -736,9 +873,11 @@ def _message(record: dict[str, Any]) -> str:
     """What the agent is told back."""
     did = record["id"]
     if not record["valid"]:
+        who = orch_name(record["orch"]) if record.get("source") == OWN \
+            else f"agent {record['agent']}"
         return (
             f"Brief {did} is not a full brief ({'; '.join(record['invalid'])}): the user "
-            f"sees it as a quick question \"agent {record['agent']} asks: …\" with your "
+            f"sees it as a quick question \"{who} asks: …\" with your "
             "terminal one key away. If the choice needs reading, send a full one "
             f"(2-4 options, a recommendation among them, at least one piece of evidence) "
             f"with replaces=\"{did}\"."

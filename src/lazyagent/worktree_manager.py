@@ -18,13 +18,23 @@ from lazyagent.models import CiCheck, Commit, GitStatus, PrInfo, WorktreeInfo
 log = logging.getLogger(__name__)
 
 
+# For git in a worktree an agent works in: ``git status`` leaves the index
+# alone, instead of taking its lock to save what it refreshed, which made a git
+# command the agent ran at that moment fail ("Unable to create index.lock").
+# Commands that must write still lock.
+NO_OPTIONAL_LOCKS = {"GIT_OPTIONAL_LOCKS": "0"}
+
+
 def _run(cmd, **kwargs):
-    """``subprocess.run`` with a diagnostic trace of what ran and for how long.
+    """``subprocess.run`` with a diagnostic trace of what ran and for how long,
+    and without git's optional locks (:data:`NO_OPTIONAL_LOCKS`).
 
     Every git/gh call in this module goes through here, so the log answers
     "which subprocess, in which worktree, how long" without any call site
     having to care.
     """
+    env = kwargs.get("env")
+    kwargs["env"] = {**(os.environ if env is None else env), **NO_OPTIONAL_LOCKS}
     if not diag.ENABLED:
         return subprocess.run(cmd, **kwargs)
     start = time.perf_counter()
@@ -126,6 +136,7 @@ _PR_FIELDS = """
 fragment pr on PullRequest {
   number title state url reviewDecision mergeable isCrossRepository baseRefName
   headRefOid reviewRequests { totalCount } reviews { totalCount } isDraft author { login }
+  closedAt
   commits(last: 1) {
     nodes {
       commit {
@@ -883,6 +894,7 @@ class WorktreeManager:
             after_ready_pushes=tuple(data.get("afterReadyPushes") or ()),
             ready_sha=data.get("readySha") or "",
             base_merges_after_ready=0 if data.get("commitsAfterReady") is not None else None,
+            closed_at=data.get("closedAt") or "",
         )
 
     @staticmethod
@@ -924,6 +936,7 @@ class WorktreeManager:
             "reviewRequests": node.get("reviewRequests"),
             "reviews": node.get("reviews"),
             "isDraft": node.get("isDraft"),
+            "closedAt": node.get("closedAt"),
             "labels": node.get("labels"),
             "author": author,
             # Only the batched query has them (gh pr view's --json has no
@@ -1190,7 +1203,7 @@ class WorktreeManager:
                     "gh", "pr", "view",
                     "--json",
                     "number,title,state,statusCheckRollup,url,reviewDecision,mergeable,baseRefName,"
-                    "headRefOid,reviewRequests,latestReviews,isDraft,labels,author",
+                    "headRefOid,reviewRequests,latestReviews,isDraft,labels,author,closedAt",
                 ],
                 capture_output=True,
                 text=True,

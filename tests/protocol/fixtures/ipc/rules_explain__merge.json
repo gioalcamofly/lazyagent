@@ -9,38 +9,17 @@
     "result": {
       "above": [
         {
-          "failed": "pr.state == \"merged\"",
-          "id": "closed.merged",
-          "origin": "builtin",
-          "said": "The PR's state is merged",
-          "value": "false"
-        },
-        {
-          "failed": "pr.state == \"closed\"",
-          "id": "closed.pr_closed",
-          "origin": "builtin",
-          "said": "The PR's state is closed",
-          "value": "false"
-        },
-        {
-          "failed": "pr.merged_into != \"\"",
-          "id": "closed.already_merged",
-          "origin": "builtin",
-          "said": "There is a branch that already holds the head",
-          "value": "false"
-        },
-        {
-          "failed": "gesture.kind == \"close\"",
-          "id": "closed.by_you",
-          "origin": "builtin",
-          "said": "Your gesture is close",
-          "value": "false"
-        },
-        {
           "failed": "gesture.kind == \"park\"",
           "id": "park",
           "origin": "builtin",
           "said": "Your gesture is park",
+          "value": "false"
+        },
+        {
+          "failed": "items.parked > 0",
+          "id": "closed.parked",
+          "origin": "builtin",
+          "said": "There are open inbox items its park hides",
           "value": "false"
         }
       ],
@@ -205,7 +184,7 @@
         "origin": "builtin",
         "passable": true,
         "replaces": null,
-        "says": "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them.",
+        "says": "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them. On a merged or closed PR, or a row you closed, only what an agent asks is open: a brief, an approval, a question, needs_user, a failure while it works.",
         "verb": null,
         "when": "items.count > 0"
       },

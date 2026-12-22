@@ -276,22 +276,27 @@ async def test_open_briefs_expire_when_the_item_closes():
     _agent(engine)
     await _ask(engine)
     engine.worktree_service._pr_infos[FEAT] = PrInfo(9, "x", "MERGED", [])
+    # Its agent still waits for the answer: it stays (test_closed_asks.py).
     _row(engine)
     record = engine.decisions.get("d1")
+    assert record["state"] == "open"
+    await EngineMethods(engine).status_gesture({"key": KEY, "kind": "close"})
+    record = engine.decisions.get("d1")
     assert record["state"] == "expired"
-    assert [e["text"] for e in engine.overlay.entries(KEY)][-1].startswith("expired: merged")
+    assert [e["text"] for e in engine.overlay.entries(KEY)][-1].startswith("expired: ")
     assert _items(engine) == []
 
 
-async def test_only_a_worker_asks():
+async def test_who_asks():
     engine = _engine()
     methods = EngineMethods(engine)
     with pytest.raises(ValueError, match="needs the agent's token"):
         await methods.request_decision(dict(BRIEF))
     _agent(engine, "", path=ORCHESTRATOR_KEY)
     engine._tokens["tok-orch"] = (ORCHESTRATOR_KEY, "")
-    with pytest.raises(ValueError, match="not the orchestrator"):
-        await methods.request_decision({**BRIEF, "caller": "tok-orch"})
+    # An orchestrator asks for itself (test_orchestrator_asks.py).
+    out = await methods.request_decision({**BRIEF, "caller": "tok-orch"})
+    assert (out["decision"]["key"], out["decision"]["holder"]) == ("orch:main", "user")
 
 
 async def test_get_and_list_and_the_timeline():

@@ -231,6 +231,8 @@ class PrInfo:
     # Of those, the ones whose tree differs from the automatic merge only in
     # [review] generated_paths.
     generated_merges_after_ready: int = 0
+    # When it was merged or closed (closedAt); "" while open or not fetched.
+    closed_at: str = ""
 
     @property
     def checks_summary(self) -> str:

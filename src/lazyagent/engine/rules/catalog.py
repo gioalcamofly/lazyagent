@@ -219,7 +219,7 @@ class Rule:
         if self.and_when is not None and self.base is not None:
             self.cond = _kleene_and(self.base.cond, self.and_when.fn)
         else:
-            self.cond = self.when.fn
+            self.cond = _all_true([t for _, t in self.conditions()]) or self.when.fn
         self.test = _queue_gate(self.cond) if self.item else self.cond
 
     @property
@@ -250,6 +250,23 @@ class Rule:
         if self.and_when is not None:
             terms += conjuncts(self.and_when.source, SCOPES["row"])
         return terms
+
+
+def _all_true(terms: list[Any]) -> Any:
+    """The ``and`` of ``terms``, stopping at the first that is not True. A
+    rule matches only when its condition is True, so it need not tell false
+    from unknown (:meth:`Rule.conditions` does, for the explain trace). None
+    for a single term: its own test."""
+    if len(terms) < 2:
+        return None
+
+    def fn(ctx: Any) -> Any:
+        for term in terms:
+            if term(ctx) is not True:
+                return False
+        return True
+
+    return fn
 
 
 def _kleene_and(a: Any, b: Any) -> Any:

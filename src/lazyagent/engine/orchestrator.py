@@ -46,13 +46,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import hierarchy as hierarchy_mod
-from lazyagent.engine.decisions import RETIRE
+from lazyagent.engine.decisions import OWN, RETIRE
+from lazyagent.engine.decisions import asker as _asker
+from lazyagent.engine.decisions import orch_actor
 from lazyagent.engine.hierarchy import MAIN
 from lazyagent.engine.overlay import one_line
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
@@ -125,7 +128,7 @@ def holder_id(record: dict[str, Any]) -> str:
 def actor(orch_id: str) -> str:
     """The timeline actor of an orchestrator: ``orchestrator`` (main),
     ``orch:<id>``."""
-    return "orchestrator" if orch_id == MAIN else hierarchy_mod.ref(orch_id)
+    return orch_actor(orch_id)
 
 
 def answer_action(record: dict[str, Any]) -> str | None:
@@ -588,6 +591,10 @@ class FirstResponder:
                 key = engine.status.key_of(slot[0])
                 if key is None or self.mandate(key, now) == "none":
                     continue
+                closed_at = engine.actionables.closed.get(key)
+                if closed_at and (engine.status.since(*slot) or 0.0) <= closed_at:
+                    # The user closed the row over this dialog: not a new ask.
+                    continue
                 if chained:
                     first = hierarchy_mod.responders(engine, key)
                     if not first or self.capped(key, now, first[0]):
@@ -846,9 +853,11 @@ class FirstResponder:
             inverse=inverse or None if by == "orchestrator" else None,
         )
         engine.status.by(key, who_acts)
-        # Answered: the agent has what it waited for, the hold is over.
-        engine.claims.end_hold(key, f"{name if by == 'orchestrator' else 'you'} "
-                                    f"answered {decision_id}")
+        # Answered: the agent has what it waited for, the hold is over. An
+        # orchestrator that asked for itself still holds what it holds.
+        if record.get("source") != OWN:
+            engine.claims.end_hold(key, f"{name if by == 'orchestrator' else 'you'} "
+                                        f"answered {decision_id}")
         engine.events.emit(DECISION_ANSWERED, {"decision": dict(record)})
         engine.decisions.changed()
         self.mailbox.flush()
@@ -880,10 +889,12 @@ class FirstResponder:
         engine = self._engine
         for record in engine.overlay.decisions.values():
             answer = record.get("answer") or {}
-            if record["state"] != "answered" or answer.get("delivered_at") \
-                    or answer.get("delivery") != "agent gone":
+            if record["state"] != "answered" or answer.get("delivered_at"):
                 continue
-            if self.mailbox.has(f"answer:{record['id']}"):
+            # An orchestrator's also when the engine stopped before it went.
+            if answer.get("delivery") != "agent gone" and record.get("source") != OWN:
+                continue
+            if self.mailbox.pending(f"answer:{record['id']}"):
                 continue
             session = engine.get_session(*_asker(record))
             if session is not None and session.running:
@@ -894,11 +905,12 @@ class FirstResponder:
         """The worker's notes: its live ones, else its restorable entry's
         (they come back with it)."""
         engine = self._engine
-        notes_id = engine.notes_id(record["worktree_path"], record["agent"])
+        slot = _asker(record)
+        notes_id = engine.notes_id(*slot)
         if notes_id is not None or engine.manifest is None:
             return notes_id
         for entry in engine.manifest.restorable.values():
-            if (entry.worktree_path, entry.agent_id) == (record["worktree_path"], record["agent"]):
+            if (entry.worktree_path, entry.agent_id) == slot:
                 return entry.notes_id
         return None
 
@@ -1105,21 +1117,18 @@ class FirstResponder:
             )
 
 
-def _asker(record: dict[str, Any]) -> tuple[str, str]:
-    """The session a brief's answer goes to: its agent's; main's for a
-    proposal of its own (retire.py)."""
-    if record.get("source") == RETIRE:
-        return ORCHESTRATOR_KEY, ""
-    return record["worktree_path"], record["agent"]
-
-
 def answer_text(record: dict[str, Any]) -> str:
-    """``Decision <id>: <choice> — <label>. <comment>``."""
+    """``Decision <id>: <choice> — <label>. <comment>``, and what an
+    orchestrator had asked when the answer waited for its session: a new one
+    does not know."""
     answer = record["answer"]
     text = f"Decision {record['id']}: {answer['choice']}"
     if answer.get("label"):
         text += f" — {answer['label']}"
-    return text + "." + (f" {answer['comment']}" if answer.get("comment") else "")
+    text += "." + (f" {answer['comment']}" if answer.get("comment") else "")
+    if record.get("source") == OWN and answer.get("delivery"):
+        text += f" (You had asked: {record['brief']['question']})"
+    return text
 
 
 def midnight(now: float) -> float:
@@ -1134,9 +1143,12 @@ def _date(now: float) -> str:
 
 async def _git(path: str, *args: str) -> str | None:
     """Run git in ``path``: its stdout stripped, or None when it failed."""
+    from lazyagent.worktree_manager import NO_OPTIONAL_LOCKS
+
     try:
         proc = await asyncio.create_subprocess_exec(
             "git", "-C", path, *args,
+            env={**os.environ, **NO_OPTIONAL_LOCKS},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
