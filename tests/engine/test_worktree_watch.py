@@ -13,9 +13,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lazyagent import worktree_manager
 from lazyagent.config import Config, HierarchyConfig, OrchestratorConfig
 from lazyagent.engine.engine import Engine
 from lazyagent.engine.methods import EngineMethods
+from lazyagent.engine.orchestrator import unpushed
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.session import StatusChanged
 from lazyagent.models import AgentState, AgentStatus, LifecycleConfidence, PrInfo
@@ -501,6 +503,59 @@ async def test_an_item_moved_before_the_switch_stays_the_new_owners(repo):
         await engine.wait_idle()
         engine.status.flush()
         assert engine.status.row("repo:next")["hold"]["holder"] == "orch:docs"
+
+
+# --- Git's locks ---
+
+
+def _switch_inside_status(repo) -> None:
+    """While git status reads f.txt in ``feat``, its clean filter runs a ``git
+    switch`` there and logs whether it could: the race, every time."""
+    repo.git(repo.root, "branch", "other", "main")
+    repo.commit(repo.feat, "work", "g.txt")
+    script = repo.tmp / "clean.sh"
+    script.write_text(
+        '#!/bin/sh\n'
+        'if [ -z "$INNER" ]; then\n'
+        '  export INNER=1\n'
+        f'  if git switch -q other 2>>"{repo.tmp}/errors" && git switch -q feat; then\n'
+        f'    echo ok >>"{repo.tmp}/log"\n'
+        f'  else echo blocked >>"{repo.tmp}/log"; fi\n'
+        'fi\n'
+        'exec cat\n')
+    script.chmod(0o755)
+    repo.git(repo.root, "config", "filter.race.clean", str(script))
+    (repo.root / ".git" / "info" / "attributes").write_text("f.txt filter=race\n")
+    (repo.feat / "f.txt").write_text("BASE")  # changed, the same size
+
+
+def _switches(repo) -> set[str]:
+    log = repo.tmp / "log"
+    done = set(log.read_text().split()) if log.exists() else set()
+    log.unlink(missing_ok=True)
+    return done
+
+
+async def test_the_engines_git_status_never_blocks_an_agents_switch(repo):
+    _switch_inside_status(repo)
+    # Plain git status holds the index lock then.
+    repo.git(repo.feat, "status", "--porcelain")
+    assert "blocked" in _switches(repo)
+    assert "index.lock" in (repo.tmp / "errors").read_text()
+    assert WorktreeManager(str(repo.root)).get_git_status(repo.feat).dirty_count == 1
+    assert _switches(repo) == {"ok"}
+    assert await unpushed(str(repo.feat)) is not None
+    assert _switches(repo) == {"ok"}
+
+
+async def test_an_env_of_the_callers_keeps_the_locks_off(monkeypatch):
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: seen.append(kw["env"]))
+    worktree_manager._run(["git", "fetch"], env={"LC_ALL": "C"})
+    worktree_manager._run(["git", "status"])
+    assert seen[0] == {"LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
+    # The engine's own env (its values kept out of a failure's output).
+    assert seen[1]["GIT_OPTIONAL_LOCKS"] == "0" and set(os.environ) <= set(seen[1])
 
 
 # --- What orchestrators and closed rows ask, across a switch ---

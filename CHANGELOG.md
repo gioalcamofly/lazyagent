@@ -302,6 +302,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   switched branch" for a day. It reads git's own files and runs `git worktree
   list` only when they changed; new commits on the same branch update the
   list's heads at most every 30 seconds, and when a turn ends
+- The engine's `git status` no longer takes the worktree's index lock. It could
+  hold it just as an agent ran `git switch`, `add` or `commit` there, which then
+  failed with "Unable to create index.lock"
 - A worktree in the middle of a rebase or a bisect keeps its branch and its
   item, instead of one item per commit on the way
 - With `[hierarchy] enabled`, a work item no longer goes to main when its

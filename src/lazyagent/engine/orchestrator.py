@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -1142,9 +1143,12 @@ def _date(now: float) -> str:
 
 async def _git(path: str, *args: str) -> str | None:
     """Run git in ``path``: its stdout stripped, or None when it failed."""
+    from lazyagent.worktree_manager import NO_OPTIONAL_LOCKS
+
     try:
         proc = await asyncio.create_subprocess_exec(
             "git", "-C", path, *args,
+            env={**os.environ, **NO_OPTIONAL_LOCKS},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
