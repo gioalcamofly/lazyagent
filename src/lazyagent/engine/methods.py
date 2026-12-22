@@ -699,7 +699,8 @@ class EngineMethods:
                     # orch:<id> (its session).
                     by, parent = slot_holder(caller_slot)
                 self._engine.overlay.set_spawned(
-                    key, info.agent_id, by, self._engine.status.clock(), path=parent
+                    key, info.agent_id, by, self._engine.status.clock(), path=parent,
+                    worktree=worktree_path,
                 )
         if kind == AGENT_KIND:
             hierarchy_mod.record_creation(
@@ -1955,7 +1956,7 @@ class EngineMethods:
         role, slot = self._caller(params)
         if role == USER_BY:
             raise ValueError("Only the orchestrator releases its claims (its token)")
-        key = self._key(params)
+        key = self._engine.claims.current(self._key(params))
         holder, holder_path = HOLDER, ""
         if role == AGENT_BY:
             assert slot is not None
@@ -1990,8 +1991,8 @@ class EngineMethods:
         role, slot = self._caller(params)
         if role == USER_BY:
             raise ValueError("Only the orchestrator holds items (its token)")
-        key = self._key(params)
         claims = self._engine.claims
+        key = claims.current(self._key(params))
         acting = self._project_caller(slot)
         if acting is not None:
             # Phase H2b: a project orchestrator holds its own items.
