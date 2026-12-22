@@ -57,7 +57,10 @@ The rows themselves stay a projection (status.py); this store keeps only:
   not the branch's, with their evidence and state (engine/attest.py).
 - **owner_approvals**, per work item the head the user approved outside
   GitHub (``{sha, pr, at, source, note, previous?}``): where
-  ``pr.commits_after_owner_approval`` counts from (engine/owner_approvals.py).
+  ``pr.commits_after_owner_approval`` counts from (engine/owner_approvals.py),
+  with its ``delivery`` to the item's agent.
+- **owner_revokes**, per work item an approval taken back that its agent was
+  not told yet (engine/approval_delivery.py).
 
 Kept in ``$XDG_STATE_HOME/lazyagent/status/<repo hash>.json`` (0600, atomic)
 by the engine that owns the repo, written at most once per :data:`SAVE_EVERY`.
@@ -301,6 +304,7 @@ class Overlay:
         self.attestations: dict[str, dict[str, Any]] = {}
         self.next_attestation = 1
         self.owner_approvals: dict[str, dict[str, Any]] = {}
+        self.owner_revokes: dict[str, dict[str, Any]] = {}
         # key → the agent's turn its report was made in (status.turn); in
         # memory only, so a loaded report falls back to ``turn_over``.
         self._report_turns: dict[str, int] = {}
@@ -401,6 +405,10 @@ class Overlay:
             k: a for k, a in table("owner_approvals").items()
             if isinstance(a.get("sha"), str) and isinstance(a.get("at"), (int, float))
         }
+        self.owner_revokes = {
+            k: r for k, r in table("owner_revokes").items()
+            if isinstance(r.get("sha"), str) and isinstance(r.get("delivery"), dict)
+        }
         self.prune(self.clock())
         self._saved = self._serialize()
 
@@ -425,6 +433,7 @@ class Overlay:
             | ({"attestations": self.attestations, "next_attestation": self.next_attestation}
                if self.attestations or self.next_attestation > 1 else {})
             | ({"owner_approvals": self.owner_approvals} if self.owner_approvals else {})
+            | ({"owner_revokes": self.owner_revokes} if self.owner_revokes else {})
             | ({"rule_runs": self.rule_runs} if self.rule_runs else {})
             | ({"orch_reports": self.orch_reports} if self.orch_reports else {}),
             indent=1,
@@ -562,7 +571,7 @@ class Overlay:
         """A tombstone ran out: drop what was kept for the item."""
         for table in (self.gestures, self.reports, self.closed, self.timeline, self.kept,
                       self.released, self.spawned, self.delegations, self.owner_approvals,
-                      self.rule_runs):
+                      self.owner_revokes, self.rule_runs):
             table.pop(key, None)
         for marks in self.seen.values():
             marks.pop(key, None)

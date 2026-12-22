@@ -13,6 +13,12 @@
       "agent_id": null,
       "at": 1700000000.0,
       "branch": "docs-index",
+      "delivery": {
+        "agent_id": null,
+        "at": null,
+        "state": "none",
+        "text": "no agent here to tell"
+      },
       "has_previous": false,
       "key": "repo:docs-index",
       "merges": null,

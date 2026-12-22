@@ -23,6 +23,11 @@ log = logging.getLogger(__name__)
 # command the agent ran at that moment fail ("Unable to create index.lock").
 # Commands that must write still lock.
 NO_OPTIONAL_LOCKS = {"GIT_OPTIONAL_LOCKS": "0"}
+# ``git diff`` saves what it refreshed whatever GIT_OPTIONAL_LOCKS says, when a
+# file has a new timestamp and the same content, unless this is off. Such a
+# file has no entry in the patch either way (it would in ``--numstat`` against
+# the working tree).
+_DIFF = ["git", "-c", "diff.autoRefreshIndex=false", "diff"]
 
 
 def _run(cmd, **kwargs):
@@ -696,7 +701,7 @@ class WorktreeManager:
         try:
             # Tracked changes (staged + unstaged)
             result = _run(
-                ["git", "diff", *since],
+                [*_DIFF, *since],
                 capture_output=True,
                 cwd=cwd,
             )
@@ -706,7 +711,7 @@ class WorktreeManager:
             # Staged binary files — git diff skips these, show a marker
             # (a diff from a merge-base already lists them).
             result = _run(
-                ["git", "diff", "--cached", "--numstat", "-z"],
+                [*_DIFF, "--cached", "--numstat", "-z"],
                 capture_output=True,
                 cwd=cwd,
             ) if not since else None
@@ -747,11 +752,11 @@ class WorktreeManager:
         committed = ""
         try:
             if merge_base:
-                result = _run(["git", "diff", merge_base, "HEAD"], capture_output=True, cwd=cwd)
+                result = _run([*_DIFF, merge_base, "HEAD"], capture_output=True, cwd=cwd)
                 if result.returncode == 0:
                     committed = result.stdout.decode("utf-8", errors="replace").strip()
             out = _Capped(budget)
-            result = _run(["git", "diff", "HEAD"], capture_output=True, cwd=cwd)
+            result = _run([*_DIFF, "HEAD"], capture_output=True, cwd=cwd)
             if result.returncode == 0 and result.stdout.strip():
                 out.add(result.stdout.decode("utf-8", errors="replace").strip())
             WorktreeManager._add_untracked(cwd, out)

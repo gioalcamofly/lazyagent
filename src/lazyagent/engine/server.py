@@ -191,6 +191,7 @@ FEATURES: tuple[str, ...] = (
     # The owner's approval of a PR head, outside GitHub (proposal 0014
     # R3d): owner_approve, owner_approval_revoke, the row field approvable,
     # rules_explain owner_approval, the owner_approval timeline kind.
+    # Its delivery to the item's agent, and already, came later (optional).
     "owner_approve",
     # I4j: status.updated carries the opt-in fields this connection's last
     # status_list asked for (and is sent when only they change);

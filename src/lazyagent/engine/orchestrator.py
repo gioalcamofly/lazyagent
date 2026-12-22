@@ -48,7 +48,7 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -205,6 +205,11 @@ class _Letter:
     on_gone: Callable[[], None] | None = None
     # The work item it is about, for a line to the orchestrator.
     key: str | None = None
+    # A last look right before it is typed: its text then, or None: drop it
+    # (its sender posts it again if it still has to go).
+    before: Callable[[], Awaitable[str | None]] | None = None
+    # Dropped after it left the queue: not typed unless it is being typed.
+    dropped: bool = False
 
 
 def _keys(letters: list[_Letter]) -> list[str]:
@@ -228,6 +233,10 @@ class Mailbox:
 
     def drop(self, tag: str) -> None:
         self._letters = [x for x in self._letters if x.tag != tag]
+        for letter in self._in_flight:
+            # A last look may take seconds, with the whole batch out here.
+            if letter.tag == tag:
+                letter.dropped = True
 
     def has(self, tag: str) -> bool:
         return any(x.tag == tag for x in self._letters)
@@ -298,24 +307,36 @@ class Mailbox:
         self._letters = [x for x in self._letters if x.slot != slot]
         self._sending.add(slot)
         self._in_flight.extend(letters)
-        text = "\n".join(x.text for x in letters)
         engine = self._engine
 
         def landed() -> None:
             self._sending.discard(slot)
-            self._in_flight = [x for x in self._in_flight if all(x is not y for y in letters)]
+            self._in_flight = [x for x in self._in_flight if x.slot != slot]
+
+        def back() -> None:
+            self._letters = [x for x in letters if not x.dropped] + self._letters
 
         async def send() -> None:
+            nonlocal letters
             try:
+                if any(x.before is not None for x in letters):
+                    letters = await self._last_look(letters)
+                    if not letters:
+                        return
+                    if not force and self._idle(slot) is not True:
+                        # A turn started meanwhile, or it is gone.
+                        back()
+                        return
+                text = "\n".join(x.text for x in letters)
                 if force:
                     await engine.send_agent_input(slot[0], slot[1], text)
                     engine.notices.delivered(slot)
                 elif not await engine.notices.deliver(slot, text, _keys(letters)):
-                    self._letters = letters + self._letters
+                    back()
                     return
             except (ValueError, OSError) as e:
                 log.warning("could not send to %s/%s: %s", slot[0], slot[1] or "orchestrator", e)
-                self._letters = letters + self._letters
+                back()
             else:
                 for letter in letters:
                     if letter.on_sent is not None:
@@ -327,7 +348,18 @@ class Mailbox:
             engine._spawn(send())
         except RuntimeError:  # no loop (a sync test): on the next pass
             landed()
-            self._letters = letters + self._letters
+            back()
+
+    async def _last_look(self, letters: list[_Letter]) -> list[_Letter]:
+        out = []
+        for letter in letters:
+            if letter.before is not None:
+                text = await letter.before()
+                if text is None:
+                    continue
+                letter.text = text
+            out.append(letter)
+        return [x for x in out if not x.dropped]
 
 
 class FirstResponder:

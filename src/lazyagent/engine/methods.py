@@ -1400,6 +1400,8 @@ class EngineMethods:
         if params.get("repo") is not None:
             self._repo(params)
         hub = self._engine.rules
+        if hub.check():
+            self._engine.status.mark_dirty()
         return catalog_payload(hub.catalog, hub.check_result())
 
     async def rules_explain(self, params: dict) -> Any:
@@ -2229,7 +2231,8 @@ class EngineMethods:
         its own work item, right after the user said they approve; the
         orchestrator is refused, approval is the owner's); with no token
         (the user's): key (a row key, a branch or ``#<PR number>``), sha
-        (the head the user saw: refused when it moved), source (home | cli)."""
+        (the head the user saw: refused when it moved), source (home | cli);
+        the item's agent is told (engine/approval_delivery.py)."""
         role, _ = self._caller(params)
         approvals = self._engine.owner_approvals
         if role == ORCHESTRATOR_BY or self._project_caller(self._caller(params)[1]):
@@ -2248,7 +2251,7 @@ class EngineMethods:
         """Take back the user's approval (Why?, ``lazyagent pr approve
         --revoke``). Params: key (as for owner_approve), sha (only when it is
         still that one), undo (bool: the approval it replaced stands again).
-        The user's."""
+        The user's. An agent that knew of it is told."""
         self._user_only(params, "owner_approval_revoke")
         undo = params.get("undo", False)
         if type(undo) is not bool:

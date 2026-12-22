@@ -5,6 +5,8 @@ condition, a taken-back one), attempts and the give-up, and a restart."""
 
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -83,7 +85,15 @@ def catalog_of(text: str):
     return composed.catalog, composed.errors
 
 
+def _write_rules(text: str) -> None:
+    """The user's rules.toml, under the test's XDG dirs (conftest.py)."""
+    path = Path(os.environ["XDG_CONFIG_HOME"]) / "lazyagent" / "rules.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
 def _engine(rules: str = RULES, **inbox):
+    _write_rules(rules)
     inbox.setdefault("auto_delegate", ["rule:verify"])
     engine = make_engine(
         [worktree("/tmp/repo"), worktree(FEAT, "feat", is_main=False)],
@@ -91,9 +101,7 @@ def _engine(rules: str = RULES, **inbox):
     )
     clock = Clock()
     engine.status.clock = clock
-    catalog, errors = catalog_of(rules)
-    assert errors == []
-    engine.rules._catalog = catalog
+    assert engine.rules.catalog and engine.rules.errors == []
     engine.autodelegate.teammate = AsyncMock(return_value=False)
     engine.worktree_service._pr_infos[FEAT] = _pr()
     engine.trackers.fact = lambda branch: engine.task if branch == "feat" else None
@@ -574,6 +582,168 @@ async def test_a_restart_neither_fires_again_nor_forgets_an_attempt(tmp_path):
     agent = _agent(engine, "waiting")
     await _pass(engine)
     assert _sent(agent) == [] and _row(engine)["state"] == "waiting for QA"
+
+
+# --- An edited rules.toml ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_delegate_table_added_to_a_running_engine_fires_on_the_next_pass_once():
+    table = RULES[RULES.index("[rule.delegate]"):RULES.index("[[rule]]\nid = \"in_qa\"")]
+    engine, _ = _engine(RULES.replace(table, ""))
+    agent = _agent(engine, "waiting")
+    await _pass(engine)
+    assert _sent(agent) == [] and _items(engine) == [f"Rule:verify:{KEY}"]
+    _write_rules(RULES)
+    await _pass(engine)
+    [text] = _sent(agent)
+    assert "attempt 1 of 2" in text and "PR #7" in text
+
+
+@pytest.mark.asyncio
+async def test_an_edited_brief_is_for_the_next_key_not_sent_again_for_this_one():
+    engine, _ = _engine()
+    agent = _agent(engine, "waiting")
+    await _pass(engine)
+    _agent(engine, "running")
+    await _pass(engine)
+    # While the agent has it, and once it is done with it.
+    _write_rules(RULES.replace("PR #{pr.number}", "Edited: PR #{pr.number}"))
+    await _pass(engine)
+    assert "Edited: PR" in engine.rules.catalog.by_id["verify"].delegate.brief
+    await _report(engine, delegation="done", note="ok")
+    _agent(engine, "waiting")
+    await _pass(engine)
+    _write_rules(RULES.replace("PR #{pr.number}", "Edited again: PR #{pr.number}"))
+    await _pass(engine)
+    assert len(_sent(agent)) == 1 and _row(engine)["state"] == "waiting for QA"
+    engine.worktree_service._pr_infos[FEAT] = _pr(HEAD2)
+    await _pass(engine)
+    assert len(_sent(agent)) == 2 and "Edited again: PR #7" in _sent(agent)[1]
+
+
+# --- With the user's approval from Home (engine/approval_delivery.py) ------------------
+
+
+async def _approve(engine, sha=HEAD):
+    engine.worktree_service.github.set_installed(False)
+    await EngineMethods(engine).owner_approve({"key": KEY, "sha": sha, "source": "home"})
+
+
+def _kinds(session):
+    """What the agent was typed, in order: approvals and briefs."""
+    return re.findall(r"^(Owner approval|lazyagent: the user's rule)",
+                      "\n".join(_sent(session)), re.M)
+
+
+APPROVAL, BRIEF = "Owner approval", "lazyagent: the user's rule"
+
+
+async def _both_wait(engine, clock):
+    """A brief, then an approval, for an agent that turned busy; the
+    approval's last look, which reads the PR again, waits for ``read``."""
+    agent = _agent(engine, "waiting")
+    engine.notices.blocked = lambda slot, keys=(): True
+    await _pass(engine)
+    _agent(engine, "running")
+    await _approve(engine)
+    await engine.wait_idle()
+    mailbox = engine.first_responder.mailbox
+    assert [x.tag for x in mailbox._letters] == [f"delegate:{KEY}", f"approval:{KEY}"]
+    del engine.notices.blocked
+    clock.now += 60
+    reading, read = asyncio.Event(), asyncio.Event()
+
+    async def slow(path, *, refresh=False):
+        reading.set()
+        await read.wait()
+        return engine.worktree_service.pr_info(path)
+
+    engine.worktree_service.ensure_pr_info = slow
+    _agent(engine, "waiting")
+    engine.status.flush()
+    await reading.wait()
+    assert _sent(agent) == []
+    return agent, read
+
+
+@pytest.mark.asyncio
+async def test_a_brief_and_an_approval_that_wait_together_both_arrive_in_order():
+    engine, clock = _engine()
+    agent, read = await _both_wait(engine, clock)
+    engine.status.flush()  # a pass during the last look posts neither again
+    read.set()
+    await _pass(engine)
+    assert _kinds(agent) == [BRIEF, APPROVAL]
+    assert engine.overlay.delegations[KEY]["sent_at"] == clock.now
+    assert engine.owner_approvals.of_key(KEY)["delivery"]["state"] == "sent"
+    await _turn(engine)
+    assert "attempt 2 of 2" in _sent(agent)[-1], "its turn's end counts as after any brief"
+
+
+@pytest.mark.asyncio
+async def test_a_brief_goes_though_the_approval_with_it_no_longer_holds():
+    engine, clock = _engine()
+    agent, read = await _both_wait(engine, clock)
+    pr = _pr()
+    pr.state = "MERGED"
+    engine.worktree_service._pr_infos[FEAT] = pr
+    read.set()
+    await engine.wait_idle()
+    assert _kinds(agent) == [BRIEF]
+    assert engine.owner_approvals.of_key(KEY)["delivery"]["state"] == "closed"
+
+
+@pytest.mark.asyncio
+async def test_a_brief_taken_back_during_the_last_look_is_not_typed():
+    engine, clock = _engine()
+    agent, read = await _both_wait(engine, clock)
+    assert engine.delegations.clear(KEY)
+    read.set()
+    await _pass(engine)
+    assert _kinds(agent) == [APPROVAL]
+    assert engine.rule_runs.get(KEY, "verify")["outcome"] == "taken_back"
+
+
+@pytest.mark.parametrize("once, fires", [
+    (None, False), ("pr.last_approval", False), ("pr.owner_approved_sha", True)])
+@pytest.mark.asyncio
+async def test_an_approval_from_home_fires_only_a_rule_whose_once_reads_it(once, fires):
+    """``pr.last_approval`` is the reviewers' on GitHub; the user's own is
+    ``pr.owner_approved_sha``."""
+    rules = RULES if once is None else RULES.replace(
+        "[[rule]]\nid = \"in_qa\"", f"once = '{once}'\n\n[[rule]]\nid = \"in_qa\"")
+    engine, _ = _engine(rules)
+    agent = _agent(engine, "waiting")
+    await _pass(engine)
+    want = [] if fires else [BRIEF]  # nothing to fire once for yet
+    assert _kinds(agent) == want
+    if not fires:
+        _agent(engine, "running")
+        await _pass(engine)
+        await _report(engine, delegation="done")
+        _agent(engine, "waiting")
+        await _pass(engine)
+
+    await _approve(engine)
+    await _pass(engine)
+    want += [APPROVAL, BRIEF] if fires else [APPROVAL]
+    assert _kinds(agent) == want
+    if not fires:
+        return
+    _agent(engine, "running")
+    await _pass(engine)
+    await _report(engine, delegation="done")
+    _agent(engine, "waiting")
+    await _approve(engine)  # the same head again: nothing new
+    await _pass(engine)
+    assert _kinds(agent) == want
+    engine.worktree_service._pr_infos[FEAT] = _pr(HEAD2)
+    await _pass(engine)
+    assert _kinds(agent) == want, "a new head is not approved yet"
+    await _approve(engine, HEAD2)
+    await _pass(engine)
+    assert _kinds(agent) == want * 2
 
 
 # --- [inbox] auto_delegate --------------------------------------------------------------

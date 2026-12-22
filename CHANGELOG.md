@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   agent no new permission. New facts: `item.head_sha`, `pr.url`,
   `pr.last_approval`, `tracker.key`, `tracker.url`, `delegation.rule`,
   `delegation.waits`; protocol feature `rule_delegation`
+- Your approval of a PR in Home (⇧A) or with `lazyagent pr approve` reaches the
+  branch's agent, so you need not say it again in its terminal: one line with
+  the PR, the head and your note, once its turn is over, or when it runs again.
+  Several agents: the one whose status report is on the line, else the oldest;
+  none: the line says "no agent here to tell". If real commits land first it is
+  not told, and the timeline says so. Taking the approval back is told too. The
+  toast, the timeline, Why? and the CLI say where it stands. The worker prompt
+  and the lazyagent skill explain the line (update an installed skill with
+  `lazyagent prompts install`). `[inbox] approvals_to_agent = false` turns it off
 - An orchestrator (main, a project's or a part's) can ask you through Home:
   `request_decision` with its token files a decision brief of its own. It shows
   in the inbox under its project (name, colour, filter chip), or on one of its
@@ -281,6 +290,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- One approval in Home could show twice on the timeline at the same second
+  ("you approved b1c2d3e"): a second press while the PR was still being read was
+  recorded too, and Undo then brought back the first. A head already approved is
+  not recorded again
 - Desktop: a question or an approval in a project orchestrator's terminal shows on
   Home with its project's name and colour, and "Open terminal" opens it (it named
   the line after an internal key and opened nothing)
@@ -323,6 +336,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The engine's `git status` no longer takes the worktree's index lock. It could
   hold it just as an agent ran `git switch`, `add` or `commit` there, which then
   failed with "Unable to create index.lock"
+- Nor does reading a worktree's diff: `git diff` rewrote the index, under its
+  lock, when a file had a new timestamp and the same content
+- An edited `rules.toml` (yours, or a repo's once allowed) applies at once: the
+  next status pass, `lazyagent status` and `--why` read it. The engine looked at
+  the files only on its one-minute timer, so until then rows and `--why` went on
+  with the old rule and its old line. An edit that keeps the file's size and
+  timestamp is noticed too, a change of only a rule's outputs, `[review]` or
+  `[ci]` now tells clients (`rules.changed`), and a file that cannot be read
+  keeps the last good rules, as one that does not parse does. The engine's log
+  has a line per reload and one per new error in the files
 - A worktree in the middle of a rebase or a bisect keeps its branch and its
   item, instead of one item per commit on the way
 - With `[hierarchy] enabled`, a work item no longer goes to main when its

@@ -1399,7 +1399,7 @@ class CiTestsHub:
         self.hub = hub
         self.git = git or _git_runner(hub.repo_root)
         self.state_path = state_path
-        self.config: CiConfig = NO_CONFIG
+        self._config: CiConfig = NO_CONFIG
         self.targets: dict[str, Target] = {}
         # (run id, attempt, job) → Found
         self._found: OrderedDict[tuple[int, int, str], Found] = OrderedDict()
@@ -1426,6 +1426,17 @@ class CiTestsHub:
         # Mechanism B (engine/attest.py): the engine's attestations, applied
         # on top of A's verdict.
         self.attestations: Any = None
+
+    @property
+    def config(self) -> CiConfig:
+        """The rule files' ``[ci]`` tables; a change drops the verdicts."""
+        return self._config
+
+    @config.setter
+    def config(self, config: CiConfig) -> None:
+        if config != self._config:
+            self._memo.clear()
+        self._config = config
 
     # --- State ---
 

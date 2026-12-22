@@ -345,6 +345,10 @@ provider = "claude"
 # warning). Unset in both: $LAZYAGENT_HANG_SECONDS (the engine's environment),
 # else 600. The desktop's Settings page writes it in either file.
 # hang_seconds = 600
+# When you approve a PR's head in Home or with `lazyagent pr approve` (or take
+# that back), its branch's agent is told, once its turn is over. false: it is
+# only recorded.
+# approvals_to_agent = true
 
 [orchestrator]
 # Caps on spawns made with an agent token (0 turns one off).
@@ -1014,6 +1018,17 @@ shows the approval, what the count starts from, and Revoke. A later real
 commit brings "new commits since your approval" back; a clean merge of the
 base does not.
 
+An approval from Home or the command line also reaches the branch's agent,
+as one line with the PR, the head, your note and what it is: your approval,
+the same as saying it in its terminal. So it goes on with what your
+instructions tell it to do then. It gets it once its turn is over; an agent
+that is not running gets it when it is restored. With several agents on the
+branch, the one whose status report is on the line gets it, else the oldest.
+With none, nothing is sent and the line says "no agent here to tell". If a
+real commit lands before the agent is told, it is not told: approve the new
+head. Taking an approval back (Undo, Revoke, `--revoke`) is told too, when
+the agent knew. `[inbox] approvals_to_agent = false` turns this off.
+
 Every rule asks `pr.mine`: checking out a teammate's branch (to try it,
 or for your review) must not read "waiting for peer review" when you are
 the peer. While `pr.mine` is unknown (the engine has not read your login
@@ -1067,8 +1082,11 @@ auto_delegate = ["rule:verify"]
 - **Once.** The rule fires once per head commit of the PR (else of the
   worktree). `once` names another key, a text expression: `once =
   'pr.last_approval'` fires once per approval, `once = 'pr.head_sha + " " +
-  pr.last_approval'` for a new commit or a new approval. The agent's own
-  commits, made before it ends the work, do not fire it again.
+  pr.last_approval'` for a new commit or a new approval. That is a
+  reviewer's approval on GitHub; your own, from Home, is
+  `pr.owner_approved_sha`: with it the agent gets the approval line, then the
+  brief. The agent's own commits, made before it ends the work, do not fire it
+  again.
 - **The limits** are auto-delegation's: at most 2 attempts,
   `auto_delegate_max_per_day`, the spawn caps, never the default branch or a
   teammate's, nothing on a parked, held or passed row. It waits for the agent
