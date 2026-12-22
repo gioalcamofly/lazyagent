@@ -1342,6 +1342,7 @@ class StatusProjection:
         claims.check(now)
         self._engine.first_responder.check(now)
         self._engine.attestations.check(now)
+        self._engine.owner_approvals.delivery.check(now)
         overlay.expire_reports(now)
         work_items.expire(now)
         rows: dict[str, dict[str, Any]] = {}

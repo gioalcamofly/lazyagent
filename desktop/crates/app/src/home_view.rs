@@ -1287,23 +1287,33 @@ impl State {
             return;
         }
         let (key, name, sel) = (line.key.clone(), line.name.clone(), line.sel());
+        // The engine reads the PR again first: that takes a moment.
+        if !self.home.approving.insert((key.clone(), a.sha.clone())) {
+            return;
+        }
         let params = json!({"key": key, "sha": a.sha, "source": "home"});
-        self.conn.request("owner_approve", params, move |s, reply| match reply {
-            Ok(_) => {
-                s.inbox_gen += 1;
-                s.fetch_inbox();
-                s.home.cut(unix_now());
-                let text = format!("Approved {name} at {short}");
-                if s.has(F_UNDO) {
-                    s.set_undo(text, UndoAct::Unapprove(key, a.sha.clone()));
-                } else {
-                    s.toast(Severity::Info, text);
+        self.conn.request("owner_approve", params, move |s, reply| {
+            s.home.approving.remove(&(key.clone(), a.sha.clone()));
+            match reply {
+                Ok(v) => {
+                    s.inbox_gen += 1;
+                    s.fetch_inbox();
+                    s.home.cut(unix_now());
+                    let mut text = format!("Approved {name} at {short}");
+                    if let Some(told) = v["delivery"]["text"].as_str() {
+                        text += &format!(" · {told}");
+                    }
+                    if s.has(F_UNDO) {
+                        s.set_undo(text, UndoAct::Unapprove(key, a.sha.clone()));
+                    } else {
+                        s.toast(Severity::Info, text);
+                    }
                 }
-            }
-            Err(e) => {
-                // The head moved (or the line changed): show the new one.
-                s.fetch_inbox();
-                s.toast(Severity::Error, format!("Not approved: {e}"));
+                Err(e) => {
+                    // The head moved (or the line changed): show the new one.
+                    s.fetch_inbox();
+                    s.toast(Severity::Error, format!("Not approved: {e}"));
+                }
             }
         });
         self.home.expanded = Some(sel);

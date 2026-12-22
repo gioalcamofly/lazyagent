@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Your approval of a PR in Home (⇧A) or with `lazyagent pr approve` reaches the
+  branch's agent, so you need not say it again in its terminal: one line with
+  the PR, the head and your note, once its turn is over, or when it runs again.
+  Several agents: the one whose status report is on the line, else the oldest;
+  none: the line says "no agent here to tell". If real commits land first it is
+  not told, and the timeline says so. Taking the approval back is told too. The
+  toast, the timeline, Why? and the CLI say where it stands. The worker prompt
+  and the lazyagent skill explain the line (update an installed skill with
+  `lazyagent prompts install`). `[inbox] approvals_to_agent = false` turns it off
 - An orchestrator (main, a project's or a part's) can ask you through Home:
   `request_decision` with its token files a decision brief of its own. It shows
   in the inbox under its project (name, colour, filter chip), or on one of its
@@ -263,6 +272,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- One approval in Home could show twice on the timeline at the same second
+  ("you approved b1c2d3e"): a second press while the PR was still being read was
+  recorded too, and Undo then brought back the first. A head already approved is
+  not recorded again
 - Desktop: a question or an approval in a project orchestrator's terminal shows on
   Home with its project's name and colour, and "Open terminal" opens it (it named
   the line after an internal key and opened nothing)

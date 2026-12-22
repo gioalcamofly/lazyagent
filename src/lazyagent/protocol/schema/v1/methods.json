@@ -1995,6 +1995,18 @@
         "merges": {"type": ["integer", "null"], "description": "counted: the clean merges of the base since, not counted."},
         "text": {"type": "string", "description": "One line for Why?: 'you approved abc1234 (home): 1 commit since'."},
         "warning": {"type": "string", "description": "owner_approve by an agent whose worktree head is not the PR's head."},
+        "already": {"const": true, "description": "owner_approve: that head was approved before; nothing new was recorded."},
+        "delivery": {
+          "type": ["object", "null"],
+          "required": ["state", "agent_id", "at", "text"],
+          "description": "A home or cli approval on its way to the item's agent (engine/approval_delivery.py); null for the agent's own.",
+          "properties": {
+            "state": {"enum": ["waiting", "gone", "sent", "none", "moved", "closed", "off"], "description": "waiting: for its turn to end; gone: for it to run again; sent: it knows; none: no agent there; moved / closed: not told, the head moved or the PR ended first; off: [inbox] approvals_to_agent = false."},
+            "agent_id": {"type": ["string", "null"]},
+            "at": {"type": ["number", "null"], "description": "When it was told."},
+            "text": {"type": "string", "description": "One line: 'agent a1 gets it when its turn is over'."}
+          }
+        },
         "revoked": {"const": true, "description": "owner_approval_revoke: this approval was taken back."},
         "standing": {"type": ["object", "null"], "description": "owner_approval_revoke: the approval standing now (undo: the one it replaced), else null."}
       }

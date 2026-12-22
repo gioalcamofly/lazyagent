@@ -1059,6 +1059,9 @@ pub struct Home {
     /// The selected and the expanded line, by [`Line::sel`].
     pub selected: Option<String>,
     pub expanded: Option<String>,
+    /// Approve sent and not answered yet (the work item, the head): a
+    /// second press sends nothing.
+    pub approving: HashSet<(String, String)>,
     /// An item behind the top one opened in its expanded line (a brief
     /// answered in place, I4g): the line's sel and the item's id.
     pub item_open: Option<(String, String)>,

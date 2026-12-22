@@ -15,6 +15,11 @@ since its opening for good.
   ``cli`` (``lazyagent pr approve``). Always the PR's current head: the
   engine reads the PR again first, and refuses a ``sha`` that is not that
   head (Home shows a head that has moved since). Never written to GitHub.
+  The head already approved is not recorded again (``already``) unless the
+  user adds a new note: Approve pressed twice while the PR was being read
+  was two approvals at the same second, and Undo brought back the first.
+- **Told** to the item's agent when it came from Home or the CLI, and so is
+  a revoke (approval_delivery.py).
 - **Revoke** (Why?, ``lazyagent pr approve --revoke``) drops it; the undo
   of an approval brings back the one it replaced.
 - **Counting**, off the loop as ``merged_into`` is, once per (approved
@@ -36,6 +41,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from lazyagent.engine.approval_delivery import ApprovalDelivery
 from lazyagent.engine.overlay import one_line
 
 if TYPE_CHECKING:
@@ -152,6 +158,7 @@ class OwnerApprovals:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+        self.delivery = ApprovalDelivery(engine)
         # (key, approved sha, head, base) → (commits, clean merges, those
         # where only generated files differ), or None when the approved
         # commit is not in the head's history.
@@ -187,7 +194,12 @@ class OwnerApprovals:
 
     def of_key(self, key: str, pr: PrInfo | None = None) -> dict[str, Any] | None:
         r = self.store.get(key)
-        return public(r, self.fact(key, pr), pr) if r is not None else None
+        return self._public(r, pr) if r is not None else None
+
+    def _public(self, record: dict[str, Any], pr: PrInfo | None) -> dict[str, Any]:
+        out = public(record, self.fact(record["key"], pr), pr)
+        out["delivery"] = self.delivery.public(record)
+        return out
 
     async def refresh(self) -> None:
         """Count the commits after each standing approval whose head moved:
@@ -243,26 +255,55 @@ class OwnerApprovals:
             raise ValueError(f"The PR's head is {head[:7]} now, not {sha.strip()[:7]}: it moved "
                              "since you looked. Review it again, then approve.")
         now = engine.status.clock()
+        note = one_line(note, NOTE_CHARS) if note.strip() else ""
         old = self.store.get(key)
+        same = old is not None and (old["sha"], old.get("pr")) == (head, pr.number)
+        if old is not None and same and (
+                source == "agent" or not note or note == old.get("note")):
+            return self._again(old, pr, path, source, agent_id)
         record: dict[str, Any] = {"key": key, "branch": wt.branch, "pr": pr.number, "sha": head,
-                                  "at": now, "source": source,
-                                  "note": one_line(note, NOTE_CHARS) if note.strip() else ""}
+                                  "at": now, "source": source, "note": note}
         if agent_id:
             record["agent_id"] = agent_id
-        if old is not None:
+        if old is not None and same:
+            if isinstance(old.get("previous"), dict):
+                record["previous"] = old["previous"]
+        elif old is not None:
             record["previous"] = {k: v for k, v in old.items() if k != "previous"}
         self.store[key] = record
         how = {"home": "", "cli": " (from the CLI)",
                "agent": f" (recorded by agent {agent_id})" if agent_id else " (by its agent)"}
+        told = ""
+        if source == "agent":
+            self.delivery.forget(key)
+        else:
+            told = self.delivery.approved(record, path)
         engine.overlay.add(key, "owner_approval", "user" if source != "agent" else
-                           f"agent:{agent_id}", f"you approved {head[:7]}{how[source]}",
+                           f"agent:{agent_id}", f"you approved {head[:7]}{how[source]}{told}",
                            ref=head, at=now)
         self._changed()
-        out = public(record, self.fact(key, pr), pr)
+        out = self._public(record, pr)
+        self.delivery.flush()
         local = getattr(wt, "head", None)
         if source == "agent" and local and local != head:
             out["warning"] = (f"The PR's head is {head[:7]} but your worktree is at "
                               f"{local[:7]}: the approval is of what is pushed.")
+        return out
+
+    def _again(self, record: dict[str, Any], pr: PrInfo, path: str, source: str,
+               agent_id: str | None) -> dict[str, Any]:
+        """The head already approved: nothing new to record. The agent saying
+        so knows it; the user saying it again reaches an agent that was not
+        there the first time."""
+        state = (record.get("delivery") or {}).get("state")
+        if source == "agent":
+            self.delivery.known(record, agent_id)
+        elif state in ("none", "off"):
+            self.delivery.approved(record, path)
+        self._changed()
+        out = self._public(record, pr)
+        out["already"] = True
+        self.delivery.flush()
         return out
 
     def revoke(self, key: str, *, sha: Any = None, undo: bool = False) -> dict[str, Any]:
@@ -282,9 +323,10 @@ class OwnerApprovals:
             del self.store[key]
             text = f"you took back your approval of {r['sha'][:7]}"
         engine.overlay.add(key, "owner_approval", "user", text, ref=r["sha"])
+        standing = self.store.get(key)
+        self.delivery.revoked(r, standing)
         self._changed()
         out = public(r)
         out["revoked"] = True
-        standing = self.store.get(key)
         out["standing"] = public(standing) if standing is not None else None
         return out

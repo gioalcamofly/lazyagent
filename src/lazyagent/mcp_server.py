@@ -1334,6 +1334,9 @@ async def owner_approve(note: str = "") -> dict:
     real commit asks for their review again; a clean merge of the base does
     not. Nothing is written to GitHub.
 
+    Not for a line "Owner approval: PR #... at ...": the user approved in
+    lazyagent, and it is recorded already.
+
     For your own work item only; the orchestrator cannot approve.
 
     Args:
@@ -1341,7 +1344,8 @@ async def owner_approve(note: str = "") -> dict:
 
     Returns:
         The approval: key, pr, sha (the head approved), at, source "agent";
-        a warning when your worktree's head is not what is pushed.
+        a warning when your worktree's head is not what is pushed;
+        ``already`` when that head was approved before.
     """
     return await _get_client().call("owner_approve", _add_caller({"note": note}))
 

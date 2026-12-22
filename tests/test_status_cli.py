@@ -88,6 +88,11 @@ def test_pr_approve_asks_owner_approve_from_the_cli(engine_at, capsys):
     assert engine_at.calls == [("owner_approve", {"key": "#7", "source": "cli", "note": "",
                                                   "sha": "aaaaaaa"})]
     assert capsys.readouterr().out == "repo:feat: approved #7 at aaaaaaa\n"
+    engine_at({**APPROVAL, "delivery": {"state": "none", "agent_id": None, "at": None,
+                                        "text": "no agent here to tell"}})
+    assert engine_cli.pr_main(["approve", "feat"]) == 0
+    assert capsys.readouterr().out == \
+        "repo:feat: approved #7 at aaaaaaa; no agent here to tell\n"
 
 
 def test_pr_approve_revoke_and_its_errors(engine_at, capsys):
