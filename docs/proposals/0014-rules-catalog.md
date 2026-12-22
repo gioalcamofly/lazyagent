@@ -455,7 +455,7 @@ user ◀── Deep item "New rule: merge (replaces built-in)" ── TOML · se
 2. **Translate.** The agent reads `rules_catalog` (MCP: every fact with its type, values and phrase; every rule with its id and position; the actions and verbs) and calls `rules_propose {scope: "global" | "repo", toml, says, repo?}`.
 3. **Validate and preview.** The engine runs the same validator as for a hand-written file, then evaluates **every current row** with the candidate catalog and with the current one, and returns the differences: rows whose zone, level, ball, verb or state would change, inbox items that would open or close, and warnings (a rule shadowed by one above it, a rule that matches nothing today, rows that would fall through to the built-in tail). An invalid proposal returns the errors to the agent, which may retry; nothing reaches the user.
 4. **Decide.** A valid proposal is a Deep inbox item. The view shows the TOML (read-only), the generated English sentence (from the fact phrases, not the agent's words), the agent's `says`, and the preview diff. **Accept** makes the engine write the file (the global file, or the repo's `.lazyagent/rules.toml` in the main checkout, never committed by the engine), with a comment line `# proposed by <actor>, accepted by you, <date>`, and reload. **Reject** with a note sends the note back to the proposer.
-5. **Hand edits** work the same way without step 1-3: the engine reloads a file when it changes (checked on its tick) and shows errors.
+5. **Hand edits** work the same way without step 1-3: the engine reloads a file when it changes (checked before each status pass and each answer about the rules) and shows errors.
 
 There is no LLM after step 2. The accepted TOML is evaluated by the engine like the built-ins.
 

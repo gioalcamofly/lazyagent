@@ -12,8 +12,9 @@ the effective catalog they compose to.
 A file that does not parse at all keeps its **last good** version, in memory
 and as a copy under ``state_dir()/rules/`` (so it survives a restart); a bad
 rule is skipped alone (:mod:`.user`). The hub re-reads the files when they
-change (:meth:`RulesHub.check`, on the engine's tick) and emits
-``rules.changed`` and ``rules.errors``.
+change (:meth:`RulesHub.check`: a few stats, before every status pass and
+every answer about the rules), emits ``rules.changed`` and ``rules.errors``,
+and logs each reload and each new error.
 """
 
 from __future__ import annotations
@@ -64,16 +65,18 @@ def _read(path: Path) -> str | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as e:
-        log.warning("could not read %s: %s", path, e)
+        # A rule file's is an error of its own (RulesHub._parsed).
+        log.debug("could not read %s: %s", path, e)
         return None
 
 
-def _stat(path: Path) -> tuple[int, int] | None:
+def _stat(path: Path) -> tuple[int, ...] | None:
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    # The inode and ctime too: an edit may keep the size and the timestamp.
+    return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
 
 
 def _write(path: Path, text: str) -> None:
@@ -100,7 +103,8 @@ class RulesHub:
         self.files: list[dict[str, Any]] = []
         # scope → the last text that parsed (and, for the repo, was allowed).
         self._good: dict[str, str] = {}
-        self._shape: Any = None
+        # scope → the hash of the text in force: what the catalog comes from.
+        self._in_force: dict[str, str] = {}
 
     # --- paths ---
 
@@ -152,9 +156,53 @@ class RulesHub:
         return self.reload()
 
     def reload(self) -> bool:
+        """Read the files now. A failure of ours keeps the rules in force
+        (the built-ins at the first load) until a file changes again."""
         from lazyagent.engine.rules import builtin
 
+        first = self._catalog is None
+        errors, in_force = self.errors, self._in_force
         self._signature = self._sign()
+        try:
+            self._load()
+        except Exception as e:
+            log.exception("could not apply the rule files; the rules in force stay")
+            self._catalog = self._catalog or builtin()
+            self._in_force = in_force
+            self.errors = [problem(None, None, None, f"could not apply the rule files: {e}",
+                                   "the rules in force stay")]
+        else:
+            self._log(first, errors)
+        moved = first or self._in_force != in_force
+        if self._emit is not None:
+            if moved:
+                self._emit(RULES_CHANGED, {"files": self.files,
+                                           "rules": len(self._catalog.rules)})
+            if self.errors != errors:
+                self._emit(RULES_ERRORS, {"errors": self.errors})
+        return moved or self.errors != errors
+
+    def _log(self, first: bool, before: list[dict[str, Any]]) -> None:
+        """One line for the reload, and one per error it did not have before.
+        An engine's hub only: the CLI prints them itself."""
+        if self._emit is None:
+            return
+        files = "; ".join(
+            f"{f['scope']} {f['path']} " + (
+                "absent" if not f["exists"] else
+                f"{(f['hash'] or 'unreadable')[:MIN_HASH]} {f['applied'].replace('_', ' ')}, "
+                f"{f['rules']} rule{'' if f['rules'] == 1 else 's'}")
+            for f in self.files)
+        log.info("rules %s: %s", "loaded" if first else "reloaded", files)
+        for e in self.errors:
+            if e not in before:
+                where = f"{e['file']}:{e['line']}" if e["line"] else e["file"]
+                log.warning("%s: %s (%s)", where, e["message"], e["fallback"])
+
+    def _load(self) -> None:
+        from lazyagent.engine.rules import builtin
+
+        self._in_force = {}
         files: list[FileRules] = []
         infos: list[dict[str, Any]] = []
         extra: list[dict[str, Any]] = []
@@ -168,29 +216,23 @@ class RulesHub:
                 files.append(r)
         composed = compose(builtin(), files)
         self._catalog = composed.catalog
-        before = (self.errors, self._shape)
         self.errors = extra + composed.errors
         self.warnings = composed.warnings
         self.files = infos
-        self._shape = [
-            (r.id, r.origin, r.file, r.line, r.when.source,
-             r.and_when.source if r.and_when else None) for r in self._catalog.rules
-        ]
-        changed = before != (self.errors, self._shape)
-        if self._emit is not None:
-            if self._shape != before[1]:
-                self._emit(RULES_CHANGED, {"files": self.files,
-                                           "rules": len(self._catalog.rules)})
-            if self.errors != before[0]:
-                self._emit(RULES_ERRORS, {"errors": self.errors})
-        return changed
 
-    def _parsed(self, scope: str, path: Path, text: str, store: Path,
+    def _parsed(self, scope: str, path: Path, text: str | None, store: Path,
                 extra: list[dict[str, Any]]) -> tuple[FileRules | None, str]:
-        """``text`` parsed, or the last good version when it does not
-        parse: ``(rules, "current" | "last_good" | "none")``."""
-        f = parse_file(text, scope, str(path))
-        if f.ok:
+        """``text`` parsed, or the last good version when it does not parse
+        (None: the file cannot be read): ``(rules, "current" | "last_good" |
+        "none")``."""
+        if text is None:
+            f = FileRules(scope, str(path), ok=False)
+            f.errors.append(problem(f, None, None, "cannot be read (its permissions, or it is "
+                                    "not UTF-8)", "file ignored"))
+        else:
+            f = parse_file(text, scope, str(path))
+        if text is not None and f.ok:
+            self._in_force[scope] = digest(text)
             if self._good.get(scope) != text:
                 self._good[scope] = text
                 _write(store, text)
@@ -203,18 +245,22 @@ class RulesHub:
             return None, "none"
         self._good[scope] = good
         g = parse_file(good, scope, str(path))
-        return (g, "last_good") if g.ok else (None, "none")
+        if not g.ok:
+            return None, "none"
+        self._in_force[scope] = digest(good)
+        return g, "last_good"
 
     def _load_global(self, infos: list[dict[str, Any]],
                      extra: list[dict[str, Any]]) -> FileRules | None:
         path = global_path()
         text = _read(path)
-        info: dict[str, Any] = {"scope": "global", "path": str(path), "exists": text is not None,
+        exists = text is not None or _stat(path) is not None
+        info: dict[str, Any] = {"scope": "global", "path": str(path), "exists": exists,
                                 "hash": None, "applied": "none", "rules": 0}
         infos.append(info)
-        if text is None:
+        if not exists:
             return None
-        info["hash"] = digest(text)
+        info["hash"] = digest(text) if text is not None else None
         f, info["applied"] = self._parsed("global", path, text, store_dir() / "global.toml",
                                           extra)
         info["rules"] = len(f.entries) if f is not None else 0
@@ -224,22 +270,27 @@ class RulesHub:
                    extra: list[dict[str, Any]]) -> FileRules | None:
         path = repo_path(root)
         text = _read(path)
-        info: dict[str, Any] = {"scope": "repo", "path": str(path), "exists": text is not None,
+        exists = text is not None or _stat(path) is not None
+        info: dict[str, Any] = {"scope": "repo", "path": str(path), "exists": exists,
                                 "hash": None, "allowed": False, "applied": "none", "rules": 0}
         infos.append(info)
-        if text is None:
+        if not exists:
             return None
-        h = info["hash"] = digest(text)
+        h = info["hash"] = digest(text) if text is not None else None
         allowed = self._allowed().get(root)
-        info["allowed"] = allowed == h
+        info["allowed"] = allowed is not None and allowed == h
         store = self._repo_store()
-        if allowed == h:
+        if h is None and not allowed:
+            return None
+        if h is None or allowed == h:
             f, info["applied"] = self._parsed("repo", path, text, store, extra)
         else:
             good = self._good.get("repo") or _read(store) if allowed else None
             f = parse_file(good, "repo", str(path)) if good else None
             if f is not None and not f.ok:
                 f = None
+            if good and f is not None:
+                self._in_force["repo"] = digest(good)
             info["applied"] = "last_allowed" if f is not None else "none"
             what = "changed since you allowed it" if allowed else "not allowed yet"
             fallback = ("the last allowed version is in force" if f is not None
@@ -277,6 +328,6 @@ class RulesHub:
         return {"repo": root, "file": str(repo_path(root)), "hash": h, "allowed": True}
 
     def check_result(self) -> dict[str, Any]:
-        """``rules_check``: the errors, warnings and files."""
+        """The errors, warnings and files, as last read."""
         self.catalog  # noqa: B018 - loads on first use
         return {"errors": self.errors, "warnings": self.warnings, "files": self.files}

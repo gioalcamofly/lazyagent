@@ -1399,6 +1399,8 @@ class EngineMethods:
         if params.get("repo") is not None:
             self._repo(params)
         hub = self._engine.rules
+        if hub.check():
+            self._engine.status.mark_dirty()
         return catalog_payload(hub.catalog, hub.check_result())
 
     async def rules_explain(self, params: dict) -> Any:

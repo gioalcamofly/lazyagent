@@ -12,6 +12,7 @@ from lazyagent.worktree_manager import (
     GithubRepo,
     WorktreeManager,
     WorktreeManagerError,
+    _DIFF,
 )
 
 
@@ -356,9 +357,9 @@ class TestGetDiff:
 
         assert mock_run.call_count == 3
         calls = mock_run.call_args_list
-        assert calls[0][0][0] == ["git", "diff"]
+        assert calls[0][0][0] == _DIFF
         assert calls[0][1]["cwd"] == "/path/to/worktree"
-        assert calls[1][0][0] == ["git", "diff", "--cached", "--numstat", "-z"]
+        assert calls[1][0][0] == [*_DIFF, "--cached", "--numstat", "-z"]
         assert calls[1][1]["cwd"] == "/path/to/worktree"
         assert calls[2][0][0] == ["git", "ls-files", "--others", "--exclude-standard", "-z"]
         assert calls[2][1]["cwd"] == "/path/to/worktree"
@@ -377,9 +378,9 @@ class TestGetDiff:
         def _side_effect(*args, **kwargs):
             cmd = args[0]
             r = type("R", (), {"returncode": 0, "stdout": b""})()
-            if cmd == ["git", "diff"]:
+            if cmd == _DIFF:
                 r.stdout = b""
-            elif cmd == ["git", "diff", "--cached", "--numstat", "-z"]:
+            elif cmd == [*_DIFF, "--cached", "--numstat", "-z"]:
                 r.stdout = b""
             elif cmd == ["git", "ls-files", "--others", "--exclude-standard", "-z"]:
                 r.stdout = b"new.txt\0"
@@ -400,9 +401,9 @@ class TestGetDiff:
         def _side_effect(*args, **kwargs):
             cmd = args[0]
             r = type("R", (), {"returncode": 0, "stdout": b""})()
-            if cmd == ["git", "diff"]:
+            if cmd == _DIFF:
                 r.stdout = b"tracked diff\n"
-            elif cmd == ["git", "diff", "--cached", "--numstat", "-z"]:
+            elif cmd == [*_DIFF, "--cached", "--numstat", "-z"]:
                 r.stdout = b""
             elif cmd == ["git", "ls-files", "--others", "--exclude-standard", "-z"]:
                 r.stdout = b"new.txt\0"
@@ -673,7 +674,7 @@ class TestGetDiffCaps:
         def _run(*args, **kwargs):
             cmd = args[0]
             r = type("R", (), {"returncode": 0, "stdout": b""})()
-            if cmd == ["git", "diff"]:
+            if cmd == _DIFF:
                 r.stdout = tracked
             elif cmd == ["git", "ls-files", "--others", "--exclude-standard", "-z"]:
                 r.stdout = untracked
