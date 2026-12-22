@@ -435,3 +435,65 @@ async def test_the_message_is_explained_to_agents_and_names_no_steps_of_a_flow()
     for text in (DEFAULT_WORKER_PREAMBLE, skill):
         flat = " ".join(text.split())
         assert '"Owner approval: PR #' in flat and "your instructions" in flat
+
+
+# --- other letters in the same batch ---
+
+
+async def _slow_last_look(rig: Rig):
+    """The approval waits with another letter, and its last look is on."""
+    rig.start("a1", "running")
+    await rig.approve()
+    mailbox = rig.engine.first_responder.mailbox
+    told: list[str] = []
+    mailbox.post((FEAT, "a1"), "other work", tag="other", on_sent=lambda: told.append("other"))
+    reading, read = asyncio.Event(), asyncio.Event()
+
+    async def slow(path, *, refresh=False):
+        reading.set()
+        await read.wait()
+        return rig.engine.worktree_service.pr_info(path)
+
+    rig.engine.worktree_service.ensure_pr_info = slow
+    rig.status("a1", "waiting")
+    await rig.step()
+    assert reading.is_set() and rig.sent == [] and mailbox.pending("other")
+    return mailbox, read, told
+
+
+async def test_the_last_look_keeps_the_other_letters_and_their_order():
+    rig = Rig()
+    _, read, told = await _slow_last_look(rig)
+    read.set()
+    await rig.settle()
+    [(_, text)] = rig.sent
+    first, second = text.split("\n")
+    assert first.startswith("Owner approval: ") and second == "other work"
+    assert told == ["other"] and rig.delivery()["state"] == "sent"
+
+
+async def test_an_approval_that_fell_does_not_take_the_other_letters_with_it():
+    rig = Rig()
+    _, read, told = await _slow_last_look(rig)
+    rig.head(NEXT)
+    rig.counts[(HEAD, NEXT)] = (1, 0, 0)
+    read.set()
+    await rig.settle()
+    assert rig.sent == [("a1", "other work")] and told == ["other"]
+    assert rig.delivery()["state"] == "moved"
+
+
+@pytest.mark.parametrize("status", ["waiting", "running"])
+async def test_a_letter_dropped_during_the_last_look_is_not_typed(status):
+    rig = Rig()
+    mailbox, read, told = await _slow_last_look(rig)
+    mailbox.drop("other")
+    # "running": a turn started meanwhile, so the batch goes back to wait.
+    rig.status("a1", status)
+    read.set()
+    await rig.settle()
+    rig.status("a1", "waiting")
+    await rig.step()
+    [(_, text)] = rig.sent
+    assert text.startswith("Owner approval: ") and "other work" not in text
+    assert told == []
