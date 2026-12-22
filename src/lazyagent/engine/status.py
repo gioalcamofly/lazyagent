@@ -733,6 +733,8 @@ class StatusProjection:
         self._started = False
         # key → the last pass's Derived (status_list {fields}).
         self._derived: dict[str, Derived] = {}
+        # The rules catalog of the last pass.
+        self._passed_catalog: Any = None
         # The clients that read the opt-in fields, and each row's fields at
         # the last pass while there is one (watch_fields).
         self._field_watchers: set[str] = set()
@@ -744,6 +746,14 @@ class StatusProjection:
         built-ins."""
         hub = getattr(self._engine, "rules", None)
         return hub.catalog if hub is not None else _catalog()
+
+    def _read_rules(self) -> bool:
+        """Re-read the rule files if they changed; True when the last pass
+        was not made with the rules now in force."""
+        hub = getattr(self._engine, "rules", None)
+        if hub is not None:
+            hub.check()
+        return self.catalog is not self._passed_catalog
 
     def _rule_items(self, catalog: Any, base: list[Facts], now: float,
                     contexts: list[RowContext]) -> list[Any]:
@@ -790,7 +800,10 @@ class StatusProjection:
         return out
 
     def explain(self, key: str) -> dict[str, Any] | None:
-        """``rules_explain``: why ``key``'s row is what the last pass made it."""
+        """``rules_explain``: why ``key``'s row is what the last pass made it
+        (a new pass when the rules changed since)."""
+        if self._read_rules():
+            self.flush()
         facts = self._facts_by_key.get(key)
         if facts is None:
             self.flush()
@@ -950,15 +963,13 @@ class StatusProjection:
     def tick(self) -> None:
         """The timer: ages move on; branch times are re-read now and then."""
         self._ticks += 1
+        # First: the polls read the rules' [ci] and [review] tables.
+        self._read_rules()
         if self._ticks % COMMIT_TIMES_EVERY == 0:
             self._refresh_commit_times()
         self._poll_trackers()
         self._poll_actions()
         self._poll_review_requests()
-        hub = getattr(self._engine, "rules", None)
-        if hub is not None:
-            # A rule file edited by hand (or allowed) applies on this pass.
-            hub.check()
         self.flush()
 
     def _on_event(self, event: EngineEvent) -> None:
@@ -1229,7 +1240,10 @@ class StatusProjection:
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
+        # A rule file edited by hand (or allowed) applies on this pass.
+        self._read_rules()
         rows = self.compute()
+        self._passed_catalog = self.catalog
         self._passed_at = self.clock()
         self._passed_versions = self._versions()
         events = self._engine.events
@@ -1257,8 +1271,8 @@ class StatusProjection:
     def fresh(self) -> dict[str, dict[str, Any]]:
         """The rows, recomputed unless the last pass still stands: the
         projection runs (a change marks it dirty, see :meth:`mark_dirty`),
-        no recompute is pending, the overlay and the work items did not
-        change since, and the pass is under :data:`COALESCE` seconds old,
+        no recompute is pending, the overlay, the work items and the rule
+        files did not change since, and the pass is under :data:`COALESCE` seconds old,
         the delay a change already waits for its pass."""
         passed = self._passed_at
         if (
@@ -1267,6 +1281,7 @@ class StatusProjection:
             and passed is not None
             and 0 <= self.clock() - passed < COALESCE
             and self._versions() == self._passed_versions
+            and not self._read_rules()
         ):
             return self._rows
         return self.flush()
