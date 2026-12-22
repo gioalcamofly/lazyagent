@@ -6,11 +6,20 @@ they show) with :meth:`WorktreeService.set_interest`; the git status and PR
 pollers only ever touch the union of those sets, so a worktree nobody looks
 at costs nothing between full rescans.
 
+The list itself needs no client: :meth:`WorktreeService.watch` reads git's
+own files every couple of seconds (worktree_watch.py) and lists the
+worktrees again only when something changed there, and
+:meth:`WorktreeService.recheck` reads one worktree's as an agent's turn
+ends. A worktree that switched branch loses what was cached for the old one
+(its PR info, its diff) and is read again at once.
+
 Changes are pushed to subscribers as :class:`WorktreeEvent`, named after the
 protocol events they become:
 
 - ``worktrees.changed``: ``data`` is the new ``list[WorktreeInfo]``. Every
-  rescan emits it, since a rescan is an explicit request for the list.
+  rescan emits it, since a rescan is an explicit request for the list; the
+  watch only when the list differs, and for heads that moved on the same
+  branch at most every :data:`~.worktree_watch.HEADS_EVERY` seconds.
 - ``git_status.updated``: ``data`` maps path to :class:`GitStatus`, only for
   the worktrees whose status actually changed.
 - ``pr_info.updated``: ``data`` is ``{"path": str, "pr_info": PrInfo | None}``,
@@ -37,8 +46,17 @@ from functools import partial
 from typing import Any
 
 from lazyagent import diagnostics as diag
+from lazyagent import git_files
 from lazyagent.engine.base_merges import BaseMerges
 from lazyagent.engine.github_health import GithubHealth
+from lazyagent.engine.worktree_watch import (
+    HEADS_EVERY,
+    RETRY_FIRST,
+    RETRY_MAX,
+    WATCH_INTERVAL,
+    Look,
+    WorktreeWatch,
+)
 from lazyagent.models import GitStatus, PrInfo, WorktreeInfo
 from lazyagent.worktree_manager import (
     GhCallError,
@@ -105,6 +123,7 @@ class WorktreeService:
         self._find_root = find_root
         self._git_status_interval = git_status_interval
         self._pr_info_interval = pr_info_interval
+        self.watch_interval = WATCH_INTERVAL
 
         self.repo_root: str = ""
         self.worktrees: list[WorktreeInfo] = []
@@ -138,6 +157,20 @@ class WorktreeService:
         # requests polls): a failed round keeps the last PR data.
         self.github = GithubHealth(clock=lambda: self.clock())
         self._github_repo: Any = _UNRESOLVED
+        # Switched worktrees whose new branch's PR was not read yet.
+        self._pr_unread: set[str] = set()
+
+        self._watch = WorktreeWatch()
+        # The look the list stands for; None: none yet.
+        self._settled: Look | None = None
+        # Worktrees the last look found detached while the list has their
+        # branch: believed the second time.
+        self._detached: set[str] = set()
+        self._watching = self._watch_again = self._heads_now = False
+        self._heads_after = 0.0
+        self._retry_at = self._retry_wait = 0.0
+        # Counts the lists taken, so an older answer never replaces one.
+        self._listed = 0
 
     # --- Subscriptions ---
 
@@ -206,13 +239,152 @@ class WorktreeService:
             root = self._find_root()
         self.repo_root = str(root)
         worktrees = self._manager(self.repo_root).list()
-        self.worktrees = list(worktrees)
         # The GitHub repo is looked up again after a rescan, so a failed
         # lookup (offline at startup) does not disable batching for good.
         self._github_repo = _UNRESOLVED
-        self._prune()
-        self._emit(WORKTREES_CHANGED, list(self.worktrees))
+        self._take(worktrees)
         return self.worktrees
+
+    def _take(self, worktrees: Iterable[WorktreeInfo]) -> None:
+        """``worktrees`` is the list now: drop what was cached for the
+        worktrees that are gone and for the branches switched away from,
+        emit ``worktrees.changed``, and read the new branches."""
+        before = {wt.path: wt for wt in self.worktrees}
+        self.worktrees = list(worktrees)
+        self._listed += 1
+        self._prune()
+        switched = [wt.path for wt in self.worktrees
+                    if wt.path in before and before[wt.path].branch != wt.branch]
+        shown = []
+        for path in switched:
+            if self._pr_infos.pop(path, None) is not None:
+                shown.append(path)
+            self._diffs.pop(path, None)
+            self._mergeable.pop(path, None)
+            with self._ready_lock:
+                self._ready_heads.pop(path, None)
+        if self._pollers:
+            self._pr_unread.update(switched)
+        self._emit(WORKTREES_CHANGED, list(self.worktrees))
+        for path in shown:
+            self._emit(PR_INFO_UPDATED, {"path": path, "pr_info": None})
+        if self._pollers:
+            added = [wt.path for wt in self.worktrees if wt.path not in before]
+            if switched or added:
+                self._spawn(self.refresh_git_status([*switched, *added]))
+            if switched:
+                self._spawn(self.refresh_pr_info(switched))
+
+    # --- Watching git's files ---
+
+    async def watch(self, *, heads: bool = False) -> None:
+        """Look at the worktrees (worktree_watch.py) and list them again if
+        something changed. ``heads``: report heads that moved now, whenever
+        the last ones were. One at a time; a call during another makes it
+        look once more."""
+        self._heads_now |= heads
+        self._watch_again = True
+        if self._watching:
+            return
+        self._watching = True
+        try:
+            while self._watch_again:
+                self._watch_again = False
+                await self._watch_once()
+        finally:
+            self._watching = False
+
+    async def _watch_once(self) -> None:
+        root = self.repo_root
+        if not root:
+            return
+        look = await asyncio.to_thread(self._watch.look, root)
+        heads, self._heads_now = self._heads_now, False
+        if look is None or root != self.repo_root:
+            return
+        now = time.monotonic()
+        branches = {wt.path: wt.branch for wt in self.worktrees}
+        detached = {p.path for p in look.places.values()
+                    if isinstance(p.head, git_files.Head) and p.head.branch is None
+                    and branches.get(p.path)}
+        busy = {p.path for p in look.places.values()
+                if p.path in detached and p.head.busy}
+        # Between two commands of a script, or a rebase starting: not yet.
+        unsure = detached - self._detached | busy
+        self._detached = detached
+        settled = self._settled
+        if settled is None:
+            moved = True
+        else:
+            def sure(places: dict[str, Any]) -> dict[str, Any]:
+                return {k: p for k, p in places.items() if p.path not in unsure}
+
+            moved = sure(look.places) != sure(settled.places)
+        logged = settled is not None and look.logs != settled.logs
+        if not moved and not (logged and (heads or now >= self._heads_after)):
+            return
+        if now < self._retry_at:
+            self._heads_now |= heads
+            return
+        listed = self._listed
+        try:
+            worktrees = await asyncio.to_thread(self._manager(root).list)
+            if not worktrees:
+                raise WorktreeManagerError("git listed no worktree")
+        except (WorktreeManagerError, OSError) as e:
+            # The list stays; again on a later look.
+            self._retry_wait = min(max(self._retry_wait * 2, RETRY_FIRST), RETRY_MAX)
+            self._retry_at = now + self._retry_wait
+            self._heads_now |= heads
+            log.log(logging.WARNING if self._retry_wait == RETRY_FIRST else logging.DEBUG,
+                    "could not list the worktrees: %s", e)
+            return
+        self._retry_at = self._retry_wait = 0.0
+        if root != self.repo_root or listed != self._listed:
+            # Listed by someone else meanwhile: theirs may be newer.
+            self._heads_now |= heads
+            self._watch_again = True
+            return
+        if not moved:
+            self._heads_after = now + HEADS_EVERY
+        self._settled = look if not unsure else Look(
+            {k: p for k, p in look.places.items() if p.path not in unsure}, look.logs)
+        worktrees = self._steady(worktrees, unsure)
+        if worktrees != self.worktrees:
+            self._take(worktrees)
+
+    def _steady(self, worktrees: list[WorktreeInfo], unsure: set[str]) -> list[WorktreeInfo]:
+        """``worktrees`` without what is only halfway: one git is still
+        adding is not there yet, one whose HEAD cannot be read now or is
+        detached for a moment (``unsure``) stays as it was."""
+        before = {wt.path: wt for wt in self.worktrees}
+        out = []
+        for wt in worktrees:
+            unread = not wt.is_bare and not wt.branch and not wt.head.strip("0")
+            if unread or (not wt.branch and wt.path in unsure):
+                if wt.path not in before:
+                    continue
+                wt = before[wt.path]
+            out.append(wt)
+        return out
+
+    def recheck(self, path: str) -> None:
+        """Read ``path``'s branch now, inline (a couple of small files), and
+        take it if it changed: for what is about to be derived from it (an
+        agent's turn ended). Heads that moved follow in the background."""
+        wt = self.worktree(path)
+        if wt is None or wt.is_bare:
+            return
+        gitdir = git_files.git_dir(path)
+        head = git_files.read_head(gitdir) if gitdir is not None else None
+        if gitdir is None or head is None or head.busy:
+            pass
+        elif head.branch != wt.branch or (head.branch is None and head.sha != wt.head):
+            sha = head.sha or git_files.branch_sha(gitdir, head.branch or "") or wt.head
+            now = replace(wt, branch=head.branch, head=sha)
+            self._take([now if w.path == path else w for w in self.worktrees])
+        if self._pollers:
+            self._spawn(self.watch(heads=True))
 
     def worktree(self, path: str) -> WorktreeInfo | None:
         for wt in self.worktrees:
@@ -226,6 +398,7 @@ class WorktreeService:
     def _prune(self) -> None:
         live = {wt.path for wt in self.worktrees}
         with self._ready_lock:
+            self._pr_unread &= live
             for cache in (self.git_statuses, self._pr_infos, self._diffs, self._ready_heads):
                 for path in [p for p in cache if p not in live]:
                     del cache[path]
@@ -242,6 +415,7 @@ class WorktreeService:
         repo_root = self.repo_root
         if not repo_root:
             return
+        asked = {wt.path: wt.branch for wt in self.worktrees}
         if paths is None:
             worktrees = list(self.worktrees)
             if not worktrees:
@@ -265,7 +439,11 @@ class WorktreeService:
                         )
                     except WorktreeManagerError:
                         continue
-        self._store_git_statuses(statuses)
+        # Not the old branch's, in a worktree that switched meanwhile.
+        self._store_git_statuses({
+            wt.path: statuses[wt.path] for wt in self.worktrees
+            if wt.path in statuses and asked.get(wt.path, wt.branch) == wt.branch
+        })
 
     def _fetch_git_status(self, repo_root: str, path: str) -> GitStatus:
         manager = self._manager(repo_root)
@@ -411,9 +589,11 @@ class WorktreeService:
     def pr_known(self, path: str) -> bool:
         """Whether ``path``'s PR info (or its absence) can be read: not while
         GitHub fails and the poller never answered for it (a startup
-        outage), when "no info" is not "no PR". Without gh at all, absent
-        info reads as no PR, as it always did."""
-        return path in self._pr_infos or not self.github.failures
+        outage), nor right after a switch, before the new branch's answer,
+        when "no info" is not "no PR". Without gh at all, absent info reads
+        as no PR, as it always did."""
+        return path in self._pr_infos or not (
+            self.github.failures or path in self._pr_unread)
 
     async def ensure_pr_info(self, path: str, *, refresh: bool = False) -> PrInfo | None:
         """``path``'s PR info, fetched when not cached yet (or ``refresh``).
@@ -437,6 +617,7 @@ class WorktreeService:
         if not repo_root or not targets:
             return
 
+        asked = {wt.path: wt.branch for wt in targets}
         # Claimed before the first await, so a concurrent caller sees them.
         claimed = {wt.path for wt in targets}
         self._pr_in_flight |= claimed
@@ -449,6 +630,8 @@ class WorktreeService:
         try:
             if health.installed_flag is None:
                 health.set_installed(await asyncio.to_thread(self._manager_cls().is_gh_installed))
+            if health.installed_flag is False:
+                self._pr_unread -= claimed
             if not health.due(started):
                 # Gh missing, or an outage's next retry has not come: the
                 # last PR data stays.
@@ -481,18 +664,24 @@ class WorktreeService:
             health.pr_round_ok(self.clock())
         elif error.missing:
             health.set_installed(False)
+            self._pr_unread -= claimed
         else:
             # What did not answer keeps its last info (and its age shows).
             health.failed(str(error), started)
-        live = {wt.path for wt in self.worktrees}
+        live = {wt.path: wt.branch for wt in self.worktrees}
         for path, info in infos.items():
-            if path not in live:
+            if path not in live or live[path] != asked[path]:
                 continue
+            self._pr_unread.discard(path)
             info = self._keep_mergeable(path, info)
             if path in self._pr_infos and self._pr_infos[path] == info:
                 continue
             self._pr_infos[path] = info
             self._emit(PR_INFO_UPDATED, {"path": path, "pr_info": info})
+        # Switched while it was in flight: the answer was the old branch's.
+        switched = [p for p, branch in asked.items() if p in live and live[p] != branch]
+        if switched:
+            await self.refresh_pr_info(switched)
 
     def _keep_mergeable(self, path: str, info: PrInfo | None) -> PrInfo | None:
         """``info`` with its last known mergeable while GitHub says UNKNOWN,
@@ -587,11 +776,16 @@ class WorktreeService:
     # --- Pollers ---
 
     def start(self) -> None:
-        """Start the git status and PR pollers on the running loop."""
+        """Start the watch and the git status and PR pollers on the running
+        loop."""
         if self._pollers:
             return
         loop = asyncio.get_running_loop()
         self._pollers = [
+            loop.create_task(self._every(
+                self.watch_interval,
+                diag.wrap_timer("timer.watch_worktrees", lambda: self._spawn(self.watch())),
+            )),
             loop.create_task(self._every(
                 self._git_status_interval,
                 diag.wrap_timer("timer.git_status", lambda: self._spawn(self.poll_git_status())),

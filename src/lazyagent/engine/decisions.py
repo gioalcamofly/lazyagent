@@ -739,6 +739,15 @@ class Decisions:
                     continue
                 self.close(record, "expired", now, "engine", f"expired: {how.replace('_', ' ')}")
 
+    def stand_alone(self, key: str) -> None:
+        """``key`` has no row any more: the open briefs orchestrators put on
+        it go on as their own."""
+        for record in self.store.values():
+            if record["key"] == key and record["state"] == "open" \
+                    and record.get("source") == OWN:
+                record["key"] = hierarchy_mod.ref(record["orch"])
+                self._changed()
+
     def own_open(self, orch_ids: Iterable[str]) -> list[dict[str, Any]]:
         """The open briefs these orchestrators asked for themselves."""
         ids = set(orch_ids)

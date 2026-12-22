@@ -103,3 +103,23 @@ fn its_terminal_opens_on_its_page() {
     h.run_steps(2);
     assert_eq!(h.state().state.selected.as_deref(), Some("orch:billing"));
 }
+
+#[test]
+fn each_brief_flags_its_orchestrators_card() {
+    let (mut h, _, tx) = harness();
+    let flags = |h: &Harness<'static, App>, id: &str| {
+        let cards = crate::sidebar_cards::build(&h.state().state);
+        let card = cards.into_iter().find(|c| c.id == id).unwrap();
+        (card.counts.needs_you, card.parts.first().map(|p| p.counts.needs_you))
+    };
+    let before = ["main", "billing", "bugs"].map(|id| flags(&h, id));
+    asks(&tx, "d1", "billing", "Billing", "Bill by seat or by usage?");
+    asks(&tx, "d2", "billing", "Billing", "Ship before the freeze?");
+    asks(&tx, "d3", "billing.api", "API", "Keep v1?");
+    asks(&tx, "d4", "main", "main", "Which project first?");
+    h.run_steps(4);
+    // A card counts its parts' too; the part's own shows on its row.
+    assert_eq!(flags(&h, "billing"), (before[1].0 + 3, before[1].1.map(|n| n + 1)));
+    assert_eq!(flags(&h, "main").0, before[0].0 + 1);
+    assert_eq!(flags(&h, "bugs"), before[2]);
+}

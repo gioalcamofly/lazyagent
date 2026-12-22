@@ -88,7 +88,7 @@ from lazyagent.engine.review_commits import ReviewCommits
 from lazyagent.engine.autodelegate import AutoDelegate
 from lazyagent.engine.claims import Claims, claims_path
 from lazyagent.engine import hierarchy as hierarchy_mod
-from lazyagent.engine import worktree_owners
+from lazyagent.engine import worktree_items, worktree_owners
 from lazyagent.engine.hierarchy import PROJECT_WORKER, Hierarchy, hierarchy_path
 from lazyagent.engine.delegation import Delegations
 from lazyagent.engine.explain import Explainer
@@ -413,7 +413,9 @@ class Engine:
             STATUS_TICK, diag.wrap_timer("timer.status", self.status.tick)
         )
         self._scheduler.start()
-        # Git status and PR info are polled by the service, once a minute and
+        # The service watches the worktrees (a switch, one added or removed
+        # outside lazyagent) every couple of seconds, client or not. Git
+        # status and PR info it polls once a minute and
         # only for the clients' interest sets (PR info also for every work
         # item: the status projection's own interest).
         self.worktree_service.start()
@@ -428,6 +430,7 @@ class Engine:
             self.hierarchy.attach(hierarchy_path(self.repo_root))
         # The first listing came before the config and the store.
         worktree_owners.follow(self)
+        worktree_items.follow(self)
         if self.manifest is not None and self.repo_root:
             from lazyagent.engine.projects import refresh_mandates
 
@@ -980,6 +983,7 @@ class Engine:
         if event.event == WORKTREES_CHANGED:
             # Before anyone reads the new branches' owners.
             worktree_owners.follow(self)
+            worktree_items.follow(self)
             data: Any = self.worktrees_payload(v1=True)
         elif event.event == GIT_STATUS_UPDATED:
             data = {path: asdict(status) for path, status in event.data.items()}
@@ -1600,7 +1604,7 @@ class Engine:
             return
         self.overlay.set_spawned(
             key, agent_id, hierarchy_mod.ref(orch_id), self.status.clock(),
-            path=hierarchy_mod.session_key(orch_id),
+            path=hierarchy_mod.session_key(orch_id), worktree=worktree_path,
         )
 
     def _new_session_id(self) -> str:
@@ -1608,6 +1612,13 @@ class Engine:
 
     def _on_agent_event(self, info: AgentInfo, event: SessionEvent) -> None:
         if isinstance(event, StatusChanged):
+            before = self.registry.agents(info.worktree_path).get(info.agent_id)
+            if event.status is not AgentStatus.RUNNING and (
+                before is None or before.status is not event.status
+            ):
+                # It stopped (its turn ended, it asks something): its row is
+                # its worktree's branch now, before anything reads it.
+                self.worktree_service.recheck(info.worktree_path)
             state = self.registry.update_status(
                 info.worktree_path,
                 info.agent_id,
@@ -1634,6 +1645,7 @@ class Engine:
             )
             self._note_conversation(info.worktree_path, info.agent_id)
         elif isinstance(event, SessionExited):
+            self.worktree_service.recheck(info.worktree_path)
             self._forget_agent(
                 info.worktree_path, info.agent_id, event.exit_code, stopped=False
             )

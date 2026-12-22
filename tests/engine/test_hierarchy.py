@@ -333,6 +333,20 @@ async def test_off_nothing_is_recorded_or_written(tmp_path):
 # --- The engine: rows and orchestrator_list ---
 
 
+@pytest.mark.asyncio
+async def test_orchestrator_list_counts_as_yours_only_inbox_rows(monkeypatch):
+    """A parked row keeps the ball it would have, and is not the user's."""
+    engine = _engine()
+    rows = engine.status.fresh()
+    rows["repo:feat"].update(zone="parked", ball="you")
+    rows["repo:lead"].update(zone="inbox", ball="you")
+    monkeypatch.setattr(engine.status, "fresh", lambda: rows)
+
+    counts = (await EngineMethods(engine).orchestrator_list({}))["root"]["counts"]
+
+    assert (counts["balls"]["you"], counts["worktrees"]) == (1, len(rows))
+
+
 def test_status_list_rows_carry_owner():
     engine = _engine()
     store = engine.hierarchy

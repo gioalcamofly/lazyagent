@@ -38,8 +38,10 @@ def format_agent_status(state: AgentState) -> str:
     res = ""
     if status == AgentStatus.RUNNING:
         res = _fmt("running", "green")
-    elif status in (AgentStatus.WAITING, AgentStatus.WAITING_FOR_USER):
-        res = _fmt("waiting", "bold yellow")
+    elif status == AgentStatus.WAITING:  # idle at its prompt: asks nothing
+        res = _fmt("waiting", "yellow")
+    elif status == AgentStatus.WAITING_FOR_USER:
+        res = _fmt("input", "bold yellow")
     elif status == AgentStatus.WAITING_FOR_APPROVAL:
         res = _fmt("approving", "bold yellow")
     elif status == AgentStatus.COMPLETED:
