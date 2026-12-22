@@ -521,6 +521,8 @@ def _switch_inside_status(repo) -> None:
         f'  if git switch -q other 2>>"{repo.tmp}/errors" && git switch -q feat; then\n'
         f'    echo ok >>"{repo.tmp}/log"\n'
         f'  else echo blocked >>"{repo.tmp}/log"; fi\n'
+        # The switch refreshed the index: a new timestamp again.
+        '  touch f.txt\n'
         'fi\n'
         'exec cat\n')
     script.chmod(0o755)
@@ -546,6 +548,51 @@ async def test_the_engines_git_status_never_blocks_an_agents_switch(repo):
     assert _switches(repo) == {"ok"}
     assert await unpushed(str(repo.feat)) is not None
     assert _switches(repo) == {"ok"}
+
+
+def _index(repo) -> bytes:
+    return (repo.root / ".git" / "worktrees" / "repo-feat" / "index").read_bytes()
+
+
+def _touched(repo) -> bytes:
+    """f.txt with a new timestamp and the same content; the index then."""
+    index = _index(repo)
+    os.utime(repo.feat / "f.txt", (1, 1))
+    return index
+
+
+async def test_the_engines_diff_never_blocks_an_agents_switch(repo):
+    _switch_inside_status(repo)
+    (repo.feat / "f.txt").write_text("base")
+    _touched(repo)
+    # Plain git diff refreshes the index at its end, and locks it, even with
+    # git's optional locks off.
+    subprocess.run(["git", "diff"], cwd=repo.feat, check=True, capture_output=True,
+                   env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    assert "blocked" in _switches(repo)
+    for read in (lambda: WorktreeManager.get_diff(repo.feat),
+                 lambda: WorktreeManager.get_diff(repo.feat, base="main"),
+                 lambda: WorktreeManager.get_pr_diff(repo.feat, "main")):
+        _touched(repo)
+        read()
+        assert _switches(repo) == {"ok"}
+
+
+async def test_a_diff_leaves_the_index_alone_and_shows_no_untouched_file(repo):
+    (repo.feat / "b.bin").write_bytes(b"\0one")
+    repo.git(repo.feat, "add", "b.bin")
+    repo.commit(repo.feat, "one\n", "g.txt")
+    index = _touched(repo)
+    os.utime(repo.feat / "b.bin", (1, 1))
+    assert WorktreeManager.get_diff(repo.feat) == ""
+    assert WorktreeManager.get_pr_diff(repo.feat, "main").uncommitted == ""
+    (repo.feat / "g.txt").write_text("two\n")
+    for diff in (WorktreeManager.get_diff(repo.feat),
+                 WorktreeManager.get_pr_diff(repo.feat, "main").uncommitted):
+        assert diff.count("diff --git") == 1 and "+two" in diff
+    since = WorktreeManager.get_diff(repo.feat, base="main")
+    assert "f.txt" not in since and since.count("diff --git") == 2
+    assert _index(repo) == index
 
 
 async def test_an_env_of_the_callers_keeps_the_locks_off(monkeypatch):
