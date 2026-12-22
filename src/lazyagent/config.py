@@ -157,6 +157,10 @@ class InboxConfig:
     # /proc tells) "may hang" (at least HANG_SECONDS_MIN); the repo's, else
     # the global config.toml's. None: $LAZYAGENT_HANG_SECONDS, else 600.
     hang_seconds: int | None = None
+    # Tell a branch's agent when the user approves its PR's head in Home or
+    # with `lazyagent pr approve`, or takes that back
+    # (engine/approval_delivery.py).
+    approvals_to_agent: bool = True
 
 
 HANG_SECONDS_MIN = 60
@@ -508,6 +512,8 @@ def _inbox_config(data: object) -> InboxConfig:
     hang = data.get("hang_seconds")
     if _valid_hang_seconds(hang):
         config.hang_seconds = hang
+    if isinstance(data.get("approvals_to_agent"), bool):
+        config.approvals_to_agent = data["approvals_to_agent"]
     skip = data.get("auto_delegate_skip_checks")
     if isinstance(skip, list):
         config.auto_delegate_skip_checks = [

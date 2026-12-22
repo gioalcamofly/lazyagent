@@ -644,8 +644,8 @@ def build_pr_parser() -> argparse.ArgumentParser:
     approve = commands.add_parser(
         "approve", help="Record that you approved a PR at its current head",
         description="Record that you reviewed a PR outside GitHub and approve it as it "
-        "is now: pr.commits_after_owner_approval counts from its head. Nothing is "
-        "written to GitHub.")
+        "is now: pr.commits_after_owner_approval counts from its head. Its "
+        "branch's agent is told ([inbox] approvals_to_agent). Nothing is written to GitHub.")
     approve.add_argument("target", help="The branch, its row key, or #<PR number>")
     approve.add_argument("repo", nargs="?", default=None,
                          help="Path to git repository (default: auto-detect from cwd)")
@@ -707,7 +707,10 @@ def pr_main(argv: list[str] | None = None) -> int:
     elif args.revoke:
         print(f"{result['key']}: approval of {result['sha'][:7]} taken back", flush=True)
     else:
-        print(f"{result['key']}: approved #{result['pr']} at {result['sha'][:7]}", flush=True)
+        told = (result.get("delivery") or {}).get("text")
+        print(f"{result['key']}: approved #{result['pr']} at {result['sha'][:7]}"
+              f"{' already' if result.get('already') else ''}{f'; {told}' if told else ''}",
+              flush=True)
     return 0
 
 

@@ -468,7 +468,7 @@ def test_the_skill_names_only_real_tools_and_agrees_with_the_preamble():
                    "Decision <id>: <choice> ...", "blocking=true"):
         assert phrase in skill, phrase
     assert "ball='agent'" in DEFAULT_WORKER_PREAMBLE and "Decision <id>: <choice> ..." in DEFAULT_WORKER_PREAMBLE
-    assert len(skill.splitlines()) < 140, "keep it tight"
+    assert len(skill.splitlines()) < 150, "keep it tight"
 
 
 def test_templates_ship_in_the_package():

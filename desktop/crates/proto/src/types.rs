@@ -1921,9 +1921,23 @@ pub struct OwnerApproval {
     /// `you approved abc1234 (home): 1 commit since`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Where its delivery to the branch's agent stands (home and cli).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<ApprovalDelivery>,
     /// The rest as sent (branch, agent_id, after, merges, …).
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
+}
+
+/// An approval on its way to the branch's agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalDelivery {
+    /// `waiting` · `gone` · `sent` · `none` · `moved` · `closed` · `off`.
+    pub state: String,
+    pub agent_id: Option<String>,
+    pub at: Option<f64>,
+    /// `agent a1 gets it when its turn is over`.
+    pub text: String,
 }
 
 /// An agent's (or the orchestrator's) claim that a nondeterministic check's

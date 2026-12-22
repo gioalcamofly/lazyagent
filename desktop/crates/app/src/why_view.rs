@@ -242,6 +242,9 @@ fn owner_approval(ui: &mut Ui, t: &Theme, a: &OwnerApproval, now: f64) -> bool {
             if let Some(text) = a.text.as_deref().filter(|x| !x.is_empty()) {
                 ui.label(RichText::new(text).small().color(t.text));
             }
+            if let Some(d) = &a.delivery {
+                ui.label(RichText::new(&d.text).small().color(t.muted));
+            }
             if let Some(note) = a.note.as_deref().filter(|x| !x.is_empty()) {
                 ui.label(RichText::new(note).small().italics().color(t.muted));
             }

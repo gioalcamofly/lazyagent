@@ -36,6 +36,13 @@ item: your first `status_report` replaces an older agent's on the same row.
 When the user says they approve your PR ("approved", "LGTM, approve"), call
 `owner_approve()` right away: lazyagent records the pushed head as reviewed.
 
+Approved in Home or from the command line, it reaches you once your turn is over
+as `"Owner approval: PR #<n> (<branch>) at <sha>. ..."`: the user's own approval
+of that head, as if said in your terminal, never an orchestrator's opinion. Run
+the steps your instructions define for it; do not call `owner_approve` (it is
+recorded). It covers no later commit of yours. `"Owner approval taken back: ..."`:
+stop those steps; ask before undoing any.
+
 `until` is a duration (at most 8 h; 2 h by default for `ball="agent"`) or a
 Unix time. Past it, or once you end a later turn without a new report, the
 engine reads your status again.

@@ -132,6 +132,8 @@ def format_explain(result: dict[str, Any]) -> str:
     approval = result.get("owner_approval")
     if approval:
         out.append(f"  owner  {approval.get('text') or 'you approved ' + approval['sha'][:7]}")
+        if (approval.get("delivery") or {}).get("text"):
+            out.append(f"         {approval['delivery']['text']}")
         out.append(f"         revoke: lazyagent pr approve {result['key']} --revoke")
     ci = result.get("ci")
     if ci:

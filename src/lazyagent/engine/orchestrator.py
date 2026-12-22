@@ -48,8 +48,8 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.engine import hierarchy as hierarchy_mod
@@ -205,6 +205,9 @@ class _Letter:
     on_gone: Callable[[], None] | None = None
     # The work item it is about, for a line to the orchestrator.
     key: str | None = None
+    # A last look right before it is typed: its text then, or None: drop it
+    # (its sender posts it again if it still has to go).
+    before: Callable[[], Awaitable[str | None]] | None = None
 
 
 def _keys(letters: list[_Letter]) -> list[str]:
@@ -298,15 +301,24 @@ class Mailbox:
         self._letters = [x for x in self._letters if x.slot != slot]
         self._sending.add(slot)
         self._in_flight.extend(letters)
-        text = "\n".join(x.text for x in letters)
         engine = self._engine
 
         def landed() -> None:
             self._sending.discard(slot)
-            self._in_flight = [x for x in self._in_flight if all(x is not y for y in letters)]
+            self._in_flight = [x for x in self._in_flight if x.slot != slot]
 
         async def send() -> None:
+            nonlocal letters
             try:
+                if any(x.before is not None for x in letters):
+                    letters = await self._last_look(letters)
+                    if not letters:
+                        return
+                    if not force and self._idle(slot) is not True:
+                        # A turn started meanwhile, or it is gone.
+                        self._letters = letters + self._letters
+                        return
+                text = "\n".join(x.text for x in letters)
                 if force:
                     await engine.send_agent_input(slot[0], slot[1], text)
                     engine.notices.delivered(slot)
@@ -328,6 +340,16 @@ class Mailbox:
         except RuntimeError:  # no loop (a sync test): on the next pass
             landed()
             self._letters = letters + self._letters
+
+    async def _last_look(self, letters: list[_Letter]) -> list[_Letter]:
+        out = []
+        for letter in letters:
+            text: str | None = letter.text
+            if letter.before is not None:
+                text = await letter.before()
+            if text is not None:
+                out.append(replace(letter, text=text))
+        return out
 
 
 class FirstResponder:

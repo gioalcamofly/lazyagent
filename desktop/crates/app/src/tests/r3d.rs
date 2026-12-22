@@ -164,6 +164,56 @@ fn a_refused_approval_says_why() {
 }
 
 #[test]
+fn approve_says_where_its_delivery_stands_and_so_does_why() {
+    let (app, tx) = engine_home(&caps());
+    let mut h = harness(app);
+    let _calls = fake_engine(&h, |m, p| {
+        let mut a = approval("head");
+        a["delivery"] = json!({"state": "waiting", "agent_id": "a1", "at": null,
+                               "text": "agent a1 gets it when its turn is over"});
+        match m {
+            "status_timeline" => Some(json!({"key": p["key"], "since": null, "seen_at": null, "entries": []})),
+            "owner_approve" => Some(a),
+            "rules_explain" => Some(json!({
+                "key": p["key"],
+                "rule": {"id": "queue", "origin": "builtin", "file": null, "line": null, "locked": true, "says": "",
+                         "when": "item.open", "and_when": null, "verb": null, "action": null, "item": false},
+                "then": {"ball": "you", "level": "round", "state": "x"},
+                "facts": [], "above": [], "items": [], "answer": "x", "owner_approval": a})),
+            _ => None,
+        }
+    });
+    review_line(&tx, "fix", "owner_review_again", "Review", approvable(false));
+    settle(&mut h);
+    select(&mut h, "fix");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::A);
+    h.run_steps(3);
+    let undo = h.state().state.undo.clone().expect("an Undo");
+    assert_eq!(undo.text, "Approved fix at 3f2a9c1 · agent a1 gets it when its turn is over");
+    h.key_press(egui::Key::W);
+    h.run_steps(3);
+    h.get_by_label("agent a1 gets it when its turn is over");
+}
+
+#[test]
+fn a_second_press_before_the_answer_sends_nothing() {
+    let (app, tx) = engine_home(&caps());
+    let mut h = harness(app);
+    let calls = engine(&h);
+    review_line(&tx, "fix", "owner_review_again", "Review", approvable(false));
+    settle(&mut h);
+    let line = h.state().state.home.lines.get("repo:fix").cloned().unwrap();
+    // Both before the UI thread runs the first one's reply.
+    h.state_mut().state.approve_head(&line);
+    h.state_mut().state.approve_head(&line);
+    h.run_steps(3);
+    assert_eq!(calls_of(&calls, "owner_approve").len(), 1);
+    // Answered: a later press goes again (the engine records a head once).
+    h.state_mut().state.approve_head(&line);
+    assert_eq!(calls_of(&calls, "owner_approve").len(), 2);
+}
+
+#[test]
 fn status_list_asks_for_approvable_with_the_feature() {
     let (app, _tx) = engine_home(&caps());
     let mut h = harness(app);
