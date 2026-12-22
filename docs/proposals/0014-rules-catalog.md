@@ -394,7 +394,7 @@ While an attestation is pending for a check, that check counts as related for `c
 "No QA"         = "not_required"
 "In QA"         = "pending"
 "QA failed"     = "failed"
-# optional: a field instead of the status
+# optional: a field too; qa_precedence (default ["status", "field"]) says which wins
 # qa_field = "customfield_10042"
 # qa_field_values = { "Tested" = "tested", "Not required" = "not_required" }
 

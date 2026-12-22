@@ -176,7 +176,7 @@ async def test_jira_maps_the_status_name_else_its_category():
 
 
 @pytest.mark.asyncio
-async def test_jira_reads_qa_field_instead_of_the_status():
+async def test_jira_reads_qa_field_and_the_status():
     fake = FakeJira("issue_qa_field", "issue_qa_passed")
     jira = Jira(
         jira_config(JIRA_QA, qa_field="customfield_10042",
@@ -184,8 +184,8 @@ async def test_jira_reads_qa_field_instead_of_the_status():
         "/tmp/repo", http=fake,
     )
     assert [t.qa for t in await jira.fetch(["SHOP-12"])] == ["not_required"]
-    # The field is empty: unknown, even though the status "QA passed" is mapped.
-    assert [t.qa for t in await jira.fetch(["SHOP-12"])] == [None]
+    # The field is empty: the status "QA passed" is mapped, and counts.
+    assert [t.qa for t in await jira.fetch(["SHOP-12"])] == ["tested"]
     assert fake.requests[0][1]["fields"] == FIELDS + ",customfield_10042"
 
 
@@ -206,6 +206,65 @@ def test_jira_qa_field_shapes(value, qa):
         "/tmp/repo", http=FakeJira(),
     )
     assert jira.qa_of({"customfield_10042": value}) == qa
+
+
+_FIELD_FIRST_UNLESS_FINAL = ("status:tested", "status:failed", "field", "status")
+
+
+@pytest.mark.parametrize("precedence, status, field, qa", [
+    # The default: the status mapping, the field where it says nothing.
+    (None, "QA passed", "No", "tested"),
+    (None, "QA failed", "No", "failed"),
+    (None, "In QA", "No", "pending"),
+    (None, "No QA", "Yes", "not_required"),
+    (None, "In Review", "No", "not_required"),
+    (None, "In Review", "Yes", "pending"),
+    (None, "QA passed", None, "tested"),
+    (None, "In Review", None, None),
+    # The field first.
+    (("field", "status"), "QA passed", "No", "not_required"),
+    (("field", "status"), "QA passed", None, "tested"),
+    # Only the field: what a qa_field meant before qa_precedence.
+    (("field",), "QA passed", "No", "not_required"),
+    (("field",), "QA passed", None, None),
+    (("status",), "In Review", "No", None),
+    # Narrowed to a value: the field wins over a pending status only.
+    (_FIELD_FIRST_UNLESS_FINAL, "QA passed", "No", "tested"),
+    (_FIELD_FIRST_UNLESS_FINAL, "QA failed", "No", "failed"),
+    (_FIELD_FIRST_UNLESS_FINAL, "In QA", "No", "not_required"),
+    (_FIELD_FIRST_UNLESS_FINAL, "In QA", None, "pending"),
+])
+def test_jira_combines_the_status_and_the_field_by_precedence(precedence, status, field, qa):
+    keys = {} if precedence is None else {"qa_precedence": precedence}
+    jira = Jira(
+        jira_config(JIRA_QA, qa_field="customfield_10042",
+                    qa_field_values={"No": "not_required", "Yes": "pending"}, **keys),
+        "/tmp/repo", http=FakeJira(),
+    )
+    value = None if field is None else {"value": field}
+    assert jira.qa_of({"status": {"name": status}, "customfield_10042": value}) == qa
+
+
+def test_qa_precedence_loads_a_repo_may_set_it_and_a_bad_one_is_ignored(tmp_path, caplog):
+    config_dir().mkdir(parents=True)
+    path = config_dir() / "trackers.toml"
+    head = f'[jira]\nenabled = true\nbase_url = "{BASE_URL}"\n[jira.qa]\n'
+    path.write_text(head + '"QA passed" = "tested"\n')
+    [jira] = load_trackers()
+    assert jira.qa_precedence == ("status", "field")
+    path.write_text(head + 'qa_precedence = ["status:tested", "field"]\n')
+    [jira] = load_trackers()
+    assert jira.qa_precedence == ("status:tested", "field") and jira.qa == {}
+    repo = tmp_path / "repo"
+    (repo / ".lazyagent").mkdir(parents=True)
+    (repo / ".lazyagent" / "trackers.toml").write_text('[jira.qa]\nqa_precedence = ["field"]\n')
+    assert load_trackers(repo)[0].qa_precedence == ("field",)
+    for bad in ('["labels"]', '["status:maybe"]', '[]', '"field"', '[1]'):
+        caplog.clear()
+        path.write_text(head + f"qa_precedence = {bad}\n")
+        [jira] = load_trackers()
+        assert jira.qa_precedence == ("status", "field")
+        assert "qa_precedence must be a list of status, field" in caplog.text
 
 
 @pytest.mark.asyncio

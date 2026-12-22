@@ -634,9 +634,11 @@ unknown, and an unknown never matches). Without one, nothing changes.
 "No QA"         = "not_required"
 "In QA"         = "pending"
 "QA failed"     = "failed"
-# or read a field instead of the status:
+# a field read as well as the status:
 # qa_field = "customfield_10042"
 # qa_field_values = { "Tested" = "tested", "Not required" = "not_required" }
+# which one wins when both say something (this is the default):
+# qa_precedence = ["status", "field"]
 
 [github_issues.qa]               # issue labels → QA
 "qa-failed" = "failed"
@@ -644,6 +646,17 @@ unknown, and an unknown never matches). Without one, nothing changes.
 "no-qa"     = "not_required"
 "qa"        = "pending"
 ```
+
+**Two sources, one value.** With a `qa_field`, both the status mapping and
+the field are read, and `qa_precedence` says which wins: the first entry
+that has a value. By default that is the status, then the field: a "QA
+required = No" field gives `not_required` until the issue reaches a status
+you mapped to `tested` or `failed`. An entry can be narrowed to one value:
+with `["status:tested", "status:failed", "field", "status"]` the field also
+wins over a status mapped to `pending`. A source left out is not read:
+`["field"]` reads only the field. (Before `qa_precedence`, a `qa_field`
+silenced the status mapping; a config with both that relied on it says
+`qa_precedence = ["field"]`.)
 
 `qa_field` takes the field's text, a select's option, or a multi-select's
 options. When an issue has several mapped labels (or options), the most

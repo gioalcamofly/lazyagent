@@ -227,6 +227,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names a mode other than "cli"
 
 ### Changed
+- `tracker.qa` can come from two sources at once: with a `qa_field` in
+  `[jira.qa]`, the status mapping is read too, and `qa_precedence` says which
+  wins (default `["status", "field"]`: the status, then the field where the
+  status maps to nothing). An entry may be narrowed to one value
+  (`"status:tested"`). **Different from before** only for a config with both a
+  `qa_field` and status names in `[jira.qa]`: the names used to be ignored. Set
+  `qa_precedence = ["field"]` to keep reading only the field
 - Auto-delegation leaves alone what is not an agent's to touch: a parked or
   feeder-waiting row, and an item an orchestrator holds or you passed to it.
   The row and Why? say `auto-delegation skipped: <reason>`. An approved PR is
