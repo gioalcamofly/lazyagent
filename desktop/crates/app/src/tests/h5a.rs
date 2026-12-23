@@ -686,8 +686,8 @@ const LONG_WHY: &str = "the customer sees the new price before confirming; the l
      line on every plan, although the difference is small on most of them and support may get questions about it";
 
 /// Home with a brief whose options are far longer than the pane, open.
-fn long_brief_home(width: f32, gpu: bool, comfortable: bool) -> Harness<'static, App> {
-    let (mut h, tx, _) = home(width, gpu);
+fn long_brief_home(width: f32, comfortable: bool) -> Harness<'static, App> {
+    let (mut h, tx, _) = home(width);
     let mut d = brief("d1", "retry-backoff", true);
     d["brief"]["question"] = json!(LONG_QUESTION);
     d["brief"]["options"] = json!([
@@ -710,7 +710,7 @@ fn long_brief_home(width: f32, gpu: bool, comfortable: bool) -> Harness<'static,
 fn a_long_brief_never_pushes_the_pane_over_the_list() {
     for comfortable in [false, true] {
         for width in [PANE_MIN_WIDTH + 400.0, PANE_MIN_WIDTH + 500.0, PANE_MIN_WIDTH + 1000.0] {
-            let h = long_brief_home(width, false, comfortable);
+            let h = long_brief_home(width, comfortable);
             let what = format!("{width} wide, comfortable: {comfortable}");
             assert!(h.state().state.home.pane_on, "{what}");
             let pane = h.get_by_label("NEXT STEP").rect().min.x;
@@ -733,7 +733,7 @@ fn a_long_brief_never_pushes_the_pane_over_the_list() {
 #[test]
 fn a_long_brief_wraps_in_its_card_on_a_narrow_home() {
     for (width, focus) in [(700.0, false), (780.0, false), (780.0, true), (1000.0, false), (1000.0, true)] {
-        let mut h = long_brief_home(width, false, false);
+        let mut h = long_brief_home(width, false);
         if focus {
             h.key_press(egui::Key::F);
             h.run_steps(4);
@@ -746,7 +746,7 @@ fn a_long_brief_wraps_in_its_card_on_a_narrow_home() {
 
 #[test]
 fn a_panel_keeps_its_width_whatever_overflows_in_it() {
-    let mut h = Harness::builder().with_size([800.0, 200.0]).build_ui(|ui| {
+    let mut h = headless().with_size([800.0, 200.0]).build_ui(|ui| {
         egui::Panel::right("side").resizable(true).default_size(300.0).size_range(200.0..=600.0).show(ui, |ui| {
             crate::home_view::fixed_column(ui, |ui| {
                 ui.label("pane");
