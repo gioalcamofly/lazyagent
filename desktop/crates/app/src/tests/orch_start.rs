@@ -29,7 +29,7 @@ fn engine(h: &Harness<'static, App>) -> Calls {
 
 #[test]
 fn a_project_not_running_starts_from_its_page_with_resume_last() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     let calls = engine(&h);
     select(&mut h, "orch:bugs");
     h.get_by_label("Its session is not running");
@@ -60,7 +60,7 @@ fn a_project_not_running_starts_from_its_page_with_resume_last() {
 
 #[test]
 fn the_card_offers_start_only_while_its_session_is_not_running() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     let calls = engine(&h);
     // billing runs: Talk, no Start.
     select(&mut h, "orch:billing");
@@ -83,13 +83,13 @@ fn a_subagent_part_or_a_retired_project_offers_no_start() {
     let mut list = tree();
     list["root"]["children"][0]["children"][0]["mode"] = json!("subagent");
     list["root"]["children"][1]["state"] = json!("retired");
-    let (h, _) = cards(true, Some(list), false);
+    let (h, _) = cards(true, Some(list));
     let s = &h.state().state;
     assert!(!s.orch_startable("billing.api"), "a subagent part has no session");
     assert!(!s.orch_startable("bugs"), "retired");
     assert!(!s.orch_startable("billing"), "running");
     assert!(!s.orch_startable("main"), "main starts as before");
-    let (h, _) = cards(true, Some(tree()), false);
+    let (h, _) = cards(true, Some(tree()));
     assert!(h.state().state.orch_startable("billing.api"), "a part's own session, not running");
     assert!(h.state().state.orch_startable("bugs"));
 }
@@ -114,7 +114,7 @@ fn check(name: &str, img: &image::RgbaImage, stale: &mut Vec<String>) {
 #[test]
 fn orch_start_screenshots_dark_and_light() {
     let mut stale = vec![];
-    let (mut h, _) = cards(true, Some(tree()), true);
+    let (mut h, _) = cards(true, Some(tree()));
     let _calls = engine(&h);
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {

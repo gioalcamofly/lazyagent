@@ -142,10 +142,9 @@ fn tree() -> serde_json::Value {
            "root": node("main", "main", None, "Main", "pseudo", projects)})
 }
 
-fn home(width: f32, height: f32, gpu: bool) -> (Harness<'static, App>, mpsc::Sender<Msg>) {
+fn home(width: f32, height: f32) -> (Harness<'static, App>, mpsc::Sender<Msg>) {
     let (app, tx) = engine_home(&caps());
-    let builder = Harness::builder().with_size([width, height]);
-    let builder = if gpu { builder.wgpu() } else { builder };
+    let builder = headless().with_size([width, height]);
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     let d = brief("d1", "retry-backoff", true);
     fake_engine(&h, move |m, p| match m {
@@ -170,7 +169,7 @@ fn names(h: &Harness<'static, App>, zone: Zone) -> Vec<String> {
 #[test]
 fn every_project_has_its_own_colour_in_the_band_and_the_strip() {
     use crate::theme::{PROJECT_PALETTE_DARK, PROJECT_PALETTE_LIGHT};
-    let (mut h, _tx) = home(1100.0, 1000.0, false);
+    let (mut h, _tx) = home(1100.0, 1000.0);
     let t = h.state().state.theme;
     let colours: Vec<_> = ["billing", "bugs", "onboarding"].iter().map(|id| t.project_color(id)).collect();
     assert_eq!(colours, PROJECT_PALETTE_DARK[..3]);
@@ -188,7 +187,7 @@ fn every_project_has_its_own_colour_in_the_band_and_the_strip() {
 
 #[test]
 fn cards_name_their_owner_path_and_who_escalated() {
-    let (h, _tx) = home(1100.0, 1000.0, false);
+    let (h, _tx) = home(1100.0, 1000.0);
     // The owner path after the title: a part's in full.
     h.get_by_label("billing › api");
     assert!(h.query_all_by_label("bugs").count() >= 1, "Now's approval names bugs");
@@ -201,7 +200,7 @@ fn cards_name_their_owner_path_and_who_escalated() {
 
 #[test]
 fn in_flight_groups_by_the_owners_project() {
-    let (h, _tx) = home(1100.0, 1000.0, false);
+    let (h, _tx) = home(1100.0, 1000.0);
     // Main's first, then each project in the order of its first line.
     assert_eq!(names(&h, Zone::Flight), ["docs-index", "rename-amount", "export-csv", "onboarding-form"]);
     // A header per project, coloured as its sidebar card.
@@ -215,7 +214,7 @@ fn in_flight_groups_by_the_owners_project() {
 
 #[test]
 fn a_chip_narrows_every_zone_to_one_project() {
-    let (mut h, _tx) = home(1100.0, 1000.0, false);
+    let (mut h, _tx) = home(1100.0, 1000.0);
     assert_eq!(h.state().state.home.owner_groups(), ["bugs", "billing", "onboarding"]);
     h.get_by_label("● billing").click();
     h.run_steps(3);
@@ -245,7 +244,7 @@ fn a_chip_narrows_every_zone_to_one_project() {
 
 #[test]
 fn the_strip_is_folded_and_unfolds_one_line_per_running_orchestrator() {
-    let (mut h, _tx) = home(1100.0, 1000.0, false);
+    let (mut h, _tx) = home(1100.0, 1000.0);
     assert!(!h.state().state.saved.home_orchs_open, "folded by default");
     h.get_by_label("▸ Orchestrators · 4 running · 1 not running · 1 held · 6 answered today");
     assert!(h.query_by_label_contains("verifying the refunds fix").is_none());
@@ -268,7 +267,7 @@ fn the_strip_is_folded_and_unfolds_one_line_per_running_orchestrator() {
 
 #[test]
 fn the_pane_names_the_owner_and_who_escalated() {
-    let (mut h, _tx) = home(crate::home_view::PANE_MIN_WIDTH + 400.0, 1000.0, false);
+    let (mut h, _tx) = home(crate::home_view::PANE_MIN_WIDTH + 400.0, 1000.0);
     h.get_by_label("refund-api").click();
     h.run_steps(4);
     h.get_by_label("Owner");
@@ -282,7 +281,7 @@ fn the_pane_names_the_owner_and_who_escalated() {
 #[test]
 fn off_home_has_no_chips_no_strip_and_groups_by_feeder_project() {
     let (app, tx) = engine_home(&caps());
-    let mut h = Harness::builder().with_size([1100.0, 900.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1100.0, 900.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     fake_engine(&h, |_, _| None);
     let mut a = status_row("a", "in_flight", None, "agent", "working", 60.0);
     a["project"] = json!({"id": "p-atlas", "title": "atlas"});
@@ -330,7 +329,7 @@ fn list_rect(h: &Harness<'static, App>, bottom: f32) -> egui::Rect {
 #[test]
 fn h5_screenshots_grouped_filtered_and_the_strip_dark_and_light() {
     let mut stale = vec![];
-    let (mut h, _tx) = home(1100.0, 1100.0, true);
+    let (mut h, _tx) = home(1100.0, 1100.0);
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {
         if theme == "light" {
