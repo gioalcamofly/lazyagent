@@ -676,3 +676,87 @@ fn h5a_pane_screenshots_dark_and_light() {
         stale.join("\n")
     );
 }
+
+// --- A long brief never pushes the pane over the list ----------------------------
+
+const LONG_QUESTION: &str = "When a customer moves down a plan, should the confirmation say that every call \
+     over the included ones will cost more than it does today, on every plan or only on the cheapest one?";
+const LONG_OPTION: &str = "Yes, on every move down";
+const LONG_WHY: &str = "the customer sees the new price before confirming; the list of what changes gets one more \
+     line on every plan, although the difference is small on most of them and support may get questions about it";
+
+/// Home with a brief whose options are far longer than the pane, open.
+fn long_brief_home(width: f32, comfortable: bool) -> Harness<'static, App> {
+    let (mut h, tx, _) = home(width);
+    let mut d = brief("d1", "retry-backoff", true);
+    d["brief"]["question"] = json!(LONG_QUESTION);
+    d["brief"]["options"] = json!([
+        {"key": "A", "label": LONG_OPTION, "consequence": LONG_WHY},
+        {"key": "B", "label": "Only on the cheapest plan", "consequence": LONG_WHY},
+        {"key": "C", "label": "No, only features and included calls", "consequence": LONG_WHY}]);
+    d["brief"]["tried"] = json!(LONG_WHY);
+    let reply = d.clone();
+    fake_engine(&h, move |m, _| (m == "decision_get").then(|| json!({"decision": reply.clone()})));
+    tx.send(event("decision.created", json!({"decision": d}))).unwrap();
+    h.state_mut().state.saved.home_comfortable = comfortable;
+    h.run_steps(3);
+    open_in_pane(&mut h, "repo:retry-backoff");
+    // The overflow fed back into the pane's stored width frame by frame.
+    h.run_steps(6);
+    h
+}
+
+#[test]
+fn a_long_brief_never_pushes_the_pane_over_the_list() {
+    for comfortable in [false, true] {
+        for width in [PANE_MIN_WIDTH + 400.0, PANE_MIN_WIDTH + 500.0, PANE_MIN_WIDTH + 1000.0] {
+            let h = long_brief_home(width, comfortable);
+            let what = format!("{width} wide, comfortable: {comfortable}");
+            assert!(h.state().state.home.pane_on, "{what}");
+            let pane = h.get_by_label("NEXT STEP").rect().min.x;
+            // The list's right edge: its toolbar, a card's age, a zone's button.
+            let density = if comfortable { "Compact cards" } else { "Comfortable cards" };
+            for label in [density, "Focus  (f)", "25m", "fold (i)"] {
+                let right = h.get_by_label(label).rect().max.x;
+                assert!(right < pane, "{label} ends at {right}, over the pane at {pane} ({what})");
+            }
+            let presence = h.get_by_label_contains("Presence: ").rect().max.x;
+            assert!(presence < pane, "Presence ends at {presence}, over the pane at {pane} ({what})");
+            // The brief does not widen the pane, and its options wrap in it.
+            assert!(width - pane <= crate::home_view::PANE_WIDTH, "the pane grew: {pane} of {what}");
+            let option = h.get_by_label_contains(LONG_OPTION).rect();
+            assert!(option.min.x >= pane && option.max.x <= width, "{option:?} is cut ({what})");
+        }
+    }
+}
+
+#[test]
+fn a_long_brief_wraps_in_its_card_on_a_narrow_home() {
+    for (width, focus) in [(700.0, false), (780.0, false), (780.0, true), (1000.0, false), (1000.0, true)] {
+        let mut h = long_brief_home(width, false);
+        if focus {
+            h.key_press(egui::Key::F);
+            h.run_steps(4);
+        }
+        assert!(!h.state().state.home.pane_on, "{width}: no room for a pane");
+        let option = h.get_by_label_contains(LONG_OPTION).rect();
+        assert!(option.max.x <= width, "{option:?} is cut at {width}, focus: {focus}");
+    }
+}
+
+#[test]
+fn a_panel_keeps_its_width_whatever_overflows_in_it() {
+    let mut h = headless().with_size([800.0, 200.0]).build_ui(|ui| {
+        egui::Panel::right("side").resizable(true).default_size(300.0).size_range(200.0..=600.0).show(ui, |ui| {
+            crate::home_view::fixed_column(ui, |ui| {
+                ui.label("pane");
+                ui.allocate_space(egui::vec2(2000.0, 10.0));
+            });
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| ui.label("list"));
+    });
+    h.run_steps(5);
+    let (pane, list) = (h.get_by_label("pane").rect(), h.get_by_label("list").rect());
+    assert!(pane.min.x >= 500.0, "the panel grew: {pane:?}");
+    assert!(list.max.x <= pane.min.x, "{list:?} over {pane:?}");
+}

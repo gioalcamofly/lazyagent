@@ -171,3 +171,101 @@ async def test_restorable_agents_are_scoped_too(setup, monkeypatch):
     _as(engine, None, monkeypatch)
     dismissed = (await mcp_server.dismiss_restorable())["dismissed"]
     assert {ids[paths["docs"]], ids[paths["fix"]], ids[DOCS_KEY]} <= set(dismissed)
+
+
+# --- a token whose agent is gone ---
+
+
+async def test_a_gone_agents_token_is_refused(setup, monkeypatch):
+    _, paths, restart = setup
+    engine = await restart()
+    ids = {e.worktree_path: e.id for e in engine.list_restorable()}
+    await engine.restore_agents([ids[BILLING_KEY], ids[paths["feat"]]])
+    _as(engine, BILLING_KEY, monkeypatch)
+    [agent_id] = engine.agent_ids(BILLING_KEY)
+    engine.stop_agent(BILLING_KEY, agent_id)
+    left = {e.id for e in engine.list_restorable()}
+    calls = [
+        *_tools(paths["feat"]),
+        mcp_server.restore_agents,
+        mcp_server.dismiss_restorable,
+        lambda: mcp_server.restore_agents(ids=[ids[paths["docs"]]]),
+        lambda: mcp_server.dismiss_restorable(ids=[ids[paths["docs"]]]),
+    ]
+    for call in calls:
+        with pytest.raises(RuntimeError, match="Unknown caller token: its agent is gone"):
+            await call()
+    assert len(engine.agent_ids(paths["feat"])) == 1
+    assert {e.id for e in engine.list_restorable()} == left
+
+
+async def test_a_gone_agents_token_still_passes_with_the_hierarchy_off(setup, monkeypatch):
+    engine, paths, _ = setup
+    engine.config.hierarchy.enabled = False
+    monkeypatch.setenv("LAZYAGENT_SOCKET", engine.socket_path)
+    monkeypatch.setenv(AGENT_TOKEN_ENV, "gone")
+    await _all_three(paths["feat"])
+    last = [e for e in engine.overlay.timeline["repo:feat"] if e["kind"] == "agent"][-1]
+    assert last["actor"] == "engine"
+
+
+# --- session notes ---
+
+
+async def _write_notes(path: str) -> list[str]:
+    """Both writing tools on ``path``'s agent; who each write was by."""
+    added = await mcp_server.notes_append("Decisions", "use sqlite", worktree_path=path)
+    replaced = await mcp_server.notes_replace_section(
+        "Pending", "- [ ] tests", if_rev=added["rev"], worktree_path=path)
+    text = (await mcp_server.notes_read(worktree_path=path))["text"]
+    assert "- use sqlite" in text and "- [ ] tests" in text
+    return [added["by"], replaced["by"]]
+
+
+async def test_a_project_writes_the_notes_of_its_workers_and_parts(setup, monkeypatch):
+    engine, paths, _ = setup
+    engine.hierarchy.own("repo:docs", "billing.api", "user")
+    _as(engine, BILLING_KEY, monkeypatch)
+    for path in (paths["feat"], paths["docs"], API_KEY):
+        assert await _write_notes(path) == ["orchestrator"] * 2
+    assert await _write_notes(BILLING_KEY) == ["agent"] * 2
+    # A part: its own items.
+    _as(engine, API_KEY, monkeypatch)
+    added = await mcp_server.notes_append("Doubts", "which db?", worktree_path=paths["docs"])
+    assert added["by"] == "orchestrator"
+
+
+async def test_a_project_is_refused_on_anothers_notes(setup, monkeypatch):
+    engine, paths, _ = setup
+    refused = {
+        paths["docs"]: r"owned by orch:docs\)",
+        paths["fix"]: r"owned by orch:main\)",
+        DOCS_KEY: "is orch:docs's session",
+        ORCHESTRATOR_KEY: "is orch:main's session",
+    }
+    _as(engine, BILLING_KEY, monkeypatch)
+    for path, match in refused.items():
+        with pytest.raises(RuntimeError, match=match):
+            await mcp_server.notes_append("Decisions", "x", worktree_path=path)
+        with pytest.raises(RuntimeError, match=match):
+            await mcp_server.notes_replace_section("Decisions", "x", 0, worktree_path=path)
+        assert (await mcp_server.notes_read(worktree_path=path))["empty"]
+    # A part does not reach up to its project.
+    _as(engine, API_KEY, monkeypatch)
+    with pytest.raises(RuntimeError, match="is orch:billing's session"):
+        await mcp_server.notes_append("Decisions", "x", worktree_path=BILLING_KEY)
+
+
+@pytest.mark.parametrize("caller", [ORCHESTRATOR_KEY, None], ids=["main", "user"])
+async def test_main_and_the_user_write_any_notes(setup, monkeypatch, caller):
+    engine, paths, _ = setup
+    _as(engine, caller, monkeypatch)
+    for path in (*paths.values(), DOCS_KEY):
+        assert await _write_notes(path) == ["orchestrator" if caller else "user"] * 2
+
+
+async def test_a_worker_still_writes_only_its_own_notes(setup, monkeypatch):
+    engine, paths, _ = setup
+    _as(engine, paths["feat"], monkeypatch)
+    with pytest.raises(RuntimeError, match="may only write its own notes"):
+        await mcp_server.notes_append("Decisions", "x", worktree_path=paths["docs"])

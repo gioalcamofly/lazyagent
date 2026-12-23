@@ -1913,13 +1913,15 @@ impl App {
                         bottom: 0,
                     }))
                     .show(ui, |ui| {
-                        egui::ScrollArea::vertical().id_salt("home-detail").auto_shrink([false, false]).show(
-                            ui,
-                            |ui| {
-                                let notes = pane_notes.as_ref().map(|(n, open)| (n, *open));
-                                pane::pane_ui(ui, &ctx, pane_line.as_ref(), notes, &mut forms_out, &mut acts);
-                            },
-                        );
+                        fixed_column(ui, |ui| {
+                            egui::ScrollArea::vertical().id_salt("home-detail").auto_shrink([false, false]).show(
+                                ui,
+                                |ui| {
+                                    let notes = pane_notes.as_ref().map(|(n, open)| (n, *open));
+                                    pane::pane_ui(ui, &ctx, pane_line.as_ref(), notes, &mut forms_out, &mut acts);
+                                },
+                            );
+                        });
                     });
             }
             egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
@@ -2560,6 +2562,18 @@ fn line_ui(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, next: bool, forms: &
     }
 }
 
+/// A column that keeps its width whatever its contents ask for: they are
+/// clipped to it, and never reported to the panel around it. A right panel
+/// whose contents overflow is otherwise measured from their far edge: it
+/// grows to its maximum and leaves the list the room it is drawn on.
+pub(crate) fn fixed_column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let rect = ui.available_rect_before_wrap();
+    let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    column.shrink_clip_rect(rect);
+    add(&mut column);
+    ui.advance_cursor_after_rect(rect);
+}
+
 /// An expanded item's details: a click on their empty space stays there
 /// (it does not fold the item), their widgets work as usual.
 fn item_details(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
@@ -2711,7 +2725,9 @@ fn brief_ui(ui: &mut Ui, t: &Theme, d: &Decision, view: bool, picked: Option<&st
             let on = chosen.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&o.key));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{}", i + 1)).small().monospace().color(t.muted));
-                if ui.selectable_label(on, RichText::new(text).color(color)).clicked() {
+                // Wrapped: on its own, a label beside another never is.
+                let option = egui::Button::selectable(on, RichText::new(text).color(color)).wrap();
+                if ui.add(option).clicked() {
                     acts.push(Act::BriefChoose(d.id.clone(), o.key.clone()));
                 }
             });
@@ -2736,7 +2752,7 @@ fn brief_ui(ui: &mut Ui, t: &Theme, d: &Decision, view: bool, picked: Option<&st
         ui.label(RichText::new(format!("Evidence: {}", ev.join(" · "))).small().color(t.muted));
     }
     if answerable {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let what = match chosen.as_deref() {
                 Some(c) if !words => format!("Answer {c}  (Ctrl+Enter)"),
                 _ => "Answer  (Ctrl+Enter)".into(),
@@ -3100,7 +3116,7 @@ fn items_block(ui: &mut Ui, c: &LineCtx, l: &Line, forms: &mut Forms, acts: &mut
                 && detail::Problem::of(&item.kind).is_none()
                 && l.delegates().is_some_and(|d| d.len() > 1 && d.contains(&item.id))
                 && l.row.as_ref().is_some_and(|r| !r.agents.is_empty());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(text).small().color(if i == 0 { t.text } else { t.muted }));
                 if alone
                     && ui

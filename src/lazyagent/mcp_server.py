@@ -1118,7 +1118,8 @@ async def notes_append(
     max_bytes (8 KiB by default) a write is refused: condense first.
 
     Without worktree_path / agent_id: your own notes. An orchestrator may
-    write a worker's; an agent may not write another agent's.
+    write a worker's (a project's or a part's: only on its own items, and its
+    parts' sessions); an agent may not write another agent's.
 
     Args:
         section: The heading as in notes_read (case does not matter), e.g.
