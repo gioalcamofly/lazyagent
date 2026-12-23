@@ -306,6 +306,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its to drive. You and the main orchestrator can still act on any agent, and
   the timeline now says which agent or orchestrator stopped or dismissed one,
   not "user"
+- With `[hierarchy] enabled`, a call with the token of an agent that is gone no
+  longer gets past the scope check: `read_agent_output`, `send_agent_input`,
+  `stop_agent`, `restore_agents` and `dismiss_restorable` refuse it, as
+  `create_worktree` and `spawn_agent` do. With the hierarchy off, nothing changes
+- A project's or a part's orchestrator can write its workers' session notes
+  (`notes_append`, `notes_replace_section`), and its parts': only main could. On
+  another project's agent it is refused, and the error names the owner
 - One approval in Home could show twice on the timeline at the same second
   ("you approved b1c2d3e"): a second press while the PR was still being read was
   recorded too, and Undo then brought back the first. A head already approved is
