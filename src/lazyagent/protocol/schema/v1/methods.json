@@ -606,7 +606,7 @@
     "permission_mode": {"enum": ["cli", "bypass", "acceptEdits", "plan", "dontAsk", "auto", "default"], "description": "cli: the agent CLI's own default (no flag); bypass: its dangerous flag; the rest are Claude's --permission-mode values (Codex and Gemini start in their default)."},
     "notes_mode": {"type": "string", "x-known-values": ["manual", "propose", "free"], "description": "manual: the agent writes only when the user asks (advisory); propose: its writes are proposals (behaves as manual until propose lands); free: it writes directly."},
     "notes_by": {"type": ["string", "null"], "x-known-values": ["user", "agent", "orchestrator", null], "description": "Who wrote last; null for the untouched template."},
-    "notes_caller": {"type": ["string", "null"], "description": "The calling agent's token (LAZYAGENT_AGENT_TOKEN in its MCP server's env). Without worktree_path the target is the caller's own notes. Another agent's token may read but not write; the orchestrator's token writes as the orchestrator, no token as the user."},
+    "notes_caller": {"type": ["string", "null"], "description": "The calling agent's token (LAZYAGENT_AGENT_TOKEN in its MCP server's env). Without worktree_path the target is the caller's own notes. Another agent's token may read but not write; the orchestrator's token writes as the orchestrator (a project's or a part's: only within its scope), no token as the user."},
     "notes_written": {
       "type": "object",
       "required": ["worktree_path", "agent_id", "notes_id", "rev", "size", "max_bytes", "by", "updated_at"],
