@@ -383,13 +383,71 @@ async def test_a_head_that_moved_or_a_pr_that_ended_restores_nobody(change, stat
     assert asked == [] and rig.sent == [] and rig.delivery()["state"] == state
 
 
-async def test_an_agent_that_ended_after_the_approval_is_not_woken():
+async def _restarted(tmp_path, config: Config | None = None) -> Rig:
+    """a1 was busy at the approval and ended with its engine before it was
+    told; the next engine, where it can be restored."""
+    rig = Rig()
+    rig.start("a1", "running")
+    rig.engine.overlay._path = tmp_path / "status.json"
+    await rig.approve()
+    rig.stop("a1")
+    rig.restorable()
+    await rig.step()  # a last pass: gone, and not restorable yet
+    rig.engine.overlay.save()
+    again = Rig(config)
+    again.engine.overlay = Overlay(again.engine)
+    again.engine.overlay.open(tmp_path / "status.json")
+    again.restorable("a1")
+    return again
+
+
+async def test_an_agent_that_ended_with_the_engine_is_woken_after_the_restart(tmp_path):
+    rig = await _restarted(tmp_path)
+    asked = rig.restores()
+    await rig.step()
+    await rig.step()
+    assert asked == ["a1"]
+    assert [a for a, _ in rig.sent] == ["a1"] and rig.delivery()["state"] == "sent"
+    assert "agent a1 restored to hear the approval" in rig.texts()
+
+
+async def test_after_a_restart_too_it_is_tried_once(tmp_path):
+    rig = await _restarted(tmp_path)
+    asked = rig.restores(fail="no such session")
+    for _ in range(3):
+        await rig.step()
+    assert asked == ["a1"] and "not restored: no such session" in rig.delivery()["text"]
+
+
+async def test_after_a_restart_too_a_full_cap_restores_nobody(tmp_path):
+    rig = await _restarted(
+        tmp_path, Config(orchestrator=OrchestratorConfig(max_spawns_per_day=1)))
+    caps = rig.engine.spawn_caps
+    caps.done(caps.reserve(rig.engine))
+    asked = rig.restores()
+    await rig.step()
+    assert asked == [] and "max_spawns_per_day = 1" in rig.delivery()["text"]
+
+
+async def test_an_agent_another_restore_brings_back_is_only_told(tmp_path):
+    rig = await _restarted(tmp_path)
+    asked = rig.restores()
+    rig.engine._restoring = True  # someone's restore_agents is at it
+    await rig.step()
+    rig.engine.manifest.restorable.clear()
+    rig.start("a1")
+    rig.engine._restoring = False
+    await rig.step()
+    assert asked == [] and [a for a, _ in rig.sent] == ["a1"]
+
+
+async def test_an_agent_the_user_stopped_is_not_woken_nor_another_for_it():
     rig = Rig()
     rig.start("a1", "running")
     asked = rig.restores()
     await rig.approve()
     rig.stop("a1")
-    rig.restorable("a1")
+    rig.restorable("a0")  # an older one
     await rig.step()
     assert asked == [] and rig.delivery()["text"] == "agent a1 gets it when it runs again"
 

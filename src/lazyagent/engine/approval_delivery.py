@@ -17,18 +17,19 @@ user takes the approval back (:func:`revoke_text`).
   another agent runs there by then and that one does not, that other. A revoke
   goes to the agent that was told, by preference. No agent at all: nothing is
   sent, now or later, and the row's last step says so.
-- **Waking it.** None running but one restorable when the approval is
-  recorded: the engine restores that one (its last session, as
-  ``restore_agents``) and the line follows once it is at its prompt. One try
+- **Waking it.** None running but the picked one restorable, when the approval
+  is recorded or after an engine restart that ended the agent before it was
+  told: the engine restores it (its last session, as ``restore_agents``) and
+  the line follows once it is at its prompt. One try
   per approval, kept over an engine restart (``delivery.wake``); while the
   engine is restoring agents, right after that. It takes one spawn from the
   caps, the project's share included, as an auto-delegation spawn does; a
   full cap, or a restore that failed, leaves the approval ``gone`` with the
   reason (``delivery.not_restored``). The PR is read again first: a head that
-  moved or a PR that ended restores nobody. An agent that ran when the
-  approval was recorded and ended with the engine before it was told is not
-  woken: an engine start brings nobody back by itself. A revoke wakes only
-  the agent that knew of the approval (it may have acted on it).
+  moved or a PR that ended restores nobody. An agent brought back otherwise
+  is only told; one the user stopped is not restorable, so not woken. A
+  revoke wakes only the agent that knew of the approval (it may have acted
+  on it).
   ``[inbox] approvals_wake_agent = false``: it waits until someone restores it.
 - **A head that moved.** The PR is read again right before the line is typed.
   When only clean merges of the base came after the approved commit (what
@@ -152,12 +153,13 @@ class ApprovalDelivery:
         agent_id, running = picked
         record["delivery"] = {"state": "waiting" if running else "gone", "agent_id": agent_id,
                               "path": path, "at": None}
-        if not running and self._engine.config.inbox.approvals_wake_agent:
-            full = self._engine.spawn_caps.full(
+        if self._engine.config.inbox.approvals_wake_agent:
+            full = None if running else self._engine.spawn_caps.full(
                 self._engine, self._engine.autodelegate.share(record["key"]))
             if full is None:
+                # check() does it, and says so; running: if it ends untold.
                 record["delivery"]["wake"] = True
-                return ""  # flush() does it, and says so
+                return ""
             record["delivery"]["not_restored"] = _cap_reason(full)
         return "" if running else f": {self.describe(record)}"
 
@@ -195,8 +197,7 @@ class ApprovalDelivery:
         entry["standing"] = record["revoked"]["standing"]
         entry["delivery"] = {"state": "waiting" if picked[1] else "gone", "agent_id": picked[0],
                              "path": path, "at": None}
-        if not picked[1] and picked[0] == knew \
-                and self._engine.config.inbox.approvals_wake_agent:
+        if picked[0] == knew and self._engine.config.inbox.approvals_wake_agent:
             entry["delivery"]["wake"] = True
         self._revokes[key] = entry
         self._engine.overlay.changed()
@@ -233,11 +234,13 @@ class ApprovalDelivery:
                     if d["state"] != "gone":
                         d["state"] = "gone"
                         engine.overlay.changed()
-                    if not engine._restoring and d.pop("wake", False):
+                    # Kept until it can be tried: an engine that is stopping
+                    # sees its agents gone before they are restorable.
+                    if picked is not None and picked[0] == d["agent_id"] \
+                            and d.pop("wake", False):
                         engine.overlay.changed()  # the one try is taken
-                        if picked is not None:
-                            self._waking.add(name)
-                            engine._spawn(self._wake(store, record, name))
+                        self._waking.add(name)
+                        engine._spawn(self._wake(store, record, name))
                     continue
                 self._post(store, record, name, (path, picked[0]))
                 posted = True
@@ -250,7 +253,6 @@ class ApprovalDelivery:
         d = record["delivery"]
         if (d["state"], d.get("path"), d["agent_id"]) != ("waiting", *slot):
             d.update(state="waiting", path=slot[0], agent_id=slot[1])
-            d.pop("wake", None)
             d.pop("not_restored", None)
             engine.overlay.changed()
 
@@ -415,7 +417,8 @@ class ApprovalDelivery:
                 return f"{agent} is being told"
             return f"{agent} gets it when its turn is over"
         if state == "gone":
-            if d.get("wake") or f"approval:{record['key']}" in self._waking:
+            if f"approval:{record['key']}" in self._waking or d.get("wake") and self._pick(
+                    record["key"], d["path"], d["agent_id"]) == (d["agent_id"], False):
                 return f"{agent} is being restored to hear it"
             why = d.get("not_restored")
             return f"{agent} gets it when it runs again" + (f" (not restored: {why})" if why

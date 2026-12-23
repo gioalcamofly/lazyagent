@@ -1026,10 +1026,11 @@ An approval from Home or the command line also reaches the branch's agent,
 as one line with the PR, the head, your note and what it is: your approval,
 the same as saying it in its terminal. So it goes on with what your
 instructions tell it to do then. It gets it once its turn is over. An agent
-that was not running when you approved is restored to hear it, once per
-approval and within the `[orchestrator]` caps; when a cap is full, or with
-`[inbox] approvals_wake_agent = false`, it gets it when you restore it (the
-line says "not restored" and which cap). With several agents on the
+that is not running (also one that ended with the engine before it was
+told) is restored to hear it, once per approval and within the
+`[orchestrator]` caps; when a cap is full, or with `[inbox]
+approvals_wake_agent = false`, it gets it when you restore it (the line says
+"not restored" and which cap). With several agents on the
 branch, the one whose status report is on the line gets it, else the oldest.
 With none, nothing is sent and the line says "no agent here to tell". If a
 real commit lands before the agent is told, it is not told: approve the new

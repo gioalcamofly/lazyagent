@@ -120,6 +120,7 @@ async def test_an_approval_restores_the_branchs_agent_and_is_typed_to_it(world):
     await _until(lambda: second.get_session(feat, a1.agent_id) is not None)
     session = second.get_session(feat, a1.agent_id)
     assert "--resume conv-a1" in session.command
+    await _until(lambda: "your turn>" in session.screen_text())
     # What Claude's hook logs once a resumed session is at its prompt.
     with session._observer._log_path.open("a") as hooks:
         hooks.write(json.dumps({"hook_event_name": "SessionStart", "source": "resume"}) + "\n")
