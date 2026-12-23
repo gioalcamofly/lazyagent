@@ -593,6 +593,19 @@ class Hierarchy:
             self.save()
         return self.owner_id(key)
 
+    def unrecord(self, key: str, recorded: dict[str, Any] | None,
+                 before: dict[str, Any] | None) -> None:
+        """Put back ``before`` as ``key``'s owner (None: no record): nothing
+        was created after all. Nothing if ``recorded`` is not its record any
+        more (it was moved meanwhile), or was there already."""
+        if recorded is before or self.owners.get(key) is not recorded:
+            return
+        if before is None:
+            del self.owners[key]
+        else:
+            self.owners[key] = before
+        self.save()
+
     def items(self, orch_id: str, keys: Iterable[str] = (),
               projects: dict[str, str | None] | None = None) -> list[str]:
         """The work items ``orch_id`` owns itself: the stored ones and those

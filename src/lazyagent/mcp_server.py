@@ -221,7 +221,8 @@ async def create_worktree(
         branch: Name for the new branch.
         base_branch: Branch to base the new worktree on. Default: the repo's
             configured default branch when a worktree has it checked out,
-            else the branch of the main worktree.
+            else the branch of the main worktree. Called by a project's
+            orchestrator or one of its agents: the project's base branch.
         extra: Optional string substituted for the ``{extra}`` placeholder
             in the custom create command template. Ignored (with a warning)
             when no custom command is configured. Note: this value is
@@ -238,7 +239,7 @@ async def create_worktree(
         params["base_branch"] = base_branch
     if extra:
         params["extra"] = extra
-    return await _get_client().call("create_worktree", params)
+    return await _get_client().call("create_worktree", _add_caller(params))
 
 
 @mcp.tool()

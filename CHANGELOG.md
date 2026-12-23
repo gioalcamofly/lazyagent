@@ -290,6 +290,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- With `[hierarchy]` on, a worktree a project's or a part's orchestrator makes with
+  the MCP `create_worktree` is its own. The tool did not say who called, so the
+  worktree went to main and the orchestrator's `spawn_agent` in it was refused;
+  without `base_branch` it now starts from the project's base branch, too. The
+  owner is recorded before a custom create command runs, so it holds while a slow
+  bootstrap goes on (or fails after making the worktree), and a call with the token
+  of a session that is gone is refused instead of giving the worktree to main
 - With `[hierarchy] enabled`, a project or part orchestrator can no longer
   read, type into, stop, restore or dismiss agents outside its project over
   MCP. `read_agent_output`, `send_agent_input`, `stop_agent`, `restore_agents`
