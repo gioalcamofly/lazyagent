@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lazyagent.config import Config, InboxConfig, load_config
+from lazyagent.config import Config, InboxConfig, OrchestratorConfig, load_config
 from lazyagent.engine.methods import EngineMethods
 from lazyagent.engine.overlay import Overlay
 from lazyagent.models import AgentState, AgentStatus, PrInfo
@@ -72,6 +72,26 @@ class Rig:
         self.engine.manifest = SimpleNamespace(
             agents={}, restorable={a: SimpleNamespace(
                 id=a, worktree_path=FEAT, agent_id=a, notes_id=None) for a in agent_ids})
+
+    def restores(self, status: str = "waiting", fail: str = "") -> list[str]:
+        """Fakes ``restore_agents``; the ids it was asked for."""
+        asked: list[str] = []
+
+        async def restore(ids, **kw):
+            assert not self.engine._restoring
+            self.engine._restoring = True
+            await asyncio.sleep(0)
+            self.engine._restoring = False
+            asked.extend(ids)
+            if fail:
+                return {"restored": [], "failed": [{"id": ids[0], "reason": fail}]}
+            for agent_id in ids:
+                del self.engine.manifest.restorable[agent_id]
+                self.start(agent_id, status)
+            return {"restored": [{"id": i, "agent_id": i} for i in ids], "failed": []}
+
+        self.engine.restore_agents = restore
+        return asked
 
     async def approve(self, **kw):
         out = await self.methods.owner_approve({"key": KEY, "source": "home", **kw})
@@ -197,7 +217,7 @@ async def test_an_agent_that_starts_a_turn_during_the_last_look_is_not_interrupt
 
 
 async def test_a_gone_agent_is_told_once_it_is_back():
-    rig = Rig()
+    rig = Rig(Config(inbox=InboxConfig(approvals_wake_agent=False)))
     rig.restorable("a1")
     out = await rig.approve()
     assert out["delivery"]["state"] == "gone"
@@ -255,6 +275,234 @@ async def test_no_agent_at_all_sends_nothing_and_the_row_says_so():
     assert rig.sent == []
     assert (await rig.approve(source="cli"))["already"] is True
     assert len(rig.sent) == 1 and len(rig.texts()) == 2
+
+
+# --- woken ---
+
+
+async def test_a_stopped_agent_is_restored_and_told():
+    rig = Rig()
+    rig.restorable("a1", "a2")
+    asked = rig.restores("running")
+    out = await rig.approve()
+    assert out["delivery"]["text"] == "agent a2 is being restored to hear it"
+    assert asked == ["a2"] and rig.sent == []  # not at its prompt yet
+    assert rig.delivery()["text"] == "agent a2 gets it when its turn is over"
+    rig.status("a2", "waiting")
+    await rig.step()
+    [(agent, text)] = rig.sent
+    assert agent == "a2" and text.startswith("Owner approval: PR #7")
+    assert rig.texts() == ["you approved aaaaaaa", "agent a2 restored to hear the approval",
+                           "agent a2 was told you approved aaaaaaa"]
+    # It took a spawn from the caps, and gave the pending one back.
+    caps = rig.engine.spawn_caps
+    assert (len(caps._spawns), caps._pending) == (1, 0)
+
+
+async def test_a_full_cap_restores_nobody_and_says_which():
+    rig = Rig(Config(orchestrator=OrchestratorConfig(max_spawns_per_day=1)))
+    caps = rig.engine.spawn_caps
+    caps.done(caps.reserve(rig.engine))
+    rig.restorable("a1")
+    asked = rig.restores()
+    out = await rig.approve()
+    assert out["delivery"]["state"] == "gone"
+    text = rig.delivery()["text"]
+    assert text.startswith("agent a1 gets it when it runs again (not restored: ")
+    assert "max_spawns_per_day = 1" in text and "Ask the user" not in text
+    assert rig.texts() == [f"you approved aaaaaaa: {text}"]
+    caps._spawns.clear()  # room again: no second try
+    await rig.step()
+    assert asked == [] and rig.sent == []
+    # Restored by hand: told.
+    rig.engine.manifest.restorable.clear()
+    rig.start("a1")
+    await rig.step()
+    assert len(rig.sent) == 1
+
+
+async def test_a_cap_that_fills_before_the_restore_is_said_too():
+    rig = Rig(Config(orchestrator=OrchestratorConfig(max_spawns_per_day=1)))
+    rig.restorable("a1")
+    asked = rig.restores()
+    rig.engine._restoring = True
+    await rig.approve()
+    caps = rig.engine.spawn_caps
+    caps.done(caps.reserve(rig.engine))
+    rig.engine._restoring = False
+    await rig.step()
+    assert asked == [] and "max_spawns_per_day = 1" in rig.delivery()["text"]
+    assert rig.texts()[-1].startswith("agent a1 not restored: agents spawned 1 agents")
+
+
+async def test_a_restore_that_fails_is_tried_once():
+    rig = Rig()
+    rig.restorable("a1")
+    asked = rig.restores(fail="no such session")
+    await rig.approve()
+    await rig.step()
+    await rig.step()
+    assert asked == ["a1"] and rig.sent == []
+    assert rig.delivery()["text"] == \
+        "agent a1 gets it when it runs again (not restored: no such session)"
+    assert rig.texts()[-1] == "agent a1 not restored: no such session"
+    assert (rig.engine.spawn_caps._spawns, rig.engine.spawn_caps._pending) == ([], 0)
+
+
+async def test_it_waits_for_a_restore_already_running():
+    rig = Rig()
+    rig.restorable("a1")
+    asked = rig.restores()
+    rig.engine._restoring = True
+    await rig.approve()
+    await rig.step()
+    assert asked == [] and rig.delivery()["text"] == "agent a1 is being restored to hear it"
+    rig.engine._restoring = False
+    await rig.step()
+    assert asked == ["a1"] and len(rig.sent) == 1
+
+
+@pytest.mark.parametrize("change, state", [
+    ({"sha": NEXT}, "moved"), ({"sha": HEAD, "state": "MERGED"}, "closed")])
+async def test_a_head_that_moved_or_a_pr_that_ended_restores_nobody(change, state):
+    rig = Rig()
+    rig.restorable("a1")
+    asked = rig.restores()
+    rig.engine._restoring = True
+    await rig.approve()
+    rig.engine._restoring = False
+    rig.counts[(HEAD, NEXT)] = (1, 0, 0)
+
+    async def read(path, *, refresh=False):
+        rig.head(**change)  # only GitHub knew
+        return rig.engine.worktree_service.pr_info(path)
+
+    rig.engine.worktree_service.ensure_pr_info = read
+    await rig.step()
+    await rig.step()
+    assert asked == [] and rig.sent == [] and rig.delivery()["state"] == state
+
+
+async def _restarted(tmp_path, config: Config | None = None) -> Rig:
+    """a1 was busy at the approval and ended with its engine before it was
+    told; the next engine, where it can be restored."""
+    rig = Rig()
+    rig.start("a1", "running")
+    rig.engine.overlay._path = tmp_path / "status.json"
+    await rig.approve()
+    rig.stop("a1")
+    rig.restorable()
+    await rig.step()  # a last pass: gone, and not restorable yet
+    rig.engine.overlay.save()
+    again = Rig(config)
+    again.engine.overlay = Overlay(again.engine)
+    again.engine.overlay.open(tmp_path / "status.json")
+    again.restorable("a1")
+    return again
+
+
+async def test_an_agent_that_ended_with_the_engine_is_woken_after_the_restart(tmp_path):
+    rig = await _restarted(tmp_path)
+    asked = rig.restores()
+    await rig.step()
+    await rig.step()
+    assert asked == ["a1"]
+    assert [a for a, _ in rig.sent] == ["a1"] and rig.delivery()["state"] == "sent"
+    assert "agent a1 restored to hear the approval" in rig.texts()
+
+
+async def test_after_a_restart_too_it_is_tried_once(tmp_path):
+    rig = await _restarted(tmp_path)
+    asked = rig.restores(fail="no such session")
+    for _ in range(3):
+        await rig.step()
+    assert asked == ["a1"] and "not restored: no such session" in rig.delivery()["text"]
+
+
+async def test_after_a_restart_too_a_full_cap_restores_nobody(tmp_path):
+    rig = await _restarted(
+        tmp_path, Config(orchestrator=OrchestratorConfig(max_spawns_per_day=1)))
+    caps = rig.engine.spawn_caps
+    caps.done(caps.reserve(rig.engine))
+    asked = rig.restores()
+    await rig.step()
+    assert asked == [] and "max_spawns_per_day = 1" in rig.delivery()["text"]
+
+
+async def test_an_agent_another_restore_brings_back_is_only_told(tmp_path):
+    rig = await _restarted(tmp_path)
+    asked = rig.restores()
+    rig.engine._restoring = True  # someone's restore_agents is at it
+    await rig.step()
+    rig.engine.manifest.restorable.clear()
+    rig.start("a1")
+    rig.engine._restoring = False
+    await rig.step()
+    assert asked == [] and [a for a, _ in rig.sent] == ["a1"]
+
+
+async def test_an_agent_the_user_stopped_is_not_woken_nor_another_for_it():
+    rig = Rig()
+    rig.start("a1", "running")
+    asked = rig.restores()
+    await rig.approve()
+    rig.stop("a1")
+    rig.restorable("a0")  # an older one
+    await rig.step()
+    assert asked == [] and rig.delivery()["text"] == "agent a1 gets it when it runs again"
+
+
+async def test_a_revoke_wakes_the_agent_that_knew_and_no_other():
+    rig = Rig(None, "a1")
+    await rig.approve()
+    rig.stop("a1")
+    rig.restorable("a1", "a2")
+    asked = rig.restores()
+    await rig.revoke()
+    assert asked == ["a1"] and "took back" in rig.sent[-1][1]
+    assert "agent a1 restored to hear that it was taken back" in rig.texts()
+
+    other = Rig(None, "a1")
+    await other.approve()
+    other.stop("a1")
+    other.restorable("a2")
+    asked = other.restores()
+    await other.revoke()
+    assert asked == [] and len(other.sent) == 1
+
+
+async def test_a_revoke_of_an_approval_not_told_wakes_nobody():
+    rig = Rig()
+    rig.restorable("a1")
+    asked = rig.restores()
+    rig.engine._restoring = True
+    await rig.approve()
+    await rig.revoke()
+    rig.engine._restoring = False
+    await rig.step()
+    assert asked == [] and rig.sent == [] and rig.engine.overlay.owner_revokes == {}
+
+
+async def test_nobody_to_restore_is_as_before():
+    rig = Rig()
+    rig.restorable()
+    asked = rig.restores()
+    out = await rig.approve()
+    await rig.step()
+    assert asked == [] and out["delivery"]["text"] == "no agent here to tell"
+
+
+async def test_waking_can_be_turned_off(tmp_path):
+    assert Config().inbox.approvals_wake_agent is True
+    (tmp_path / ".lazyagent.toml").write_text("[inbox]\napprovals_wake_agent = false\n")
+    assert load_config(tmp_path).inbox.approvals_wake_agent is False
+    rig = Rig(Config(inbox=InboxConfig(approvals_wake_agent=False)))
+    rig.restorable("a1")
+    asked = rig.restores()
+    await rig.approve()
+    await rig.step()
+    assert asked == [] and rig.sent == []
+    assert rig.texts() == ["you approved aaaaaaa: agent a1 gets it when it runs again"]
 
 
 # --- who ---
