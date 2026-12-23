@@ -5863,3 +5863,5 @@ mod orch_start;
 // An orchestrator asks the user: its briefs and dialogs on Home.
 mod orch_asks;
 mod retire;
+// No side panel lies over its neighbour, whatever it holds.
+mod side_panels;

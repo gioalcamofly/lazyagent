@@ -290,6 +290,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Desktop: long names no longer push a side panel over its neighbour. The PR
+  panel (a long check name) and the sidebar (long worktree, agent and part names)
+  grew to their maximum, the PR panel over the worktree; the notes panel's buttons
+  ran out of it when narrow. Check names wrap, the sidebar's names end in "…", and
+  every panel keeps its width whatever it holds. A long agent tab no longer takes
+  the terminal under the PR or notes panel (the tabs scroll sideways), the Diff
+  view's toolbar wraps instead of doing the same to the code, and a header with
+  no room for its buttons no longer starts the terminal under the sidebar
 - With `[hierarchy]` on, a worktree a project's or a part's orchestrator makes with
   the MCP `create_worktree` is its own. The tool did not say who called, so the
   worktree went to main and the orchestrator's `spawn_agent` in it was refused;

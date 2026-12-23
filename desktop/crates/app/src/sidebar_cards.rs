@@ -751,7 +751,8 @@ fn card_ui(ui: &mut Ui, s: &State, t: &Theme, card: &Card, selected: Option<&str
                                         icon(ui, "●", c, &format!("orchestrator {}", store::status_text(&a.status)))
                                     }
                                 };
-                                ui.label(RichText::new(store::agent_label(a)).small().color(t.muted));
+                                let label = RichText::new(store::agent_label(a)).small().color(t.muted);
+                                ui.add(egui::Label::new(label).truncate());
                             });
                         }
                     }
@@ -933,13 +934,16 @@ fn part_row(ui: &mut Ui, s: &State, t: &Theme, p: &PartBlock, selected: Option<&
     let resp = row_frame(ui, t, &key, selected == Some(key.as_str()), 6.0, Sense::click_and_drag(), |ui| {
         ui.horizontal(|ui| {
             icon(ui, "▪", t.muted, "part");
-            ui.label(RichText::new(&p.title).color(t.text));
+            // The icons first, from the right: the title elides into what they leave.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 counts(ui, t, p.counts);
                 session_icon(ui, s, t, &p.id);
                 if startable {
                     icon(ui, "◌", t.muted, "its session is not running");
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&p.title).color(t.text)).truncate());
+                });
             });
         });
     });
@@ -976,7 +980,12 @@ fn wt_row(ui: &mut Ui, s: &State, t: &Theme, w: &WtLine, indent: f32, selected: 
             if w.integration {
                 icon(ui, "🔧", t.muted, "integration worktree");
             }
-            ui.label(RichText::new(store::basename(&w.path)).strong());
+            // All the line but the badge's and the + button's room.
+            let room = (ui.available_width() - 48.0).max(0.0);
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                ui.add(egui::Label::new(RichText::new(store::basename(&w.path)).strong()).truncate());
+            });
             let mut facts = vec![];
             if let Some(Some(pr)) = s.store.pr_info.get(&w.path) {
                 facts.push(format!("#{}", pr.number));

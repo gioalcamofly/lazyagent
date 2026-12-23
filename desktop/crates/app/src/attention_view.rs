@@ -78,6 +78,8 @@ pub fn pr_details(ui: &mut Ui, t: &Theme, pr: &PrInfo) {
     );
     for c in &pr.checks {
         ui.horizontal(|ui| {
+            // Wrapped: on its own, a label beside another never is.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             let (mark, color) = check_mark(t, &c.status, &c.conclusion);
             ui.label(RichText::new(mark).color(color));
             match c.details_url.as_deref().filter(|u| !u.is_empty()) {

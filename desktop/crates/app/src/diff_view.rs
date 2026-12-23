@@ -26,6 +26,8 @@ pub const ROW_H: f32 = 18.0;
 pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const NUM_W: f32 = 44.0;
 const HBAR_H: f32 = 10.0;
+/// Room for the toolbar's last buttons (Clear sent, Submit review, Back).
+const TOOLBAR_END_W: f32 = 340.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DRow {
@@ -826,7 +828,9 @@ impl App {
         let sent = comments.iter().filter(|c| c.sent).count();
         // Toolbar.
         let mut reload = None;
-        ui.horizontal(|ui| {
+        // Wrapped: a toolbar wider than its column would take the code with
+        // it, under the panel on the right.
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Base").color(t.muted));
             let d = self.state.diff.as_mut().unwrap();
             let edit = ui.add(TextEdit::singleline(&mut d.base).desired_width(220.0).hint_text("PR base"));
@@ -879,7 +883,9 @@ impl App {
             if d.diff.truncated {
                 ui.label(RichText::new("Diff truncated at 4 MiB").color(t.yellow));
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // At the right end while they fit there, else on in the flow.
+            let room = ui.available_size_before_wrap().x;
+            let mut buttons = |ui: &mut Ui| {
                 if ui.button("Back (Ctrl+D)").clicked() {
                     self.state.toggle_diff();
                 }
@@ -904,7 +910,12 @@ impl App {
                     let kept: Vec<Comment> = self.state.comments(&path).into_iter().filter(|c| !c.sent).collect();
                     self.state.set_comments(&path, &kept);
                 }
-            });
+            };
+            if room >= TOOLBAR_END_W {
+                ui.with_layout(Layout::right_to_left(Align::Center), buttons);
+            } else {
+                buttons(ui);
+            }
         });
         if let Some((base, fetch)) = reload {
             self.state.load_diff_with(&path, base, fetch);
