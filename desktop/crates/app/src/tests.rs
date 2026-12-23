@@ -3,12 +3,14 @@
 //! fed directly, and keys go through egui like real ones. The render test
 //! draws through wgpu (lavapipe in CI).
 
-use std::sync::mpsc;
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
 use eframe::egui;
-use egui_kittest::Harness;
+use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions};
 use egui_kittest::kittest::Queryable;
+use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+use egui_kittest::{Harness, HarnessBuilder, LazyRenderer};
 use lazyagent_proto::discovery::Env;
 use lazyagent_proto::types::SidebarState;
 use lazyagent_proto::{EngineEvent, Event};
@@ -19,6 +21,27 @@ use crate::conn::{Conn, Link, Msg};
 use crate::fonts::FontSet;
 use crate::panes::PaneKind;
 use crate::theme::ThemeKind;
+
+/// Every harness of these tests starts here: it draws, if asked to, on one
+/// GPU device that they all share and that is never destroyed.
+///
+/// A device per test crashes the whole test binary now and then (SIGSEGV):
+/// the Vulkan loader's vkDestroyDevice frees its record of a device under one
+/// lock, while vkSetDebugUtilsObjectNameEXT, which wgpu calls all the time in
+/// debug builds, walks the list of those records under another. So one test
+/// that ends breaks another that draws. clippy.toml keeps the other ways in shut.
+#[allow(clippy::disallowed_methods)]
+fn headless<S>() -> HarnessBuilder<S> {
+    Harness::builder().renderer(LazyRenderer::new(|| WgpuTestRenderer::from_render_state(shared_gpu())))
+}
+
+/// The shared device, with an egui renderer (textures, buffers) of its own.
+fn shared_gpu() -> RenderState {
+    static GPU: OnceLock<RenderState> = OnceLock::new();
+    let gpu = GPU.get_or_init(|| create_render_state(default_wgpu_setup(), RendererOptions::PREDICTABLE));
+    let renderer = Renderer::new(&gpu.device, gpu.target_format, RendererOptions::PREDICTABLE);
+    RenderState { renderer: Arc::new(egui::mutex::RwLock::new(renderer)), ..gpu.clone() }
+}
 
 fn agent(id: &str, label: &str, status: &str, session: &str) -> serde_json::Value {
     json!({"agent_id": id, "label": label, "session_name": "", "status": status, "confidence": "high",
@@ -51,7 +74,7 @@ fn app(worktrees: Vec<serde_json::Value>) -> (App, mpsc::Sender<Msg>) {
 }
 
 fn harness(app: App) -> Harness<'static, App> {
-    Harness::builder().with_size([1400.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app)
+    headless().with_size([1400.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app)
 }
 
 fn event(name: &str, data: serde_json::Value) -> Msg {
@@ -166,8 +189,7 @@ fn sidebar_with_100_worktrees_stays_cheap() {
 #[test]
 fn terminal_cells_render_on_the_gpu() {
     let (app, _tx) = app(vec![worktree("/r/repo", "main", vec![agent("a1", "Agent", "running", "s1")])]);
-    let mut h =
-        Harness::builder().with_size([900.0, 500.0]).wgpu().build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([900.0, 500.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     let ctx = h.ctx.clone();
     let pane = h.state_mut().state.pane("s1", PaneKind::Agent, &ctx);
@@ -699,8 +721,7 @@ fn render_home_without_an_engine_inbox_and_the_pr_panel() {
         worktree("/r/repo-login", "feat-login", vec![agent("a2", "Implementer", "waiting_for_approval", "s2")]),
         worktree("/r/repo-docs", "docs", vec![agent("a3", "Writer", "waiting_for_user", "s3")]),
     ]);
-    let mut h =
-        Harness::builder().with_size([1300.0, 760.0]).wgpu().build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1300.0, 760.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     tx.send(event("pr_info.updated", json!({"path": "/r/repo", "pr_info": pr_json()}))).unwrap();
     h.run_steps(2);
@@ -1031,7 +1052,7 @@ fn the_diff_view_keeps_long_names_and_lines_in_their_columns() {
         worktree("/r/repo", "main", vec![]),
         worktree("/r/repo-f", branch, vec![agent("a1", "Implementer", "running", "s1")]),
     ]);
-    let mut h = Harness::builder().with_size([1000.0, 700.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1000.0, 700.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     let long = "checkout-renders-the-payment-sections-and-keeps-them-in-order.spec.ts";
     let mut text = sample_diff(3, 8);
@@ -1252,7 +1273,7 @@ fn select_lines_then_add_to_review_or_ask_now() {
 #[test]
 fn scrolling_a_5000_line_diff_is_cheap() {
     let (app, _tx) = app(vec![worktree("/r/repo", "main", vec![])]);
-    let mut h = Harness::builder().with_size([1400.0, 860.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1400.0, 860.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     let t = Instant::now();
     let parsed = crate::diff::parse(&sample_diff(25, 200));
@@ -1457,8 +1478,7 @@ fn render_the_diff_view() {
         worktree("/r/repo", "main", vec![]),
         worktree("/r/repo-login", "feat-login", vec![agent("a1", "Implementer", "waiting", "s1")]),
     ]);
-    let mut h =
-        Harness::builder().with_size([1300.0, 700.0]).wgpu().build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1300.0, 700.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     let text = "diff --git a/src/login.py b/src/login.py\n--- a/src/login.py\n+++ b/src/login.py\n@@ -10,7 +10,9 @@ def login(user):\n     if not user:\n         return None\n-    token = make_token(user)\n-    return token\n+    token = make_token(user, ttl=3600)\n+    audit.log(\"login\", user.id)\n+    return token\n \n def logout(user):\n     session.clear()\ndiff --git a/tests/test_login.py b/tests/test_login.py\nnew file\ndef test_login():\n    assert login(User(1))\n";
     // A long name and a line wider than a pane, which stay in their columns.
@@ -1506,8 +1526,7 @@ fn render_the_review_form() {
         worktree("/r/repo", "main", vec![]),
         worktree("/r/repo-f", "f", vec![agent("a1", "Agent 1", "waiting", "s1")]),
     ]);
-    let mut h =
-        Harness::builder().with_size([1300.0, 800.0]).wgpu().build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1300.0, 800.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     let parsed = crate::diff::parse(&sample_diff(2, 12));
     let rows = parsed.files[0].rows.clone();
@@ -2490,8 +2509,7 @@ fn update_and_restart_screenshots() {
         worktree("/r/repo", "develop", vec![agent("a1", "Docs", "waiting_for_user", "s1")]),
         worktree("/r/repo-feat", "feat-x", vec![agent("a2", "Implementer", "running", "s2")]),
     ]);
-    let mut h =
-        Harness::builder().with_size([1400.0, 880.0]).wgpu().build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1400.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(3);
     let out = std::env::temp_dir();
     let shot = |h: &mut Harness<'static, App>, name: &str| match h.render() {
@@ -2545,8 +2563,7 @@ fn sidebar_terminals_and_spawn_screenshots() {
         ),
         worktree("/r/repo-fix-typo", "fix-typo", vec![]),
     ]);
-    let mut h =
-        Harness::builder().with_size([1400.0, 880.0]).wgpu().build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1400.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(3);
     let out = std::env::temp_dir();
     let shot = |h: &mut Harness<'static, App>, name: &str| match h.render() {
@@ -2906,9 +2923,8 @@ fn home_screenshots() {
         ),
         event("status.updated", json!({"row": shipping})),
     ];
-    let mut h = Harness::builder()
+    let mut h = headless()
         .with_size([1400.0, 880.0])
-        .wgpu()
         .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
     h.run_steps(2);
     for e in events {
@@ -3639,9 +3655,8 @@ fn home_i4c_screenshots() {
         event("status.updated", json!({"row": parked})),
         event("status.updated", json!({"row": merged})),
     ];
-    let mut h = Harness::builder()
+    let mut h = headless()
         .with_size([1400.0, 960.0])
-        .wgpu()
         .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
     h.run_steps(2);
     let calls = fake_engine(&h, move |m, p| match m {
@@ -3971,7 +3986,7 @@ fn parked_work_items_wait_folded_and_say_when_they_need_you() {
 fn long_branch_names_keep_both_ends_with_the_full_name_on_hover_and_expanded() {
     let (app, tx) = engine_home(I4D);
     // Narrow enough that the cards cut both names.
-    let mut h = Harness::builder().with_size([760.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([760.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     fake_engine(&h, |m, p| match m {
         "status_timeline" => Some(json!({"key": p["key"], "since": null, "seen_at": null, "entries": []})),
         _ => None,
@@ -4153,9 +4168,8 @@ fn home_done_fold_screenshots() {
     let mut round = status_row("checkout", "inbox", Some("round"), "you", "CI red: tests", 900.0);
     round["pr"] = json!({"number": 51, "state": "OPEN", "review": "", "ci": "red", "mergeable": "MERGEABLE"});
     rows.push(round);
-    let mut h = Harness::builder()
+    let mut h = headless()
         .with_size([1100.0, 620.0])
-        .wgpu()
         .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
     h.run_steps(2);
     for r in rows {
@@ -4279,9 +4293,8 @@ fn home_i4d_screenshots() {
         event("status.updated", json!({"row": merged})),
         event("status.updated", json!({"row": parked})),
     ];
-    let mut h = Harness::builder()
+    let mut h = headless()
         .with_size([1400.0, 960.0])
-        .wgpu()
         .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
     h.run_steps(2);
     fake_engine(&h, |m, p| match m {
@@ -4496,9 +4509,8 @@ fn home_i6_screenshots() {
     refunds["rule"] = json!(7);
     refunds["gesture"] = json!({"kind": "park", "at": now - 7200.0, "by": "feeder:board", "until": "indefinite",
                                 "waiting": true, "source": "board", "text": "design review"});
-    let mut h = Harness::builder()
+    let mut h = headless()
         .with_size([1400.0, 720.0])
-        .wgpu()
         .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
     h.run_steps(2);
     fake_engine(&h, |m, p| match m {
@@ -4852,9 +4864,8 @@ fn i5_decision_screenshots() {
         .unwrap();
         tx.send(Msg::Link(Link::Connected)).unwrap();
         tx.send(Msg::Seed(Box::new(seed), None)).unwrap();
-        let h = Harness::builder()
+        let h = headless()
             .with_size([1400.0, 900.0])
-            .wgpu()
             .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
         (h, tx, ())
     };
@@ -5551,7 +5562,7 @@ fn home_i4e_screenshots() {
             event("actionable.created", json!({"item": question})),
         ];
         let rows = vec![approve, ask, red, working, held, passed, delegated, stalled, parked];
-        let mut h = Harness::builder()
+        let mut h = headless()
             .with_size([width, 980.0])
             .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
         h.run_steps(2);

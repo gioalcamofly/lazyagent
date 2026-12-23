@@ -166,7 +166,7 @@ fn home_review_requests_screenshots() {
         app.state.orchestrator =
             Some(serde_json::from_value(json!({"alive": false, "report": null, "queue": []})).unwrap());
         app.state.look_from = crate::app::unix_now();
-        let mut h = Harness::builder().with_size([width, 800.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+        let mut h = headless().with_size([width, 800.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
         h.run_steps(2);
         if dark != (h.state().state.theme.kind == ThemeKind::Dark) {
             let ctx = h.ctx.clone();

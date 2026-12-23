@@ -16,7 +16,7 @@ fn select_header(h: &mut Harness<'static, App>, key: &str) {
 
 #[test]
 fn a_pseudo_project_offers_new_part_too() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     select_header(&mut h, "orch:bugs");
     h.get_by_label("New part").click();
     h.run_steps(3);
@@ -34,7 +34,7 @@ fn a_pseudo_project_offers_new_part_too() {
 
 #[test]
 fn talk_opens_the_projects_orchestrator_terminal() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     select_header(&mut h, "orch:billing");
     h.get_by_label("Talk").click();
     h.run_steps(3);
@@ -50,7 +50,7 @@ fn talk_opens_the_projects_orchestrator_terminal() {
 
 #[test]
 fn a_session_that_starts_later_shows_up_and_one_that_is_not_running_says_so() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     select_header(&mut h, "orch:bugs");
     h.get_by_label("Its session is not running");
     let agents = h.state().state.store.agent_count();
@@ -74,7 +74,7 @@ fn a_session_that_starts_later_shows_up_and_one_that_is_not_running_says_so() {
 fn a_part_run_as_a_subagent_says_it_has_no_terminal() {
     let mut list = tree();
     list["root"]["children"][0]["children"][0]["mode"] = json!("subagent");
-    let (mut h, _) = cards(true, Some(list), false);
+    let (mut h, _) = cards(true, Some(list));
     select_header(&mut h, "orch:billing.api");
     h.get_by_label("This part runs as a subagent: it has no session of its own.");
     h.get_by_label("Open billing's terminal").click();
@@ -146,7 +146,7 @@ fn base_sync_is_offered_only_with_the_hierarchy_on() {
 
 #[test]
 fn hovering_a_card_shows_its_actions_without_moving_its_rows() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     // Away from the cards first: no actions anywhere.
     h.hover_at(egui::pos2(700.0, 700.0));
     h.run_steps(3);
