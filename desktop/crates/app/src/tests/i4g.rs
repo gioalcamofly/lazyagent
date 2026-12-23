@@ -251,7 +251,7 @@ fn home_i4g_screenshots() {
     for (width, tag, dark) in [(1600.0, "dark-1600", true), (1100.0, "light-1100", false)] {
         let (mut app, tx) = engine_home(&caps);
         app.state.look_from = now;
-        let mut h = Harness::builder().with_size([width, 900.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+        let mut h = headless().with_size([width, 900.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
         h.run_steps(2);
         if dark != (h.state().state.theme.kind == ThemeKind::Dark) {
             let ctx = h.ctx.clone();

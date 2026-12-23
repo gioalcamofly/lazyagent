@@ -95,10 +95,9 @@ fn dataset(tx: &mpsc::Sender<Msg>) {
     }
 }
 
-fn home(width: f32, gpu: bool) -> (Harness<'static, App>, mpsc::Sender<Msg>, Calls) {
+fn home(width: f32) -> (Harness<'static, App>, mpsc::Sender<Msg>, Calls) {
     let (app, tx) = engine_home(&caps());
-    let builder = Harness::builder().with_size([width, 900.0]);
-    let builder = if gpu { builder.wgpu() } else { builder };
+    let builder = headless().with_size([width, 900.0]);
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     let d = brief("d1", "retry-backoff", true);
     let calls = fake_engine(&h, move |m, p| match m {
@@ -117,7 +116,7 @@ fn home(width: f32, gpu: bool) -> (Harness<'static, App>, mpsc::Sender<Msg>, Cal
 
 #[test]
 fn every_zone_is_cards_with_named_icons() {
-    let (h, _tx, _) = home(1100.0, false);
+    let (h, _tx, _) = home(1100.0);
     // The action first, with what kind of thing it is beside it.
     for kind in ["kind: approval", "kind: CI red", "kind: conflict", "kind: brief"] {
         h.get_by_label(kind);
@@ -153,7 +152,7 @@ fn every_zone_is_cards_with_named_icons() {
 
 #[test]
 fn a_selected_card_shows_its_actions_and_they_act() {
-    let (mut h, _tx, calls) = home(1100.0, false);
+    let (mut h, _tx, calls) = home(1100.0);
     h.state_mut().state.home.selected = Some("repo:login-ttl".into());
     h.run_steps(3);
     // Not open: its first actions, with the same keys as the open card.
@@ -174,7 +173,7 @@ fn a_selected_card_shows_its_actions_and_they_act() {
 
 #[test]
 fn compact_by_default_and_comfortable_on_demand() {
-    let (mut h, _tx, _) = home(1100.0, false);
+    let (mut h, _tx, _) = home(1100.0);
     assert!(!h.state().state.saved.home_comfortable);
     let compact = h.get_by_label("kind: approval").rect().min.y;
     h.get_by_label("Comfortable cards").click();
@@ -187,7 +186,7 @@ fn compact_by_default_and_comfortable_on_demand() {
 
 #[test]
 fn focus_mode_walks_the_inbox_with_the_keyboard() {
-    let (mut h, _tx, calls) = home(1100.0, false);
+    let (mut h, _tx, calls) = home(1100.0);
     let sel = |h: &Harness<'static, App>| h.state().state.home.selected.clone().unwrap_or_default();
     h.key_press(egui::Key::F);
     h.run_steps(3);
@@ -274,7 +273,7 @@ fn focus_mode_walks_the_inbox_with_the_keyboard() {
 
 #[test]
 fn a_card_that_leaves_gives_focus_to_the_next() {
-    let (mut h, tx, _) = home(1100.0, false);
+    let (mut h, tx, _) = home(1100.0);
     h.key_press(egui::Key::F);
     h.run_steps(3);
     assert_eq!(h.state().state.home.selected.as_deref(), Some("repo:login-ttl"));
@@ -292,7 +291,7 @@ fn a_card_that_leaves_gives_focus_to_the_next() {
 #[test]
 fn the_pane_shows_the_open_card_past_the_width_threshold() {
     // Narrow: no pane; the card opens in place.
-    let (mut h, _tx, _) = home(1100.0, false);
+    let (mut h, _tx, _) = home(1100.0);
     assert!(h.query_by_label("Open a card (a click, or Enter) to see it here.").is_none());
     h.get_by_label("refund-api").click();
     h.run_steps(3);
@@ -304,7 +303,7 @@ fn the_pane_shows_the_open_card_past_the_width_threshold() {
 
     // Wide: the pane, empty until a card opens.
     let width = PANE_MIN_WIDTH + 400.0;
-    let (mut h, _tx, _) = home(width, false);
+    let (mut h, _tx, _) = home(width);
     h.get_by_label("Open a card (a click, or Enter) to see it here.");
     let list = h.get_by_label("refund-api").rect();
     h.get_by_label("refund-api").click();
@@ -334,7 +333,7 @@ fn the_pane_shows_the_open_card_past_the_width_threshold() {
 fn the_list_fills_home_up_to_the_pane_on_a_wide_window() {
     // Far wider than the list once stopped at: no gap before the pane.
     let width = PANE_MIN_WIDTH + crate::home_view::CONTENT_MAX + 400.0;
-    let (h, _tx, _) = home(width, false);
+    let (h, _tx, _) = home(width);
     let pane = h.get_by_label("Open a card (a click, or Enter) to see it here.").rect().min.x;
     // refund-api's age is right-aligned on its card's right edge.
     let age = h.get_by_label("25m").rect().max.x;
@@ -380,7 +379,7 @@ fn zone_rect(h: &Harness<'static, App>, from: &str, to: Option<&str>, end: f32) 
 #[test]
 fn h5a_screenshots_per_zone_dark_and_light() {
     let mut stale = vec![];
-    let (mut h, _tx, _) = home(1100.0, true);
+    let (mut h, _tx, _) = home(1100.0);
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {
         if theme == "light" {
@@ -410,7 +409,7 @@ fn h5a_screenshots_per_zone_dark_and_light() {
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
     }
-    let (mut h, _tx, _) = home(PANE_MIN_WIDTH + 500.0, true);
+    let (mut h, _tx, _) = home(PANE_MIN_WIDTH + 500.0);
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {
         if theme == "light" {
@@ -489,11 +488,10 @@ fn review_dataset(tx: &mpsc::Sender<Msg>) {
     }
 }
 
-fn pane_home(gpu: bool) -> (Harness<'static, App>, Calls) {
+fn pane_home() -> (Harness<'static, App>, Calls) {
     let caps: Vec<&str> = caps().into_iter().chain(["item_capabilities", "owner_approve", "notes_get"]).collect();
     let (app, tx) = engine_home(&caps);
-    let builder = Harness::builder().with_size([PANE_MIN_WIDTH + 500.0, 900.0]);
-    let builder = if gpu { builder.wgpu() } else { builder };
+    let builder = headless().with_size([PANE_MIN_WIDTH + 500.0, 900.0]);
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     let calls = fake_engine(&h, move |m, p| match m {
         "status_timeline" => Some(json!({"key": p["key"], "since": null, "seen_at": null, "entries": []})),
@@ -521,7 +519,7 @@ fn open_in_pane(h: &mut Harness<'static, App>, key: &str) {
 
 #[test]
 fn the_pane_is_a_schematic_page_with_the_next_step_first() {
-    let (mut h, _) = pane_home(false);
+    let (mut h, _) = pane_home();
     open_in_pane(&mut h, "repo:state-codes");
     // The header: kind, title, summary, the PR's way with the current step.
     h.get_by_label("REVIEW");
@@ -562,7 +560,7 @@ fn the_pane_is_a_schematic_page_with_the_next_step_first() {
 
 #[test]
 fn n_shows_the_agents_notes_in_the_pane_and_p_opens_the_pr() {
-    let (mut h, calls) = pane_home(false);
+    let (mut h, calls) = pane_home();
     open_in_pane(&mut h, "repo:state-codes");
     assert!(calls_of(&calls, "notes_get").iter().any(|p| p["agent_id"] == "a1"));
     // p opens the PR.
@@ -603,7 +601,7 @@ fn n_shows_the_agents_notes_in_the_pane_and_p_opens_the_pr() {
 
 #[test]
 fn v_opens_the_brief_behind_a_review() {
-    let (mut h, _) = pane_home(false);
+    let (mut h, _) = pane_home();
     open_in_pane(&mut h, "repo:state-codes");
     h.key_press(egui::Key::V);
     h.run_steps(2);
@@ -617,7 +615,7 @@ fn v_opens_the_brief_behind_a_review() {
 
 #[test]
 fn a_minimal_item_shows_only_what_it_has() {
-    let (mut h, _) = pane_home(false);
+    let (mut h, _) = pane_home();
     open_in_pane(&mut h, "repo:readme-typo");
     h.get_by_label("WAITING");
     h.get_by_label("NEXT STEP");
@@ -652,7 +650,7 @@ fn notes_sections_and_doubts_on_a_brief() {
 #[test]
 fn h5a_pane_screenshots_dark_and_light() {
     let mut stale = vec![];
-    let (mut h, _) = pane_home(true);
+    let (mut h, _) = pane_home();
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {
         if theme == "light" {

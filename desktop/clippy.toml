@@ -1,0 +1,9 @@
+# A GPU device per test makes the test binary crash now and then: see
+# `headless` in crates/app/src/tests.rs.
+disallowed-methods = [
+    { path = "egui_kittest::Harness::builder", reason = "use tests::headless(), which shares one GPU device" },
+    { path = "egui_kittest::Harness::new_ui", reason = "use tests::headless(), which shares one GPU device" },
+    { path = "egui_kittest::Harness::new_ui_state", reason = "use tests::headless(), which shares one GPU device" },
+    { path = "egui_kittest::HarnessBuilder::wgpu", reason = "tests::headless() draws on the shared GPU device already" },
+    { path = "egui_kittest::HarnessBuilder::wgpu_setup", reason = "tests::headless() draws on the shared GPU device already" },
+]

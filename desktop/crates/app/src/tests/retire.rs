@@ -39,7 +39,7 @@ fn without_billing() -> serde_json::Value {
     t
 }
 
-fn harness(offered: bool, gpu: bool) -> (Harness<'static, App>, Calls, mpsc::Sender<Msg>) {
+fn harness(offered: bool) -> (Harness<'static, App>, Calls, mpsc::Sender<Msg>) {
     let (mut app, tx) = app(worktrees());
     let mut caps = vec!["status", "actionables", "hierarchy", "decisions"];
     if offered {
@@ -48,8 +48,7 @@ fn harness(offered: bool, gpu: bool) -> (Harness<'static, App>, Calls, mpsc::Sen
     app.state.capabilities = Some(caps.iter().map(|c| c.to_string()).collect());
     app.state.inbox_loaded = 3;
     app.state.set_hierarchy(serde_json::from_value(tree()).unwrap());
-    let builder = Harness::builder().with_size([1100.0, 760.0]);
-    let builder = if gpu { builder.wgpu() } else { builder };
+    let builder = headless().with_size([1100.0, 760.0]);
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     let done = std::sync::atomic::AtomicBool::new(false);
     let calls = fake_engine(&h, move |m, p| match m {
@@ -77,7 +76,7 @@ fn ids(h: &Harness<'static, App>) -> Vec<String> {
 
 #[test]
 fn the_card_menu_opens_the_dialog_with_the_dry_run() {
-    let (mut h, calls, _) = harness(true, false);
+    let (mut h, calls, _) = harness(true);
     h.get_by_label("epic · base billing-rework").click_secondary();
     h.run_steps(3);
     h.get_by_label("Retire…").click();
@@ -104,7 +103,7 @@ fn the_card_menu_opens_the_dialog_with_the_dry_run() {
 
 #[test]
 fn another_place_for_the_items_asks_again_and_retire_sends_it() {
-    let (mut h, calls, _) = harness(true, false);
+    let (mut h, calls, _) = harness(true);
     h.state_mut().state.selected = Some("orch:billing".into());
     h.state_mut().state.home.only = Some("billing".into());
     h.state_mut().state.open_retire("billing");
@@ -134,7 +133,7 @@ fn another_place_for_the_items_asks_again_and_retire_sends_it() {
 
 #[test]
 fn a_part_goes_to_its_project_by_default() {
-    let (mut h, calls, _) = harness(true, false);
+    let (mut h, calls, _) = harness(true);
     h.get_by_label("billing.api").click_secondary();
     h.run_steps(3);
     h.get_by_label("Retire…").click();
@@ -146,7 +145,7 @@ fn a_part_goes_to_its_project_by_default() {
 
 #[test]
 fn a_refusal_stays_in_the_dialog() {
-    let (mut h, _, _) = harness(true, false);
+    let (mut h, _, _) = harness(true);
     *h.state().state.conn.fake.lock().unwrap() = Some(Box::new(|method, p| match method {
         "orchestrator_retire" if p["dry_run"] == true => Some(Ok(plan(p))),
         "orchestrator_retire" => Some(Err(lazyagent_proto::ClientError::Rpc(lazyagent_proto::RpcError {
@@ -167,7 +166,7 @@ fn a_refusal_stays_in_the_dialog() {
 
 #[test]
 fn retire_waits_for_the_dry_run() {
-    let (mut h, _, _) = harness(true, false);
+    let (mut h, _, _) = harness(true);
     h.state_mut().state.open_retire("billing");
     h.run_steps(3);
     // Its answer has not come yet.
@@ -179,14 +178,14 @@ fn retire_waits_for_the_dry_run() {
 
 #[test]
 fn an_engine_without_it_offers_no_retire_and_main_has_none() {
-    let (mut h, calls, _) = harness(false, false);
+    let (mut h, calls, _) = harness(false);
     h.get_by_label("epic · base billing-rework").click_secondary();
     h.run_steps(3);
     h.get_by_label("New part…");
     assert!(h.query_by_label("Retire…").is_none());
     h.state_mut().state.open_retire("billing");
     assert!(h.state().state.retire_dialog.is_none());
-    let (mut h, _, _) = harness(true, false);
+    let (mut h, _, _) = harness(true);
     h.state_mut().state.open_retire("main");
     assert!(h.state().state.retire_dialog.is_none());
     assert!(calls_of(&calls, METHOD).is_empty());
@@ -194,7 +193,7 @@ fn an_engine_without_it_offers_no_retire_and_main_has_none() {
 
 #[test]
 fn retired_by_another_client_its_page_and_dialog_close() {
-    let (mut h, calls, tx) = harness(true, false);
+    let (mut h, calls, tx) = harness(true);
     h.state_mut().state.selected = Some("orch:billing.api".into());
     h.state_mut().state.open_retire("billing");
     h.run_steps(3);
@@ -220,7 +219,7 @@ fn retired_by_another_client_its_page_and_dialog_close() {
 
 #[test]
 fn mains_proposal_is_a_line_on_home_that_opens_the_brief() {
-    let (mut h, _, tx) = harness(true, false);
+    let (mut h, _, tx) = harness(true);
     let mut d = brief("d9", "x", true);
     d["key"] = json!("orch:billing");
     d["agent"] = json!("orchestrator");
@@ -265,7 +264,7 @@ fn check(name: &str, img: &image::RgbaImage, stale: &mut Vec<String>) {
 #[test]
 fn retire_screenshots_dark_and_light() {
     let mut stale = vec![];
-    let (mut h, _, _) = harness(true, true);
+    let (mut h, _, _) = harness(true);
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {
         if theme == "light" {

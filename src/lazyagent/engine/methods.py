@@ -358,7 +358,7 @@ class EngineMethods:
     def _actor(self, params: dict) -> str:
         """The timeline actor of a call (``user``, ``orchestrator``,
         ``agent:<id>``); ``engine`` for a token whose agent is gone, which
-        these calls never refused."""
+        these calls refuse only with ``[hierarchy] enabled``."""
         try:
             role, slot = self._caller(params)
         except ValueError:
@@ -413,17 +413,23 @@ class EngineMethods:
             return None
         return hierarchy_mod.slot_orchestrator(slot)
 
+    def _acting(self, params: dict) -> str | None:
+        """The project (or part) orchestrator that calls; None for anyone
+        else. A token whose agent is gone is refused, as it may have been a
+        project's; with ``[hierarchy]`` off there is no scope to pass, and
+        the call goes through as it always did."""
+        if not hierarchy_mod.enabled(self._engine):
+            return None
+        _, slot = self._caller(params)
+        return self._project_caller(slot)
+
     def _scoped(self, params: dict, worktree_path: str) -> str | None:
         """For a project orchestrator's call: raise unless ``worktree_path``
-        is one of its items; returns its id (None for anyone else)."""
-        try:
-            _, slot = self._caller(params)
-        except ValueError:
-            return None
-        acting = self._project_caller(slot)
+        is one of its items, or its own or a part's session; returns its id
+        (None for anyone else)."""
+        acting = self._acting(params)
         if acting is not None:
-            hierarchy_mod.check_scope(
-                self._engine, acting, self._engine.status.key_of(worktree_path), worktree_path)
+            hierarchy_mod.check_path(self._engine, acting, worktree_path)
         return acting
 
     def _owner_base(self, params: dict) -> str | None:
@@ -1011,12 +1017,8 @@ class EngineMethods:
 
     def _scoped_restorable(self, params: dict) -> None:
         """A project orchestrator names the restorable agents (``ids``), and
-        each is in one of its worktrees."""
-        try:
-            _, slot = self._caller(params)
-        except ValueError:
-            return
-        acting = self._project_caller(slot)
+        each is in one of its worktrees (or is its own or a part's session)."""
+        acting = self._acting(params)
         if acting is None:
             return
         ids = self._ids(params)
@@ -1028,9 +1030,7 @@ class EngineMethods:
             entry = entries.get(entry_id)
             if entry is None:
                 continue
-            hierarchy_mod.check_scope(self._engine, acting,
-                                      self._engine.status.key_of(entry.worktree_path),
-                                      entry.worktree_path)
+            hierarchy_mod.check_path(self._engine, acting, entry.worktree_path)
 
     # ------------------------------------------------------------------
     # Session notes (proposal 0011)
@@ -1050,9 +1050,10 @@ class EngineMethods:
         The target is ``worktree_path`` (+ ``agent_id`` unless it has one
         agent) when given, else the calling agent (its ``caller`` token).
         The writer is the agent itself (its own notes), the orchestrator
-        (only with the orchestrator agent's token) or the user (a caller
-        with no token: a client, or a session lazyagent did not spawn);
-        another agent's token may read but not write.
+        (only with the orchestrator agent's token; a project's or a part's
+        within its scope) or the user (a caller with no token: a client, or
+        a session lazyagent did not spawn); another agent's token may read
+        but not write.
         """
         role, caller_slot = self._caller(params)
         worktree_path = params.get("worktree_path") or ""
@@ -1082,6 +1083,9 @@ class EngineMethods:
         elif caller_slot == slot:
             by = AGENT_BY
         elif role == ORCHESTRATOR_BY:
+            by = ORCHESTRATOR_BY
+        elif writing and (acting := self._project_caller(caller_slot)) is not None:
+            hierarchy_mod.check_path(self._engine, acting, slot[0])
             by = ORCHESTRATOR_BY
         elif writing:
             raise ValueError(

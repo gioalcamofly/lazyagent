@@ -142,7 +142,7 @@ fn home(dark: bool, width: f32, height: f32) -> Harness<'static, App> {
     let caps = caps();
     let (mut app, tx) = engine_home(&caps);
     app.state.look_from = now;
-    let mut h = Harness::builder().with_size([width, height]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([width, height]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     if dark != (h.state().state.theme.kind == ThemeKind::Dark) {
         let ctx = h.ctx.clone();
