@@ -415,15 +415,15 @@ class EngineMethods:
 
     def _scoped(self, params: dict, worktree_path: str) -> str | None:
         """For a project orchestrator's call: raise unless ``worktree_path``
-        is one of its items; returns its id (None for anyone else)."""
+        is one of its items, or its own or a part's session; returns its id
+        (None for anyone else)."""
         try:
             _, slot = self._caller(params)
         except ValueError:
             return None
         acting = self._project_caller(slot)
         if acting is not None:
-            hierarchy_mod.check_scope(
-                self._engine, acting, self._engine.status.key_of(worktree_path), worktree_path)
+            hierarchy_mod.check_path(self._engine, acting, worktree_path)
         return acting
 
     def _owner_base(self, params: dict) -> str | None:
@@ -1011,7 +1011,7 @@ class EngineMethods:
 
     def _scoped_restorable(self, params: dict) -> None:
         """A project orchestrator names the restorable agents (``ids``), and
-        each is in one of its worktrees."""
+        each is in one of its worktrees (or is its own or a part's session)."""
         try:
             _, slot = self._caller(params)
         except ValueError:
@@ -1028,9 +1028,7 @@ class EngineMethods:
             entry = entries.get(entry_id)
             if entry is None:
                 continue
-            hierarchy_mod.check_scope(self._engine, acting,
-                                      self._engine.status.key_of(entry.worktree_path),
-                                      entry.worktree_path)
+            hierarchy_mod.check_path(self._engine, acting, entry.worktree_path)
 
     # ------------------------------------------------------------------
     # Session notes (proposal 0011)
