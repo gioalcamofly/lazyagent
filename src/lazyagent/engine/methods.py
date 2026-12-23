@@ -16,7 +16,8 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from lazyagent import diagnostics as diag
@@ -367,21 +368,43 @@ class EngineMethods:
             return hierarchy_mod.ref(project)
         return overlay_mod.actor_of(role, slot[1] if slot is not None else "")
 
-    def _record_owner(self, params: dict, branch: str) -> None:
-        """Default the new worktree's owner from its creator (proposal 0015;
-        nothing while [hierarchy] is off). A token whose agent is gone
-        counts as the user's."""
+    @contextmanager
+    def _owning(self, params: dict, branch: str) -> Iterator[None]:
+        """Default the owner of the worktree made inside from its creator
+        (proposal 0015; nothing while [hierarchy] is off).
+
+        It is recorded before the work: a custom create command can take
+        minutes after the worktree is there, and its caller, whose own call
+        timed out, goes on with it. A creation that failed keeps it only if
+        it left a new worktree. A token whose agent is gone is refused: it
+        would give the worktree to main without a word."""
         if not hierarchy_mod.enabled(self._engine):
+            yield
             return
         from lazyagent.engine.status import repo_name
 
+        role, slot = self._caller(params)
+
+        def exists() -> bool:
+            return any(wt.branch == branch for wt in self._engine.worktrees)
+
+        key = f"{repo_name(self._engine)}:{branch}"
+        if exists():
+            # Not made here: the creation is about to fail.
+            yield
+            return
+        hierarchy = self._engine.hierarchy
+        hierarchy.load()
+        before = hierarchy.owners.get(key)
+        hierarchy_mod.record_creation(self._engine, key, role, slot)
+        recorded = hierarchy.owners.get(key)
         try:
-            role, slot = self._caller(params)
-        except ValueError:
-            role, slot = USER_BY, None
-        hierarchy_mod.record_creation(
-            self._engine, f"{repo_name(self._engine)}:{branch}", role, slot
-        )
+            yield
+        except Exception:
+            self._engine.refresh_worktrees()
+            if not exists():
+                hierarchy.unrecord(key, recorded, before)
+            raise
 
     def _project_caller(self, slot: tuple[str, str] | None) -> str | None:
         """The project (or part) orchestrator a call comes from (its
@@ -492,10 +515,10 @@ class EngineMethods:
         if base_branch is None:
             base_branch = self._owner_base(params)
 
-        created = await self._engine.create_worktree(
-            branch, base_branch, extra, env=env
-        )
-        self._record_owner(params, created.branch)
+        with self._owning(params, branch):
+            created = await self._engine.create_worktree(
+                branch, base_branch, extra, env=env
+            )
         if created.job_id is not None:
             return {
                 "path": created.path,

@@ -1418,7 +1418,7 @@ lazyagent ships an MCP server (`lazyagent mcp`) that exposes its worktree and ag
 | Tool | What it does |
 |---|---|
 | `list_worktrees` | Worktrees with their agents, statuses and session names |
-| `create_worktree` | New worktree and branch; without `base_branch` it uses `default_branch` when a worktree has it checked out, else the main worktree's branch |
+| `create_worktree` | New worktree and branch; without `base_branch` it uses `default_branch` when a worktree has it checked out, else the main worktree's branch (a project orchestrator's or its agents': the project's base branch) |
 | `remove_worktree` | Remove a worktree (`force` for a dirty one) |
 | `spawn_agent` | Start a new agent (instruction, permission mode, resume mode, label) |
 | `list_agents` / `get_agent_status` | A worktree's agents / one agent's status |
