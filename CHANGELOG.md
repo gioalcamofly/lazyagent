@@ -290,6 +290,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Home (desktop): a brief with long options no longer pushes the detail pane
+  under the list, where the cards and the toolbar covered it. The options wrap,
+  in the pane and in a card opened in place on a narrow window, and the pane
+  keeps its width whatever it holds
 - With `[hierarchy]` on, a worktree a project's or a part's orchestrator makes with
   the MCP `create_worktree` is its own. The tool did not say who called, so the
   worktree went to main and the orchestrator's `spawn_agent` in it was refused;
