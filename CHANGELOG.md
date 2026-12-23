@@ -303,6 +303,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   owner is recorded before a custom create command runs, so it holds while a slow
   bootstrap goes on (or fails after making the worktree), and a call with the token
   of a session that is gone is refused instead of giving the worktree to main
+- With `[hierarchy] enabled`, a project or part orchestrator can no longer
+  read, type into, stop, restore or dismiss agents outside its project over
+  MCP. `read_agent_output`, `send_agent_input`, `stop_agent`, `restore_agents`
+  and `dismiss_restorable` never said who called, so the engine took it for
+  you. The refusal names the owner; `restore_agents` and `dismiss_restorable`
+  need `ids` from such an orchestrator. Its own session and its parts' stay
+  its to drive. You and the main orchestrator can still act on any agent, and
+  the timeline now says which agent or orchestrator stopped or dismissed one,
+  not "user"
 - One approval in Home could show twice on the timeline at the same second
   ("you approved b1c2d3e"): a second press while the PR was still being read was
   recorded too, and Undo then brought back the first. A head already approved is

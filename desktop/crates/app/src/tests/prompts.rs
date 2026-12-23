@@ -208,8 +208,7 @@ fn the_outdated_notice_shows_on_the_menu_bar_and_opens_the_page() {
 #[test]
 fn prompts_screenshots() {
     let (app, _tx) = engine_home(&caps());
-    let mut h =
-        Harness::builder().with_size([1400.0, 880.0]).wgpu().build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1400.0, 880.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     prompts_engine(&h, |p| Ok(json!({"id": p["id"], "written": true})));
     h.run_steps(2);
     h.state_mut().state.open_prompts();

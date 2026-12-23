@@ -12,7 +12,7 @@ fn harness() -> (Harness<'static, App>, Calls, mpsc::Sender<Msg>) {
     app.state.capabilities = Some(caps.iter().map(|c| c.to_string()).collect());
     app.state.inbox_loaded = 3;
     app.state.set_hierarchy(serde_json::from_value(tree()).unwrap());
-    let mut h = Harness::builder().with_size([1100.0, 1200.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1100.0, 1200.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     let calls = fake_engine(&h, |m, _| (m == "orchestrator_list").then(tree));
     h.state_mut().state.view = crate::app::View::Home;
     h.run_steps(3);
