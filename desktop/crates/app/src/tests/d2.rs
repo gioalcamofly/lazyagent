@@ -263,7 +263,7 @@ fn d2_screenshots() {
         worktree("/r/repo", "main", vec![]),
         worktree("/r/repo-f", "feat-filters", vec![agent("a1", "Implementer", "waiting", "s1")]),
     ]);
-    let mut h = Harness::builder().with_size([1400.0, 700.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    let mut h = headless().with_size([1400.0, 700.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     h.run_steps(2);
     let text = "diff --git a/src/filters.py b/src/filters.py\n--- a/src/filters.py\n+++ b/src/filters.py\n@@ -1,6 +1,7 @@\n def matching(rows, criteria):\n-    \"\"\"Returns the rows that match.\"\"\"\n+    \"\"\"Returns the rows that match all criteria within one pass of the list, keeping their order; a row with a missing field never matches, and an empty criteria list matches every row.\"\"\"\n     out = []\n     for row in rows:\n-        if all(c(row) for c in criteria):\n+        if criteria and all(c(row) for c in criteria) or not criteria and row is not None and the_fields_are_present(row):\n             out.append(row)\n     return out\n";
     let parsed = crate::diff::parse(text);

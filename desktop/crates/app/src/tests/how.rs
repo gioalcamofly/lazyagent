@@ -14,7 +14,7 @@ fn with_rules() -> Vec<&'static str> {
 
 /// A tall window: the whole page is laid out, so every row is in the tree.
 fn tall(app: App) -> Harness<'static, App> {
-    Harness::builder().with_size([1400.0, 9000.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app)
+    headless().with_size([1400.0, 9000.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app)
 }
 
 /// The built-in copy with the merge rule's state text changed, as an
@@ -436,9 +436,8 @@ fn shop(width: f32, height: f32) -> (Harness<'static, App>, mpsc::Sender<Msg>) {
     parked["rule"] = json!(7);
     parked["gesture"] = json!({"kind": "park", "at": now - 900.0, "by": "user", "until": "change"});
     parked["needs_you"] = json!({"count": 1, "top": "Question:/home/dev/shop-cart-coupons/a5"});
-    let mut h = Harness::builder()
+    let mut h = headless()
         .with_size([width, height])
-        .wgpu()
         .build_ui_state(|ui, app: &mut App| app.draw(ui), App::new(state, rx, None));
     h.run_steps(2);
     let dd = d.clone();

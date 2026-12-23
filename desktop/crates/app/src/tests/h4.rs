@@ -11,14 +11,13 @@ use super::*;
 use crate::move_dialog::{METHOD, Subject};
 use egui_kittest::kittest::NodeT;
 
-fn harness(gpu: bool) -> (Harness<'static, App>, Calls, mpsc::Sender<Msg>) {
+fn harness() -> (Harness<'static, App>, Calls, mpsc::Sender<Msg>) {
     let (mut app, tx) = app(worktrees());
     app.state.capabilities =
         Some(["status", "actionables", "hierarchy", "decisions", METHOD].iter().map(|c| c.to_string()).collect());
     app.state.inbox_loaded = 3;
     app.state.set_hierarchy(serde_json::from_value(tree()).unwrap());
-    let builder = Harness::builder().with_size([1100.0, 760.0]);
-    let builder = if gpu { builder.wgpu() } else { builder };
+    let builder = headless().with_size([1100.0, 760.0]);
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     let calls = fake_engine(&h, |m, p| match m {
         "orchestrator_list" => Some(tree()),
@@ -52,7 +51,7 @@ fn press_m(h: &mut Harness<'static, App>, sel: &str) {
 
 #[test]
 fn m_lists_every_target_marks_the_mismatches_and_says_the_question_moves() {
-    let (mut h, _, _) = harness(false);
+    let (mut h, _, _) = harness();
     press_m(&mut h, "/r/repo-fix-csv");
     let d = h.state().state.move_dialog.clone().expect("m opens Move to…");
     assert_eq!(d.from, "bugs");
@@ -91,7 +90,7 @@ fn m_lists_every_target_marks_the_mismatches_and_says_the_question_moves() {
 
 #[test]
 fn move_sends_hierarchy_move_with_retarget() {
-    let (mut h, calls, _) = harness(false);
+    let (mut h, calls, _) = harness();
     press_m(&mut h, "/r/repo-fix-csv");
     h.get_by_label("move to billing").click();
     h.run_steps(2);
@@ -112,7 +111,7 @@ fn move_sends_hierarchy_move_with_retarget() {
 
 #[test]
 fn a_refused_move_stays_in_the_dialog_with_the_rule() {
-    let (mut h, _, _) = harness(false);
+    let (mut h, _, _) = harness();
     *h.state().state.conn.fake.lock().unwrap() = Some(Box::new(|method, _| match method {
         "hierarchy_move" => Some(Err(lazyagent_proto::ClientError::Rpc(lazyagent_proto::RpcError {
             code: "VALIDATION_ERROR".into(),
@@ -133,7 +132,7 @@ fn a_refused_move_stays_in_the_dialog_with_the_rule() {
 
 #[test]
 fn a_part_moves_only_to_a_project() {
-    let (mut h, calls, _) = harness(false);
+    let (mut h, calls, _) = harness();
     press_m(&mut h, "orch:billing.api");
     let d = h.state().state.move_dialog.clone().unwrap();
     assert_eq!(d.subject, Subject::Part { id: "billing.api".into() });
@@ -153,7 +152,7 @@ fn a_part_moves_only_to_a_project() {
 
 #[test]
 fn dropping_a_worktree_on_a_card_opens_the_same_confirmation() {
-    let (mut h, calls, _) = harness(false);
+    let (mut h, calls, _) = harness();
     // The pointer enters bugs' card first: its actions show and its rows
     // settle where they are while hovered.
     let first = h.get_by_label("repo-fix-csv").rect().center();
@@ -191,7 +190,7 @@ fn dropping_a_worktree_on_a_card_opens_the_same_confirmation() {
 
 #[test]
 fn hierarchy_changed_reads_the_tree_again() {
-    let (mut h, calls, tx) = harness(false);
+    let (mut h, calls, tx) = harness();
     let before = calls_of(&calls, "orchestrator_list").len();
     tx.send(event(
         "hierarchy.changed",
@@ -225,7 +224,7 @@ fn check(name: &str, img: &image::RgbaImage, stale: &mut Vec<String>) {
 #[test]
 fn h4_screenshots_of_the_move_dialog_dark_and_light() {
     let mut stale = vec![];
-    let (mut h, _, _) = harness(true);
+    let (mut h, _, _) = harness();
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {
         if theme == "light" {

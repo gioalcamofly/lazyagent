@@ -111,7 +111,7 @@ fn caps(create: bool) -> Vec<&'static str> {
     c
 }
 
-pub(super) fn cards(create: bool, list: Option<serde_json::Value>, gpu: bool) -> (Harness<'static, App>, Calls) {
+pub(super) fn cards(create: bool, list: Option<serde_json::Value>) -> (Harness<'static, App>, Calls) {
     let (mut app, tx) = app(worktrees());
     app.state.capabilities = Some(caps(create).iter().map(|c| c.to_string()).collect());
     app.state.inbox_loaded = 3;
@@ -119,8 +119,7 @@ pub(super) fn cards(create: bool, list: Option<serde_json::Value>, gpu: bool) ->
     if let Some(l) = list {
         app.state.set_hierarchy(serde_json::from_value(l).unwrap());
     }
-    let builder = Harness::builder().with_size([1100.0, 760.0]);
-    let builder = if gpu { builder.wgpu() } else { builder };
+    let builder = headless().with_size([1100.0, 760.0]);
     let mut h = builder.build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     let calls = fake_engine(&h, move |m, _| (m == "orchestrator_list").then(|| answer.clone()));
     rows(&tx);
@@ -131,18 +130,18 @@ pub(super) fn cards(create: bool, list: Option<serde_json::Value>, gpu: bool) ->
 #[test]
 fn off_or_main_only_keeps_the_single_list() {
     // Off: the list as it was, and no way to a project.
-    let (h, _) = cards(true, None, false);
+    let (h, _) = cards(true, None);
     h.get_by_label("◆ Orchestrator");
     assert!(h.query_by_label("Orchestrators").is_none());
     assert!(h.query_by_label("+ New project…").is_none());
     assert!(!h.state().state.cards_on());
     let off = json!({"enabled": false, "root": null});
-    let (h, _) = cards(true, Some(off), false);
+    let (h, _) = cards(true, Some(off));
     assert!(h.query_by_label("Orchestrators").is_none());
     // On, main only: still the list, with the first project's link.
     let mut only_main = tree();
     only_main["root"]["children"] = json!([]);
-    let (h, _) = cards(true, Some(only_main), false);
+    let (h, _) = cards(true, Some(only_main));
     h.get_by_label("◆ Orchestrator");
     h.get_by_label("+ New project…");
     assert!(h.query_by_label("Orchestrators").is_none());
@@ -150,7 +149,7 @@ fn off_or_main_only_keeps_the_single_list() {
 
 #[test]
 fn a_card_per_orchestrator_with_parts_inside_and_named_icons() {
-    let (h, _) = cards(true, Some(tree()), false);
+    let (h, _) = cards(true, Some(tree()));
     let s = &h.state().state;
     assert!(s.cards_on());
     h.get_by_label("Orchestrators");
@@ -197,7 +196,7 @@ fn a_card_per_orchestrator_with_parts_inside_and_named_icons() {
 
 #[test]
 fn tab_and_arrows_walk_the_cards_and_fold() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     let sel = |h: &Harness<'static, App>| h.state().state.selected.clone().unwrap();
     let press = |h: &mut Harness<'static, App>, mods: egui::Modifiers, key: egui::Key| {
         h.key_press_modifiers(mods, key);
@@ -255,7 +254,7 @@ fn tab_and_arrows_walk_the_cards_and_fold() {
 
 #[test]
 fn a_click_on_the_fold_button_folds_and_hover_shows_actions() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     h.get_by_label("fold bugs").click();
     h.run_steps(3);
     assert!(h.state().state.saved.sidebar_folded.contains("bugs"));
@@ -272,7 +271,7 @@ fn a_click_on_the_fold_button_folds_and_hover_shows_actions() {
 
 #[test]
 fn the_create_dialog_is_not_available_without_the_method() {
-    let (mut h, calls) = cards(false, Some(tree()), false);
+    let (mut h, calls) = cards(false, Some(tree()));
     // Outside a terminal (the selected worktree's has the keyboard).
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::K);
     h.run_steps(2);
@@ -292,7 +291,7 @@ fn the_create_dialog_is_not_available_without_the_method() {
 
 #[test]
 fn the_create_dialog_sends_orchestrator_create() {
-    let (mut h, calls) = cards(true, Some(tree()), false);
+    let (mut h, calls) = cards(true, Some(tree()));
     h.get_by_label("+ New project…").click();
     h.run_steps(3);
     h.get_by_label("2 of 6 projects used");
@@ -327,7 +326,7 @@ fn the_create_dialog_sends_orchestrator_create() {
 
 #[test]
 fn a_refused_create_stays_in_the_dialog_as_an_error() {
-    let (mut h, _) = cards(true, Some(tree()), false);
+    let (mut h, _) = cards(true, Some(tree()));
     // An engine that refuses parts (a later phase) and reports what it ignores.
     *h.state().state.conn.fake.lock().unwrap() = Some(Box::new(|method, params| match method {
         "orchestrator_create" if params["level"] == "part" => {
@@ -394,7 +393,7 @@ fn sidebar_rect(h: &Harness<'static, App>) -> egui::Rect {
 #[test]
 fn h3_screenshots_per_card_state_dark_and_light() {
     let mut stale = vec![];
-    let (mut h, _) = cards(true, Some(tree()), true);
+    let (mut h, _) = cards(true, Some(tree()));
     let ctx = h.ctx.clone();
     for theme in ["dark", "light"] {
         if theme == "light" {
