@@ -890,6 +890,19 @@ def check_scope(engine: Engine, orch_id: str, key: str | None, what: str) -> Non
         )
 
 
+def check_path(engine: Engine, orch_id: str, path: str) -> None:
+    """:func:`check_scope` for the agents under ``path``: a worktree, or an
+    orchestrator's session (``orch_id``'s own and its parts' are its)."""
+    session = session_orch(path)
+    if session is None:
+        check_scope(engine, orch_id, engine.status.key_of(path), path)
+    elif session not in engine.hierarchy.subtree(orch_id):
+        raise ValueError(
+            f"{path} is orch:{session}'s session, not in orch:{orch_id}'s scope: a project "
+            "or part orchestrator acts only on its own items, worktrees and agents"
+        )
+
+
 def shares(engine: Engine, project_id: str) -> dict[str, int]:
     """A project's caps: ``[hierarchy.shares]``, lowered by its ``limits``."""
     config = engine.config.hierarchy

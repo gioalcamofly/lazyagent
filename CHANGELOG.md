@@ -290,6 +290,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- With `[hierarchy] enabled`, a project or part orchestrator can no longer
+  read, type into, stop, restore or dismiss agents outside its project over
+  MCP. `read_agent_output`, `send_agent_input`, `stop_agent`, `restore_agents`
+  and `dismiss_restorable` never said who called, so the engine took it for
+  you. The refusal names the owner; `restore_agents` and `dismiss_restorable`
+  need `ids` from such an orchestrator. Its own session and its parts' stay
+  its to drive. You and the main orchestrator can still act on any agent, and
+  the timeline now says which agent or orchestrator stopped or dismissed one,
+  not "user"
 - One approval in Home could show twice on the timeline at the same second
   ("you approved b1c2d3e"): a second press while the PR was still being read was
   recorded too, and Undo then brought back the first. A head already approved is

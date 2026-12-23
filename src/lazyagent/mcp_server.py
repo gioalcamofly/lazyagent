@@ -841,7 +841,7 @@ async def stop_agent(
         params["agent_id"] = agent_id
     if notes != "delete":
         params["notes"] = notes
-    return await _get_client().call("stop_agent", params)
+    return await _get_client().call("stop_agent", _add_caller(params))
 
 
 @mcp.tool()
@@ -883,7 +883,7 @@ async def read_agent_output(
     params: dict[str, Any] = {"worktree_path": worktree_path, "lines": lines}
     if agent_id is not None:
         params["agent_id"] = agent_id
-    return await _get_client().call("read_agent_output", params)
+    return await _get_client().call("read_agent_output", _add_caller(params))
 
 
 @mcp.tool()
@@ -929,7 +929,7 @@ async def send_agent_input(
     }
     if agent_id is not None:
         params["agent_id"] = agent_id
-    return await _get_client().call("send_agent_input", params)
+    return await _get_client().call("send_agent_input", _add_caller(params))
 
 
 @mcp.tool()
@@ -1015,7 +1015,8 @@ async def restore_agents(
     conversation.
 
     Args:
-        ids: The ``id`` values from list_restorable to restore. Omit for all.
+        ids: The ``id`` values from list_restorable to restore. Omit for all
+            (a project's orchestrator must name them, only its own).
         permission_mode: Restore every one in this mode instead (see
             spawn_agent); omit for the mode each ran in.
 
@@ -1032,13 +1033,14 @@ async def restore_agents(
         params["ids"] = ids
     if permission_mode is not None:
         params["permission_mode"] = permission_mode
-    return await _get_client().call("restore_agents", params)
+    return await _get_client().call("restore_agents", _add_caller(params))
 
 
 @mcp.tool()
 async def dismiss_restorable(ids: list[str] | None = None) -> dict:
     """Stop offering agents from list_restorable (all of them when ``ids``
-    is omitted), e.g. once their work was finished or redone another way.
+    is omitted; a project's orchestrator must name them, only its own), e.g.
+    once their work was finished or redone another way.
 
     Returns:
         Object with ``dismissed``: the ids no longer offered.
@@ -1046,7 +1048,7 @@ async def dismiss_restorable(ids: list[str] | None = None) -> dict:
     params: dict[str, Any] = {}
     if ids is not None:
         params["ids"] = ids
-    return await _get_client().call("dismiss_restorable", params)
+    return await _get_client().call("dismiss_restorable", _add_caller(params))
 
 
 # ------------------------------------------------------------------
