@@ -460,7 +460,7 @@ class AutoDelegate:
             if attempt["in_flight"] or slot in self._busy or attempt["briefed"] or attempt.get("skip"):
                 continue
             if attempt.get("capped"):
-                if self._engine.spawn_caps.full(self._engine, self._share(slot[0])) is not None:
+                if self._engine.spawn_caps.full(self._engine, self.share(slot[0])) is not None:
                     skipped[slot[0]] = WAITING_SLOT
                     if row is not None:
                         row["auto_delegate"] = WAITING_SLOT
@@ -552,7 +552,7 @@ class AutoDelegate:
             if attempt.get("skip"):
                 continue
             if attempt.get("capped") and engine.spawn_caps.full(
-                    engine, self._share(key)) is not None:
+                    engine, self.share(key)) is not None:
                 skipped[key] = row["auto_delegate"] = WAITING_SLOT
                 continue
             if count >= MAX_ATTEMPTS:
@@ -586,7 +586,7 @@ class AutoDelegate:
         owner = hierarchy_mod.owner_of(engine, key)
         return None if owner == hierarchy_mod.MAIN else owner
 
-    def _share(self, key: str) -> str | None:
+    def share(self, key: str) -> str | None:
         """The project whose share a spawn for ``key`` takes from."""
         owner = self.owner(key)
         return self._engine.hierarchy.project_of(owner) if owner is not None else None
@@ -873,7 +873,7 @@ class AutoDelegate:
             raise NotInMandate(
                 f"spawn worker is not within {hierarchy_mod.ref(owner)}'s mandate")
         caps = engine.spawn_caps
-        reserved = caps.reserve(engine, self._share(key) if key is not None else None)
+        reserved = caps.reserve(engine, self.share(key) if key is not None else None)
         try:
             info = await engine.spawn_agent(path, text, permission_mode=self.permissions(path))
         except BaseException:

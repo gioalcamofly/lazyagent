@@ -349,6 +349,10 @@ provider = "claude"
 # that back), its branch's agent is told, once its turn is over. false: it is
 # only recorded.
 # approvals_to_agent = true
+# When that agent is not running but can be restored, restore it to hear the
+# approval: once per approval, within [orchestrator]'s max_concurrent_agents
+# and max_spawns_per_day. false: it hears it when you restore it.
+# approvals_wake_agent = true
 
 [orchestrator]
 # Caps on spawns made with an agent token (0 turns one off).
@@ -1021,13 +1025,16 @@ base does not.
 An approval from Home or the command line also reaches the branch's agent,
 as one line with the PR, the head, your note and what it is: your approval,
 the same as saying it in its terminal. So it goes on with what your
-instructions tell it to do then. It gets it once its turn is over; an agent
-that is not running gets it when it is restored. With several agents on the
+instructions tell it to do then. It gets it once its turn is over. An agent
+that was not running when you approved is restored to hear it, once per
+approval and within the `[orchestrator]` caps; when a cap is full, or with
+`[inbox] approvals_wake_agent = false`, it gets it when you restore it (the
+line says "not restored" and which cap). With several agents on the
 branch, the one whose status report is on the line gets it, else the oldest.
 With none, nothing is sent and the line says "no agent here to tell". If a
 real commit lands before the agent is told, it is not told: approve the new
 head. Taking an approval back (Undo, Revoke, `--revoke`) is told too, when
-the agent knew. `[inbox] approvals_to_agent = false` turns this off.
+the agent knew (it is restored for that too). `[inbox] approvals_to_agent = false` turns this off.
 
 Every rule asks `pr.mine`: checking out a teammate's branch (to try it,
 or for your review) must not read "waiting for peer review" when you are

@@ -161,6 +161,9 @@ class InboxConfig:
     # with `lazyagent pr approve`, or takes that back
     # (engine/approval_delivery.py).
     approvals_to_agent: bool = True
+    # Restore that agent first when it is not running (within the
+    # [orchestrator] caps, once per approval).
+    approvals_wake_agent: bool = True
 
 
 HANG_SECONDS_MIN = 60
@@ -513,6 +516,8 @@ def _inbox_config(data: object) -> InboxConfig:
         config.hang_seconds = hang
     if isinstance(data.get("approvals_to_agent"), bool):
         config.approvals_to_agent = data["approvals_to_agent"]
+    if isinstance(data.get("approvals_wake_agent"), bool):
+        config.approvals_wake_agent = data["approvals_wake_agent"]
     skip = data.get("auto_delegate_skip_checks")
     if isinstance(skip, list):
         config.auto_delegate_skip_checks = [

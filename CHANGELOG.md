@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   toast, the timeline, Why? and the CLI say where it stands. The worker prompt
   and the lazyagent skill explain the line (update an installed skill with
   `lazyagent prompts install`). `[inbox] approvals_to_agent = false` turns it off
+- An approval whose agent is not running restores it, then tells it: once per
+  approval, within `max_concurrent_agents`, `max_spawns_per_day` and the
+  project's share. When a cap is full nothing is restored and the line says "not
+  restored" and which cap; a head that moved restores nobody. Taking an approval
+  back restores the agent only if it knew of it. `[inbox] approvals_wake_agent =
+  false` keeps the old behaviour: it hears it when you restore it
 - An orchestrator (main, a project's or a part's) can ask you through Home:
   `request_decision` with its token files a decision brief of its own. It shows
   in the inbox under its project (name, colour, filter chip), or on one of its
