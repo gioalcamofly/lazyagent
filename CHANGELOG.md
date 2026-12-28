@@ -296,6 +296,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TASK-123`, `ENG-42`), not only for one hard-coded prefix
 
 ### Fixed
+- Desktop: long names no longer push a side panel over its neighbour. The PR
+  panel (a long check name) and the sidebar (long worktree, agent and part names)
+  grew to their maximum, the PR panel over the worktree; the notes panel's buttons
+  ran out of it when narrow. Check names wrap, the sidebar's names end in "…", and
+  every panel keeps its width whatever it holds. A long agent tab no longer takes
+  the terminal under the PR or notes panel (the tabs scroll sideways), the Diff
+  view's toolbar wraps instead of doing the same to the code, and a header with
+  no room for its buttons no longer starts the terminal under the sidebar
 - Home (desktop): a brief with long options no longer pushes the detail pane
   under the list, where the cards and the toolbar covered it. The options wrap,
   in the pane and in a card opened in place on a narrow window, and the pane

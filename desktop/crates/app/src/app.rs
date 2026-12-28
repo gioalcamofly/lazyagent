@@ -21,7 +21,7 @@ use serde_json::json;
 
 use crate::conn::{Conn, Link, Msg};
 use crate::fonts::{self, FontSet};
-use crate::home_view::F_ROW_FIELDS;
+use crate::home_view::{F_ROW_FIELDS, fixed_column};
 use crate::panes::{Pane, PaneKind};
 use crate::render::Atlas;
 use crate::store::{self, ORCHESTRATOR_KEY, Store};
@@ -1784,10 +1784,13 @@ impl App {
                 let active_tab = s.tabs.get(&w.path);
                 let resp = row(ui, is_sel, &t, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(store::basename(&w.path)).strong());
+                        ui.add(egui::Label::new(RichText::new(store::basename(&w.path)).strong()).truncate());
                         let branch =
                             w.branch.clone().unwrap_or_else(|| format!("detached {}", &w.head[..w.head.len().min(7)]));
-                        ui.add(egui::Label::new(RichText::new(branch).color(t.cyan).small()).truncate());
+                        // A long name takes the line: no room, no branch.
+                        if ui.available_width() > 24.0 {
+                            ui.add(egui::Label::new(RichText::new(branch).color(t.cyan).small()).truncate());
+                        }
                     });
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -1907,7 +1910,7 @@ impl App {
         // Header: the buttons first, right to left, so the names truncate
         // into what they leave instead of running under them.
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        fixed_row(ui, |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !orchestrator {
                     let shown = self.state.shell_shown.contains(&selected);
@@ -2008,7 +2011,7 @@ impl App {
             self.state.tabs.insert(selected.clone(), agents[0].0.clone());
         }
         let active = self.state.tabs.get(&selected).cloned();
-        ui.horizontal(|ui| {
+        tab_row(ui, |ui| {
             for (id, label, status, _) in &agents {
                 let is_active = active.as_deref() == Some(id.as_str());
                 let r = tab(ui, &t, label, status, is_active);
@@ -2111,7 +2114,7 @@ impl App {
             self.state.tabs.insert(key.to_string(), agents[0].0.clone());
         }
         let active = self.state.tabs.get(key).cloned();
-        ui.horizontal(|ui| {
+        tab_row(ui, |ui| {
             for (id, label, status, _) in &agents {
                 let is_active = active.as_deref() == Some(id.as_str());
                 if tab(ui, &t, label, status, is_active).clicked() {
@@ -2396,9 +2399,13 @@ fn agent_line(ui: &mut Ui, t: &Theme, label: &str, status: &str, active: bool) -
         .horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, 14.0), Sense::hover());
             ui.painter().circle_filled(rect.center(), 4.0, t.tone(store::tone(status)));
-            ui.label(RichText::new(label).color(if active { t.text } else { t.text.gamma_multiply(0.85) }));
+            // The status first, from the right: the label elides into what it leaves.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new(store::status_text(status)).small().color(t.tone(store::tone(status))));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let color = if active { t.text } else { t.text.gamma_multiply(0.85) };
+                    ui.add(egui::Label::new(RichText::new(label).color(color)).truncate());
+                });
             });
         })
         .response;
@@ -2406,6 +2413,23 @@ fn agent_line(ui: &mut Ui, t: &Theme, label: &str, status: &str, active: bool) -
         ui.painter().rect_stroke(resp.rect.expand(1.0), 4.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Outside);
     }
     resp.interact(Sense::click())
+}
+
+/// A row that keeps the column's width: buttons that do not fit are cut,
+/// and what is below does not start under the panel on the left.
+fn fixed_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let mut rect = ui.available_rect_before_wrap();
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    row.shrink_clip_rect(rect);
+    row.horizontal(add);
+    rect.max.y = row.min_rect().max.y;
+    ui.advance_cursor_after_rect(rect);
+}
+
+/// The tabs over a terminal. More than fit scroll sideways: a wider row
+/// would take the terminal with it, under the panel on the right.
+fn tab_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::horizontal().id_salt("agent-tabs").show(ui, |ui| ui.horizontal(add));
 }
 
 fn tab(ui: &mut Ui, t: &Theme, label: &str, status: &str, active: bool) -> egui::Response {
@@ -2518,10 +2542,12 @@ impl App {
                 .size_range(200.0..=520.0)
                 .frame(egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0, t.border)))
                 .show(ui, |ui| {
-                    egui::Panel::bottom("sidebar-footer")
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)))
-                        .show(ui, |ui| self.footer(ui));
-                    self.sidebar(ui);
+                    fixed_column(ui, |ui| {
+                        egui::Panel::bottom("sidebar-footer")
+                            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)))
+                            .show(ui, |ui| self.footer(ui));
+                        self.sidebar(ui);
+                    });
                 });
         }
         if self.state.jobs_open && !self.state.jobs.is_empty() {
@@ -2536,7 +2562,7 @@ impl App {
                 .resizable(true)
                 .default_size(320.0)
                 .frame(egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::symmetric(10, 8)))
-                .show(ui, |ui| self.pr_panel(ui));
+                .show(ui, |ui| fixed_column(ui, |ui| self.pr_panel(ui)));
         }
         if self.state.notes_open && self.state.view == View::Worktrees && self.state.seeded {
             egui::Panel::right("notes-panel")
@@ -2544,7 +2570,7 @@ impl App {
                 .default_size(380.0)
                 .size_range(260.0..=760.0)
                 .frame(egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::symmetric(10, 8)))
-                .show(ui, |ui| self.notes_panel(ui));
+                .show(ui, |ui| fixed_column(ui, |ui| self.notes_panel(ui)));
         }
         self.state.terminal_focused = false;
         egui::CentralPanel::default()

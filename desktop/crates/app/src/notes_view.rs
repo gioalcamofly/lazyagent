@@ -537,13 +537,16 @@ impl App {
         let title = key.as_ref().and_then(|(p, a)| self.state.store.agent(p, a)).map(store::agent_label);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Session notes").strong());
-            if let Some(title) = &title {
-                ui.add(egui::Label::new(RichText::new(title).color(t.muted)).truncate());
-            }
+            // The button first, from the right: the title elides into what it leaves.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("✖").on_hover_text("Close (n)").clicked() {
                     self.state.notes_open = false;
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some(title) = &title {
+                        ui.add(egui::Label::new(RichText::new(title).color(t.muted)).truncate());
+                    }
+                });
             });
         });
         ui.separator();
@@ -598,7 +601,7 @@ impl App {
             banner(ui, t.yellow, &t, |ui| {
                 let by = i.by.as_deref().unwrap_or("someone");
                 ui.label(RichText::new(format!("Changed by {by} while you edit (rev {})", i.rev)).color(t.text));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Reload (lose mine)").clicked() {
                         action = Some(Action::Take(i.rev, i.text.clone()));
                     }
@@ -617,7 +620,7 @@ impl App {
                     ))
                     .color(t.text),
                 );
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Overwrite with mine").clicked() {
                         action = Some(Action::Overwrite(c.rev));
                     }
@@ -723,7 +726,7 @@ impl App {
                         match confirming {
                             Some(Confirm::Adopt) => {
                                 ui.label(RichText::new("Replace this agent's notes with them?").color(t.yellow));
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.button("Adopt, replacing mine").clicked() {
                                         act = Some((EarlierClick::Adopt, id.clone()));
                                     }
@@ -734,7 +737,7 @@ impl App {
                             }
                             Some(Confirm::Delete) => {
                                 ui.label(RichText::new("Delete them for good?").color(t.yellow));
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.button("Delete them").clicked() {
                                         act = Some((EarlierClick::Delete, id.clone()));
                                     }
@@ -744,7 +747,7 @@ impl App {
                                 });
                             }
                             None => {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     let shown = e.viewing.as_ref().is_some_and(|(v, _)| *v == id);
                                     if ui.button(if shown { "Hide" } else { "View" }).clicked() {
                                         act = Some((EarlierClick::View, id.clone()));
@@ -849,7 +852,7 @@ fn footer(ui: &mut Ui, t: &Theme, doc: &NotesDoc, meta: &Notes, action: &mut Opt
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 4.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 2.0, t.border);
     ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * frac, 4.0)), 2.0, color);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{size} / {} bytes", meta.max_bytes)).small().color(color));
         if over {
             ui.label(RichText::new("over the cap: condense them").small().color(t.red));
