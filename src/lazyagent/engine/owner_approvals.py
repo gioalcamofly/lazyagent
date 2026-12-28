@@ -22,6 +22,9 @@ since its opening for good.
   a revoke (approval_delivery.py).
 - **Revoke** (Why?, ``lazyagent pr approve --revoke``) drops it; the undo
   of an approval brings back the one it replaced.
+- **Seen**: an ``AUTO_OK`` verdict the user took without a review of their
+  own (engine/owner_review.py) is an approval marked ``seen_auto_ok``, with
+  its ``verdict_id``.
 - **Counting**, off the loop as ``merged_into`` is, once per (approved
   commit, head, base): :meth:`BaseMerges.commits_since`, the real commits
   on the head after the approved one, clean merges of the base left out as
@@ -38,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -142,6 +146,8 @@ def public(record: dict[str, Any], fact: ApprovalFact | None = None,
     out = {k: record.get(k) for k in ("key", "branch", "pr", "sha", "at", "source", "note",
                                       "agent_id")}
     out["has_previous"] = isinstance(record.get("previous"), dict)
+    if record.get("seen_auto_ok"):
+        out.update(seen_auto_ok=True, verdict_id=record.get("verdict_id"))
     if fact is not None:
         out.update(state=fact.state, after=fact.after, merges=fact.merges)
         out["text"] = why_text(pr, fact)
@@ -230,10 +236,13 @@ class OwnerApprovals:
     # --- Recording ---
 
     async def approve(self, key: str, *, source: str, sha: Any = None, note: Any = "",
-                      agent_id: str | None = None) -> dict[str, Any]:
+                      agent_id: str | None = None,
+                      marks: Callable[[PrInfo], dict[str, Any]] | None = None) -> dict[str, Any]:
         """Record the user's approval of ``key``'s PR at its head, read
         again first. ``sha``: the head the user saw (refused when the PR's
-        head is another)."""
+        head is another). ``marks``: what else the record says of the PR as
+        read, or a ``ValueError`` that refuses the approval (a verdict taken
+        as seen, engine/owner_review.py)."""
         engine = self._engine
         if source not in SOURCES:
             raise ValueError(f"source must be one of {', '.join(SOURCES)}")
@@ -254,15 +263,19 @@ class OwnerApprovals:
         if sha is not None and not _sha_matches(sha, head):
             raise ValueError(f"The PR's head is {head[:7]} now, not {sha.strip()[:7]}: it moved "
                              "since you looked. Review it again, then approve.")
+        extra = marks(pr) if marks is not None else {}
+        did = "seen" if extra else "approved"
+        said = "seen by you, AUTO_OK:" if extra else "you approved"
         now = engine.status.clock()
         note = one_line(note, NOTE_CHARS) if note.strip() else ""
         old = self.store.get(key)
         same = old is not None and (old["sha"], old.get("pr")) == (head, pr.number)
         if old is not None and same and (
                 source == "agent" or not note or note == old.get("note")):
+            engine.owner_review.did(key, head, did, source=source)
             return self._again(old, pr, path, source, agent_id)
         record: dict[str, Any] = {"key": key, "branch": wt.branch, "pr": pr.number, "sha": head,
-                                  "at": now, "source": source, "note": note}
+                                  "at": now, "source": source, "note": note, **extra}
         if agent_id:
             record["agent_id"] = agent_id
         if old is not None and same:
@@ -279,8 +292,9 @@ class OwnerApprovals:
         else:
             told = self.delivery.approved(record, path)
         engine.overlay.add(key, "owner_approval", "user" if source != "agent" else
-                           f"agent:{agent_id}", f"you approved {head[:7]}{how[source]}{told}",
+                           f"agent:{agent_id}", f"{said} {head[:7]}{how[source]}{told}",
                            ref=head, at=now)
+        engine.owner_review.did(key, head, did, source=source)
         self._changed()
         out = self._public(record, pr)
         self.delivery.flush()
@@ -323,6 +337,10 @@ class OwnerApprovals:
             del self.store[key]
             text = f"you took back your approval of {r['sha'][:7]}"
         engine.overlay.add(key, "owner_approval", "user", text, ref=r["sha"])
+        if undo:
+            engine.owner_review.undid(key, r["sha"])
+        else:
+            engine.owner_review.did(key, r["sha"], "revoked")
         standing = self.store.get(key)
         self.delivery.revoked(r, standing)
         self._changed()

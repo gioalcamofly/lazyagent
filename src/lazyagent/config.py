@@ -168,6 +168,31 @@ class InboxConfig:
 
 HANG_SECONDS_MIN = 60
 
+DEFAULT_REVIEWER_MODEL = "claude-sonnet-5-5"
+
+
+@dataclass
+class ReviewerConfig:
+    """``[review.reviewer]``: the agent that reads a draft PR before its owner
+    does (engine/owner_review.py)."""
+
+    enabled: bool = False
+    # What it is started with; none, and no reviewer starts. Placeholders:
+    # {pr.number} {pr.url} {pr.head_sha} {pr.base} {item.branch}.
+    instruction: str = ""
+    # A model alias or a full model id, passed to the CLI as it is: this is
+    # the owner's own choice, so [agents] model_ceiling does not clamp it.
+    model: str = DEFAULT_REVIEWER_MODEL
+    # Stopped without a verdict after this long.
+    timeout_min: int = 30
+
+
+@dataclass
+class ReviewConfig:
+    """``[review]``."""
+
+    reviewer: ReviewerConfig = field(default_factory=ReviewerConfig)
+
 
 @dataclass
 class EngineConfig:
@@ -247,6 +272,7 @@ class Config:
     status: StatusConfig = field(default_factory=StatusConfig)
     inbox: InboxConfig = field(default_factory=InboxConfig)
     hierarchy: HierarchyConfig = field(default_factory=HierarchyConfig)
+    review: ReviewConfig = field(default_factory=ReviewConfig)
     default_branch: str = DEFAULT_BRANCH
 
     @property
@@ -379,8 +405,27 @@ def load_config(repo_root: str | Path) -> Config:
         status=_status_config(data.get("status", {})),
         inbox=_inbox_config(data.get("inbox", {})),
         hierarchy=_hierarchy_config(data.get("hierarchy", {})),
+        review=_review_config(data.get("review", {})),
         default_branch=default_branch,
     ))
+
+
+def _review_config(data: object) -> ReviewConfig:
+    """``[review.reviewer]``; a missing or invalid value keeps its default."""
+    config = ReviewConfig()
+    table = data.get("reviewer") if isinstance(data, dict) else None
+    if not isinstance(table, dict):
+        return config
+    reviewer = config.reviewer
+    reviewer.enabled = table.get("enabled") is True
+    for name in ("instruction", "model"):
+        value = table.get(name)
+        if isinstance(value, str) and value.strip():
+            setattr(reviewer, name, value.strip())
+    timeout = table.get("timeout_min")
+    if type(timeout) is int and timeout > 0:
+        reviewer.timeout_min = timeout
+    return config
 
 
 def _hierarchy_config(data: object) -> HierarchyConfig:

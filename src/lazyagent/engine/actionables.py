@@ -941,7 +941,8 @@ class ActionableQueue:
             if data.get("exit_code") != 0:
                 self._jobs = [*self._jobs, JobEnd(job_id, title, data.get("exit_code"))]
                 self._jobs = self._jobs[-MAX_EVENTS:]
-        elif event.event == AGENT_EXITED and data.get("stopped") is False:
+        elif event.event == AGENT_EXITED and data.get("stopped") is False \
+                and data.get("session_id") not in self._engine.owner_review.sessions:
             path, agent_id = data.get("worktree_path", ""), data.get("agent_id", "")
             label = self._labels.get((path, agent_id)) or _default_label(path, agent_id)
             exit_ = Exit(path, agent_id, label, data.get("exit_code"), self.clock(),
@@ -1030,6 +1031,9 @@ class ActionableQueue:
         ids = list(states) + [a for a in engine.agent_ids(path) if a not in states]
         out = []
         for agent_id in ids:
+            if engine.is_reviewer(path, agent_id):
+                # Its asks show with its review (engine/owner_review.py).
+                continue
             state = states.get(agent_id)
             status = state.status.value if state is not None else STARTING
             if status == AgentStatus.NO_AGENT.value:

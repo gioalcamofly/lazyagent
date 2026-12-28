@@ -849,7 +849,7 @@ class AutoDelegate:
                 mailbox.post((path, agent_id), text, tag=tag)
 
         mailbox.drop(tag)  # at most one brief per item waits in the queue
-        live = engine.agent_ids(path)
+        live = engine.worker_ids(path)
         if live:
             agent_id = live[0]
             post(agent_id)

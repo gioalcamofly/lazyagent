@@ -22,6 +22,10 @@ is answered through the engine's ``review_reply`` method, as the
 ``LAZYAGENT_AGENT_TOKEN`` from the environment), and a ``replied ID`` (or
 ``reply failed ID: why``) line is printed.
 
+A line ``verdict PR SHA VERDICT`` in its arguments is reported as a
+reviewer's (``review_verdict_report``), and ``verdict recorded`` (or
+``verdict refused: why``) is printed.
+
 ``--paste`` turns bracketed paste (DECSET 2004) on at startup.
 ``--env=NAME`` prints ``env NAME=<value>`` (``<unset>`` when it is not set)
 before the banner, to show which environment the agent was started with.
@@ -57,6 +61,8 @@ def main() -> int:
             out(f"env {name}={os.environ.get(name, '<unset>')}\r\n")
     out("fake agent ready\r\n")
     review_replies(" ".join(sys.argv[1:]))
+    for arg in sys.argv[1:]:
+        report_verdict(arg)
     out("your turn> ")
 
     pending = b""
@@ -121,6 +127,18 @@ def review_replies(text: str) -> None:
             out(f"replied {comment_id}\r\n")
         except (KeyError, OSError, RuntimeError) as e:
             out(f"reply failed {comment_id}: {e}\r\n")
+
+
+def report_verdict(text: str) -> None:
+    for number, sha, verdict in re.findall(r"^verdict (\d+) (\w+) (\w+)$", text, re.M):
+        try:
+            call("review_verdict_report", {
+                "pr": int(number), "head_sha": sha, "verdict": verdict, "reason": "scripted",
+                "ceiling": "AUTO_OK_POSSIBLE", "caller": os.environ["LAZYAGENT_AGENT_TOKEN"],
+            })
+            out("verdict recorded\r\n")
+        except (KeyError, OSError, RuntimeError) as e:
+            out(f"verdict refused: {e}\r\n")
 
 
 def call(method: str, params: dict) -> object:

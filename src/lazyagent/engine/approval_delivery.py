@@ -127,7 +127,7 @@ class ApprovalDelivery:
         engine = self._engine
         report = engine.overlay.reports.get(key) or {}
         wanted = [a for a in (prefer, report.get("agent")) if a]
-        live = [a for a in engine.agent_ids(path)
+        live = [a for a in engine.worker_ids(path)
                 if (s := engine.get_session(path, a)) is not None and s.running]
         manifest = engine.manifest
         back = [e.agent_id for e in (manifest.restorable.values() if manifest is not None
@@ -415,6 +415,8 @@ class ApprovalDelivery:
                 and not mailbox.has(f"approval:{record['key']}")
             if typing or mailbox.ready(slot):
                 return f"{agent} is being told"
+            if self._engine.owner_review.holds(slot):
+                return f"{agent} gets it once the reviewer is done"
             return f"{agent} gets it when its turn is over"
         if state == "gone":
             if f"approval:{record['key']}" in self._waking or d.get("wake") and self._pick(

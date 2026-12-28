@@ -55,11 +55,20 @@ back: ..." undoes it.
 """
 
 
+# With [review.reviewer] enabled: no reviewer starts before the summary.
+SUMMARY_LINE = """\
+- When your draft PR is ready for the user's review, call status_report with \
+summary: what changed, why, how you checked it and what to look at (markdown, \
+at most 1500 characters; artifact_url for a longer page). A reviewer agent then \
+reads the PR; leave the worktree clean and pushed.
+"""
+
+
 def compose_worker_preamble(config: Config) -> str | None:
     """The preamble text, or None when ``worker_preamble = ""`` turns it off."""
     text = config.agent.worker_preamble
     if text is None:
-        return DEFAULT_WORKER_PREAMBLE
+        return DEFAULT_WORKER_PREAMBLE + (SUMMARY_LINE if config.review.reviewer.enabled else "")
     return text if text.strip() else None
 
 

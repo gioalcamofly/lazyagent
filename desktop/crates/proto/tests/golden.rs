@@ -145,7 +145,9 @@ fn every_success_fixture_of_a_method_we_use_decodes_losslessly() {
             "ci_attest" => continue,
             // R3d: Home's Approve (⇧A) and Why?'s Revoke; the agent's
             // owner_approve goes through MCP.
-            "owner_approve" | "owner_approval_revoke" => round_trip::<OwnerApproval>(case, result),
+            "owner_approve" | "owner_approval_revoke" | "owner_seen" => round_trip::<OwnerApproval>(case, result),
+            // The reviewer agent's, through MCP.
+            "review_verdict_report" => continue,
             // The Prompts page: decoded (it reads only part of the payload).
             "prompts_status" => {
                 let st: PromptsStatus = serde_json::from_value(result.clone()).unwrap();
