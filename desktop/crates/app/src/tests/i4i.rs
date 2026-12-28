@@ -122,7 +122,7 @@ fn why_and_notes_live_under_more_and_their_keys_still_show() {
         &crate::home_view::KeysCtx { delegation: true, gestures: true, pass: true, why: true, ..Default::default() },
         Some(&line),
     );
-    let all = crate::home_view::hint_keys(true, true, false, false, false);
+    let all = crate::home_view::hint_keys(true, true, false, false, false, false);
     assert!(keys.contains("n notes") || all.contains("n notes"), "{keys} / {all}");
     assert!(keys.contains("w why") || all.contains("w why"), "{keys} / {all}");
 }

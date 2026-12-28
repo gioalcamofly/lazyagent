@@ -136,6 +136,11 @@ fn every_success_fixture_of_a_method_we_use_decodes_losslessly() {
                     assert_eq!(item.rule.id, "merge");
                     assert!(!item.above.is_empty() && !item.facts.is_empty());
                 }
+                if let Some(risk) = result.get("risk_review") {
+                    round_trip::<RiskReview>(case, risk);
+                    round_trip::<WorkSummary>(case, &result["summary"]);
+                    assert!(e.risk_review.is_some_and(|r| r.record.is_some()), "{case}");
+                }
             }
             // The user's (CLI, the banner).
             "rules_allow" => continue,

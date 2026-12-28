@@ -128,6 +128,15 @@ class InProcessBackend(Backend):
 
         return sidebar_cards(self.engine)
 
+    async def review_row(self, path: str) -> dict[str, Any] | None:
+        key = self.engine.status.key_of(path)
+        return self.engine.status.row(key) if key is not None else None
+
+    async def owner_seen(self, key: str, sha: str) -> dict[str, Any]:
+        out = await self.engine.owner_review.seen(key, sha=sha, source="home")
+        self.engine.status.flush()
+        return out
+
     async def restore_agents(
         self, ids: list[str] | None = None
     ) -> dict[str, list[dict[str, Any]]]:

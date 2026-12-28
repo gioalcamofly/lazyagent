@@ -234,6 +234,11 @@
             "where": "home"
           },
           {
+            "does": "On a PR the reviewer says is AUTO_OK: seen, approve this head (Undo 5 s)",
+            "keys": "\u21e7S",
+            "where": "home"
+          },
+          {
             "does": "On an expanded brief (or one opened with Answer here): answer",
             "keys": "Ctrl+Enter",
             "where": "home"

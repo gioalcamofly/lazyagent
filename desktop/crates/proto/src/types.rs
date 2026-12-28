@@ -753,6 +753,123 @@ pub struct StatusRow {
     /// orchestrator (feature `hierarchy`, phase H5); absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalated: Option<RowEscalated>,
+    /// The agent's summary of its work (feature `owner_review`); absent
+    /// while it reported none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<WorkSummary>,
+    /// The reviewer agent on the PR and its verdict (feature
+    /// `owner_review`); absent when there is nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_review: Option<RiskReview>,
+}
+
+/// What the branch's agent says it did (`status_report summary`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkSummary {
+    /// Markdown.
+    pub text: String,
+    #[serde(default)]
+    pub artifact_url: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub at: f64,
+}
+
+/// A row's `risk_review`: how far the reviewer agent is on the PR's head.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RiskReview {
+    /// `waiting` · `running` · `verdict` · `stale` · `failed`.
+    pub state: String,
+    /// That state for people.
+    #[serde(default)]
+    pub text: String,
+    /// The reviewer, while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<f64>,
+    /// The newest verdict; `stale` when it is of an older head.
+    #[serde(default)]
+    pub verdict: Option<RiskVerdict>,
+    /// The user may take it as seen (`owner_seen`): an `AUTO_OK` of the
+    /// current head, with a summary, not approved yet.
+    #[serde(default)]
+    pub seen_ok: bool,
+    /// The whole verdict (`rules_explain` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<RiskRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RiskVerdict {
+    pub id: String,
+    /// `AUTO_OK` · `FOCUSED` · `FULL` · `NOT_READY`.
+    pub verdict: String,
+    #[serde(default)]
+    pub reason: String,
+    pub sha: String,
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default)]
+    pub stale: bool,
+    /// How many of each the record holds.
+    #[serde(default)]
+    pub critical_paths: u32,
+    #[serde(default)]
+    pub questions: u32,
+    #[serde(default)]
+    pub overrides: Vec<StageOverride>,
+}
+
+/// A verdict in full, as the engine keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RiskRecord {
+    pub id: String,
+    #[serde(default)]
+    pub critical_paths: Vec<CriticalPath>,
+    #[serde(default)]
+    pub questions: Vec<ReviewQuestion>,
+    /// What a `NOT_READY` waits for.
+    #[serde(default)]
+    pub missing: Vec<String>,
+    /// The rest as sent (gates, ceiling, model, reviewer, …).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CriticalPath {
+    pub path: String,
+    /// `10-40`, or empty: the whole file.
+    #[serde(default)]
+    pub lines: String,
+    #[serde(default)]
+    pub gate: String,
+    /// What to look at there.
+    #[serde(default)]
+    pub check: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewQuestion {
+    pub id: String,
+    #[serde(default)]
+    pub file_line: String,
+    pub text: String,
+    /// The PR's author (the agent) can clear it without the user.
+    #[serde(default)]
+    pub author_clearable: bool,
+}
+
+/// One of the team's own checks this earlier stage judged by another value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StageOverride {
+    pub check: String,
+    #[serde(default)]
+    pub team_value: String,
+    #[serde(default)]
+    pub stage_value: String,
 }
 
 /// Who escalated a row's brief to the user (`status_row.escalated`).
@@ -2389,6 +2506,9 @@ pub struct RulesExplain {
     /// `owner_approve`): Why? shows it with Revoke.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_approval: Option<OwnerApproval>,
+    /// The reviewer agent's verdict in full (feature `owner_review`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_review: Option<RiskReview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

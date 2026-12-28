@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `artifact_url`; new MCP tool `review_verdict_report`; new facts `pr.verdict`,
   `pr.verdict_paths`, `pr.verdict_sha`, `pr.verdict_stale`, `pr.base_is_project`, `item.summary`;
   protocol feature `owner_review`. Off by default
+- The reviewer's verdict in the UI: Home's lines have it as a badge, and their
+  details a card with the agent's summary first, then the verdict, the critical
+  paths (each opens the diff at its lines) and the questions. "Seen · approve
+  this head" (⇧S) takes an `AUTO_OK` as your approval; it shows only when it
+  can be taken. The terminal UI shows the summary and the verdict above the PR,
+  with the same action on `S`
+- "Resume last" in a worktree where a reviewer ran resumes the branch's agent's
+  conversation, never the reviewer's; when it is not known, it is refused
 - A rule of yours can hand its item to the branch's agent: `[rule.delegate]`
   with a `brief` (your text, with facts as `{pr.number}` placeholders) and an
   optional `once` (what it fires once for; the PR's head by default). Opt in

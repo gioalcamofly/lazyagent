@@ -194,6 +194,7 @@ Claude Code holds a message from a session in another permission mode until a hu
 | `s` | Spawn an agent in the selected worktree (adds a tab) |
 | `x` | Stop the active agent tab |
 | `R` | Restore the agents an earlier engine ran |
+| `S` | Take the reviewer's `AUTO_OK` of the selected worktree's PR as seen: approve its head |
 | `c` | Create new worktree |
 | `d` | Remove selected worktree |
 | `r` | Refresh worktree list (and every git status) |
@@ -1463,6 +1464,17 @@ approval of that head, marked as given on the verdict, told to the agent like
 any other. It is refused unless the head's verdict is `AUTO_OK`, there is a
 summary and the reviewer is on. Any other verdict: review, then approve. Any
 new head, a merge of the base too, makes a verdict stale.
+
+In the desktop's Home the line has the verdict as a badge, and its details a
+card: the summary first, then the verdict, each critical path (a click opens
+the diff at those lines) and the questions, with those the branch's agent can
+clear marked. "Seen · approve this head" (⇧S, Undo 5 s) is there only when it
+can be taken. The terminal UI shows the summary and the verdict above the PR,
+and `S` takes it after a confirmation.
+
+**Resume last** in a worktree where a reviewer ran resumes the branch's agent's
+own conversation, not the reviewer's. When lazyagent does not know which one
+that is, it says so instead: pick it, or start a new one.
 
 Verdicts are kept for 180 days in lazyagent's state directory, after the
 worktree is gone too, each with what you did on that head: seen, approved,

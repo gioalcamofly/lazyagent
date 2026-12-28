@@ -1194,6 +1194,10 @@ class Engine:
             raise ValueError(f"Unknown worktree: {worktree_path}")
         if resume_last:
             self._check_continue_in_root(worktree_path, provider_name)
+            # Its worker's, where a reviewer's may be the directory's last.
+            resume_conversation = self.owner_review.worker_conversation(
+                worktree_path, provider_name
+            )
 
         key = worktree_path
         if not agent_id or agent_id in self._agents.get(key, {}):
@@ -1254,6 +1258,7 @@ class Engine:
         if reviewer:
             self._notes_gc()
             return info
+        self.owner_review.worker_started(key, agent_id, resume_conversation)
         self._remember(
             info,
             provider_name,
@@ -2215,6 +2220,8 @@ class Engine:
     def _note_conversation(self, key: str, agent_id: str) -> None:
         session = self.get_session(key, agent_id)
         conversation = session.conversation_id if session is not None else None
+        if conversation and not self.is_reviewer(key, agent_id):
+            self.owner_review.note_worker(key, agent_id, conversation)
         notes_id = self._notes_ids.get((key, agent_id))
         if notes_id and self.notes is not None:
             if conversation:

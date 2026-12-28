@@ -183,6 +183,8 @@ pub struct State {
     pub timelines: HashMap<String, StatusTimeline>,
     /// The failed log of an expanded CI line (`ci_log_summary`), by work
     /// item, with the run (id, attempt) it was read for; None while asked.
+    /// The reviewers' verdicts in full, by work item (home_view/review.rs).
+    pub risks: crate::home_view::review::RiskRecords,
     pub ci_logs: HashMap<String, ((i64, i64), Option<lazyagent_proto::types::CiLogSummary>)>,
     /// Whether the user counts as present (feature `first_responder`).
     pub presence: Option<Presence>,
@@ -323,6 +325,7 @@ impl State {
             decision: None,
             explains: HashMap::new(),
             timelines: HashMap::new(),
+            risks: HashMap::new(),
             ci_logs: HashMap::new(),
             presence: None,
             presence_reported: f64::NEG_INFINITY,

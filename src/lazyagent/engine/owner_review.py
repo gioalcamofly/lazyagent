@@ -26,6 +26,9 @@ then starts a **reviewer**: a second agent in the same worktree (kind
   so the tree it reads stays still. It is stopped once its verdict is in,
   after ``timeout_min``, when the PR's head (or the worktree's) moves, when
   the PR stops being a draft waiting for the user, or when the user approves.
+- **Resume last** of the worker (:meth:`worker_conversation`): the CLI's last
+  conversation in that directory may be the reviewer's, so once one ran there
+  the worker's own is resumed by its id; when that is unknown, it is refused.
 - **Verdicts** are kept apart from the overlay, which forgets an item a day
   after its worktree goes: ``state_dir/verdicts/<repo hash>.json``, by work
   item and head, for :data:`KEEP`. Each also records what the user did on
@@ -55,7 +58,7 @@ from lazyagent.engine.events import AGENT_EXITED
 from lazyagent.engine.notes import _atomic_write
 from lazyagent.engine.overlay import one_line
 from lazyagent.engine.runtime import repo_digest, state_dir
-from lazyagent.engine.types import REVIEWER_KIND
+from lazyagent.engine.types import AGENT_KIND, REVIEWER_KIND
 
 if TYPE_CHECKING:
     from lazyagent.engine.engine import Engine
@@ -242,6 +245,10 @@ class VerdictStore:
         self.records: dict[str, dict[str, dict[str, Any]]] = {}
         # work item → {sha, count, ended}: the reviewers started on its head.
         self.attempts: dict[str, dict[str, Any]] = {}
+        # worktree path → {provider, conversation, fresh, at}, where a reviewer
+        # ran: the worker's conversation (None: unknown), and whether a worker
+        # started there since.
+        self.workers: dict[str, dict[str, Any]] = {}
         self.next_id = 1
         self._path: Path | None = None
 
@@ -268,6 +275,12 @@ class VerdictStore:
                     and type(a.get("count")) is int and isinstance(a.get("at"), (int, float)) \
                     and now - a["at"] < KEEP:
                 self.attempts[key] = a
+        workers = data.get("workers")
+        for path, w in (workers.items() if isinstance(workers, dict) else ()):
+            if isinstance(w, dict) and isinstance(w.get("provider"), str) \
+                    and isinstance(w.get("conversation"), (str, type(None))) \
+                    and isinstance(w.get("at"), (int, float)) and now - w["at"] < KEEP:
+                self.workers[path] = w
         if type(data.get("next_id")) is int:
             self.next_id = data["next_id"]
 
@@ -275,7 +288,7 @@ class VerdictStore:
         if self._path is None:
             return
         data = {"version": VERSION, "next_id": self.next_id, "verdicts": self.records,
-                "attempts": self.attempts}
+                "attempts": self.attempts, "workers": self.workers}
         try:
             self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(self._path.parent, 0o700)
@@ -317,6 +330,10 @@ class OwnerReview:
         self._refused: dict[str, tuple[str, str, float]] = {}
         # Every reviewer session of this engine: their exits are no one's news.
         self.sessions: set[str] = set()
+        # Each worker's conversation as last noted, and each worktree's last
+        # one (an ended agent's notes, which have it too, go when empty).
+        self._noted: dict[tuple[str, str], str] = {}
+        self._last: dict[str, str] = {}
         engine.events.subscribe(self._on_exit, (AGENT_EXITED,))
 
     @property
@@ -485,6 +502,7 @@ class OwnerReview:
             self._capped(key, pr.head_sha, str(e), now)
             return
         tries = self._attempt(key, pr.head_sha, now)
+        self._keep_worker(path, now)
         try:
             info = await engine.spawn_agent(
                 path, fill(self.config.instruction, pr, wt.branch if wt is not None else None),
@@ -606,6 +624,75 @@ class OwnerReview:
             again = "" if run.attempt >= MAX_ATTEMPTS else ": one more try"
             self._no_verdict(run, "it ended without a verdict")
             self._add(run.key, "reviewer", f"reviewer ended without a verdict{again}", run.head)
+
+    # --- The worker's conversation, for its "resume last" ---
+
+    def _keep_worker(self, path: str, now: float) -> None:
+        """A reviewer starts in ``path``: keep which conversation is the
+        worker's (the live one's, else the last to end there)."""
+        engine = self._engine
+        provider = engine.config.agent.provider
+        for agent_id in engine.worker_ids(path):
+            conversation = getattr(engine.get_session(path, agent_id), "conversation_id", None)
+            if conversation:
+                self.note_worker(path, agent_id, conversation)
+        found = self._last.get(path)
+        if found is None and engine.manifest is not None:
+            ended = [e for e in engine.manifest.restorable.values()
+                     if e.worktree_path == path and e.kind == AGENT_KIND
+                     and e.provider == provider and e.conversation_id]
+            if ended:
+                found = max(ended, key=lambda e: e.started_at).conversation_id
+        if found is None and engine.notes is not None:
+            metas = [m for m in engine.notes.list()
+                     if m.worktree_path == path and m.kind == AGENT_KIND and m.conversation_id]
+            if metas:
+                found = max(metas, key=lambda m: m.ended_at or m.updated_at).conversation_id
+        before = self.store.workers.get(path) or {}
+        if found is None and before.get("provider") == provider:
+            found = before["conversation"]
+        self.store.workers[path] = {"provider": provider, "conversation": found,
+                                    "fresh": False, "at": now}
+        self.store.save()
+
+    def worker_started(self, path: str, agent_id: str, conversation: str | None) -> None:
+        """A worker started in ``path``; ``conversation``: the one it
+        resumed, when known."""
+        self._noted.pop((path, agent_id), None)
+        self._last.pop(path, None)
+        if conversation:
+            self._last[path] = conversation
+        kept = self.store.workers.get(path)
+        if kept is not None:
+            kept.update(conversation=conversation, fresh=True)
+            self.store.save()
+
+    def note_worker(self, path: str, agent_id: str, conversation: str) -> None:
+        """A live worker of ``path`` is on ``conversation`` (on each poll)."""
+        if self._noted.get((path, agent_id)) == conversation:
+            return
+        self._noted[(path, agent_id)] = self._last[path] = conversation
+        kept = self.store.workers.get(path)
+        if kept is not None and kept["conversation"] != conversation:
+            kept["conversation"] = conversation
+            self.store.save()
+
+    def worker_conversation(self, path: str, provider: str) -> str | None:
+        """The conversation a worker's "resume last" in ``path`` resumes; None:
+        the provider's last one there, which is no reviewer's. ValueError when
+        that one may be a reviewer's and the worker's is not known."""
+        kept = self.store.workers.get(path)
+        if kept is None or kept["provider"] != provider:
+            return None
+        if kept["conversation"]:
+            return kept["conversation"]
+        if kept.get("fresh") and provider != "claude":
+            # Only Claude says which conversation it is on. A worker that
+            # started after the reviewer has the last one.
+            return None
+        raise ValueError(
+            "The last conversation in this worktree may be its reviewer's, and the agent's own "
+            "is not known. Pick it (resume_mode=pick), or start a new one (resume_mode=new)")
 
     # --- Its verdict ---
 
