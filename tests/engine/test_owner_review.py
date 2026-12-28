@@ -14,7 +14,6 @@ from lazyagent.config import (
     Config, HierarchyConfig, OrchestratorConfig, ReviewConfig, ReviewerConfig, load_config,
 )
 from lazyagent.engine import owner_review
-from lazyagent.engine.events import AGENT_EXITED
 from lazyagent.engine.methods import EngineMethods
 from lazyagent.engine.owner_review import VerdictStore, check_verdict, verdicts_path
 from lazyagent.engine.rules.facts import FACTS, UNKNOWN, RowContext
@@ -183,6 +182,17 @@ async def test_a_reviewer_starts_in_the_same_worktree_with_its_own_notes(rig):
     assert [a["id"] for a in row["agents"]] == [a1]
 
 
+async def test_the_notes_of_a_worker_that_ended_are_kept(rig):
+    a1 = await rig.worker()
+    await rig.call("notes_append", a1, section="Goal", text="the worker's")
+    notes_id = (await rig.call("notes_get", a1))["notes_id"]
+    _exit(rig, a1, stopped=False)
+    await rig.step()
+    [agent_id] = rig.reviewers
+    assert (await rig.call("notes_get", agent_id))["notes_id"] != notes_id
+    assert "the worker's" in rig.engine.notes.get(notes_id).text
+
+
 @pytest.mark.parametrize("spoil, why", [
     (lambda r: r.engine.overlay.summaries.clear(), "has not reported a summary"),
     (lambda r: r.state("a1", "running"), "agent a1 is working"),
@@ -319,15 +329,11 @@ async def test_it_times_out_and_is_tried_once_more(monkeypatch):
 
 
 def _exit(rig: Rig, agent_id: str, *, stopped: bool) -> None:
-    info = rig.engine.get_agent(FEAT, agent_id)
+    """It ends by itself, or the user stops it."""
     if stopped:
         rig.engine.stop_agent(FEAT, agent_id, by="user")
-        return
-    rig.engine._agents[FEAT].pop(agent_id)
-    rig.engine.registry.states[FEAT].pop(agent_id, None)
-    rig.engine.events.emit(AGENT_EXITED, {
-        "worktree_path": FEAT, "agent_id": agent_id, "session_id": info.session_id,
-        "exit_code": 0, "stopped": False})
+    else:
+        rig.engine._forget_agent(FEAT, agent_id, 0, stopped=False)
 
 
 async def test_one_that_ends_without_a_verdict_gets_one_retry(rig):
@@ -526,6 +532,7 @@ async def test_base_is_project_reads_the_hierarchy_not_names(monkeypatch):
     records = rig.engine.hierarchy
     records.create("billing", level="project", title="Billing", kind="project",
                    base_branch="work/x")
+    assert fact(rig, "pr.base_is_project") is False  # another branch
     rig.pr(base_ref="work/x")
     assert fact(rig, "pr.base_is_project") is True
     records.records["billing"].state = "retired"
