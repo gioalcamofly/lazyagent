@@ -42,6 +42,7 @@ use crate::theme::Theme;
 pub(crate) mod card;
 mod detail;
 mod pane;
+pub(crate) mod review;
 #[cfg(test)]
 pub use detail::split_texts;
 #[cfg(test)]
@@ -139,6 +140,12 @@ enum Act {
     Pass(Line),
     /// Approve the PR's head shown (R3d).
     OwnerApprove(Line),
+    /// Take the reviewer's AUTO_OK of the head shown as seen.
+    TakeSeen(Line),
+    /// The worktree's diff, at a file and its lines.
+    DiffAt(Line, String, Option<(u32, u32)>),
+    /// Read the line's verdict again (its key).
+    RiskAgain(String),
     TakeBack(Line),
     SendCi(Line),
     CiLog(String, (i64, i64)),
@@ -229,6 +236,8 @@ pub const F_CLOSE_STOP: &str = "close_stop";
 /// I4j: row updates carry the opt-in fields; Delegate restores or spawns
 /// the agent in the engine's one step.
 pub const F_ROW_FIELDS: &str = "row_fields_events";
+/// Risk-based owner review: summaries, the reviewer's verdicts, Seen.
+pub const F_OWNER_REVIEW: &str = "owner_review";
 pub const F_DELEGATE_START: &str = "delegate_start";
 
 fn zone_name(zone: Zone) -> &'static str {
@@ -424,6 +433,8 @@ impl State {
         } else if !after_g && take(Modifiers::SHIFT, Key::A) {
             // ⇧A before a: a shortcut without Shift also takes Shift.
             self.approve_head(&line);
+        } else if self.has(F_OWNER_REVIEW) && take(Modifiers::SHIFT, Key::S) {
+            self.take_seen(&line);
         } else if approval && !after_g && take(Modifiers::NONE, Key::A) {
             // (g a is Home: the g came first.)
             self.answer_approval(&line, true);
@@ -1281,30 +1292,39 @@ impl State {
             self.toast(Severity::Info, "⇧A approves your own PR while it waits for your review: not this line.");
             return;
         };
-        let short = a.sha[..a.sha.len().min(7)].to_string();
         if a.approved {
+            let short = &a.sha[..a.sha.len().min(7)];
             self.toast(Severity::Info, format!("You approved #{} at {short} already.", a.pr));
             return;
         }
+        self.record_approval(line, a.sha, "owner_approve");
+    }
+
+    /// Records the user's approval of `sha` with `method`: `owner_approve`
+    /// (they reviewed it), or `owner_seen` (they take the reviewer's
+    /// `AUTO_OK`). The row then moves on, with an Undo.
+    fn record_approval(&mut self, line: &Line, sha: String, method: &'static str) {
+        let short = sha[..sha.len().min(7)].to_string();
         let (key, name, sel) = (line.key.clone(), line.name.clone(), line.sel());
         // The engine reads the PR again first: that takes a moment.
-        if !self.home.approving.insert((key.clone(), a.sha.clone())) {
+        if !self.home.approving.insert((key.clone(), sha.clone())) {
             return;
         }
-        let params = json!({"key": key, "sha": a.sha, "source": "home"});
-        self.conn.request("owner_approve", params, move |s, reply| {
-            s.home.approving.remove(&(key.clone(), a.sha.clone()));
+        let params = json!({"key": key, "sha": sha, "source": "home"});
+        self.conn.request(method, params, move |s, reply| {
+            s.home.approving.remove(&(key.clone(), sha.clone()));
             match reply {
                 Ok(v) => {
                     s.inbox_gen += 1;
                     s.fetch_inbox();
                     s.home.cut(unix_now());
-                    let mut text = format!("Approved {name} at {short}");
+                    let did = if method == "owner_seen" { "Seen: approved" } else { "Approved" };
+                    let mut text = format!("{did} {name} at {short}");
                     if let Some(told) = v["delivery"]["text"].as_str() {
                         text += &format!(" · {told}");
                     }
                     if s.has(F_UNDO) {
-                        s.set_undo(text, UndoAct::Unapprove(key, a.sha.clone()));
+                        s.set_undo(text, UndoAct::Unapprove(key, sha));
                     } else {
                         s.toast(Severity::Info, text);
                     }
@@ -1650,10 +1670,14 @@ pub fn hint_keys(
     first_responder: bool,
     decision_view: bool,
     approval: bool,
+    owner_review: bool,
 ) -> String {
     let mut keys = vec!["Enter open", "1-4 zones", "Tab next for you", "Esc collapse"];
     if approval {
         keys.extend(["a approve", "⇧D deny"]);
+    }
+    if owner_review {
+        keys.push("⇧S seen, approve");
     }
     keys.extend(["o terminal", "n notes", "p PR", "x dismiss", "z park", "⇧O pass", "u take back"]);
     if delegation {
@@ -1704,6 +1728,9 @@ pub fn line_keys(c: &KeysCtx, line: Option<&Line>) -> String {
                 (Zone::Flight, _) => keys.extend(["Enter expand", "o terminal", "n notes"]),
                 _ if l.verb() == "Merge" || kind == "review_request" => keys.extend(["p PR", "Enter expand"]),
                 _ => keys.extend(["Enter expand", "o terminal"]),
+            }
+            if l.seen_sha().is_some() {
+                keys.push("⇧S seen");
             }
             if l.approvable().is_some_and(|a| !a.approved) {
                 keys.push("⇧A approve");
@@ -1787,6 +1814,7 @@ impl App {
         if pane_on {
             self.state.fetch_pane_notes();
         }
+        self.state.fetch_risk();
         let selected = self.state.home.current(folded).map(|l| l.sel());
         let home = &self.state.home;
         let forms = Forms {
@@ -1837,6 +1865,7 @@ impl App {
             timelines: &s.timelines,
             actions: s.engine_inbox() && s.has("actions"),
             ci_logs: &s.ci_logs,
+            risks: &s.risks,
             decision_view: s.decision_view_on(),
             explains: &s.explains,
             approvals: s.inline_approvals(),
@@ -1890,7 +1919,14 @@ impl App {
             } else {
                 line_keys(&keys_ctx, selected_line.as_ref())
             };
-            let all = hint_keys(ctx.gestures, ctx.delegation, ctx.first_responder, ctx.decision_view, ctx.approvals);
+            let all = hint_keys(
+                ctx.gestures,
+                ctx.delegation,
+                ctx.first_responder,
+                ctx.decision_view,
+                ctx.approvals,
+                s.has(F_OWNER_REVIEW),
+            );
             ui.add(egui::Label::new(RichText::new(keys).small().color(t.muted)).truncate())
                 .on_hover_text(all.replace(" · ", "\n"));
         });
@@ -2187,6 +2223,9 @@ impl App {
                 Act::SendAnyway(l) => s.send_anyway(&l),
                 Act::Pass(l) => s.pass_line(&l),
                 Act::OwnerApprove(l) => s.approve_head(&l),
+                Act::TakeSeen(l) => s.take_seen(&l),
+                Act::DiffAt(l, path, lines) => s.open_diff_at(&l, &path, lines),
+                Act::RiskAgain(key) => drop(s.risks.remove(&key)),
                 Act::TakeBack(l) => s.take_back(&l),
                 Act::SendCi(l) => s.send_ci(&l),
                 Act::CiLog(key, run) => s.fetch_ci_log(key, run),
@@ -2283,6 +2322,8 @@ struct LineCtx<'a> {
     /// CI tracking (feature `actions`): the failed log of a CI line.
     actions: bool,
     ci_logs: &'a std::collections::HashMap<String, ((i64, i64), Option<CiLogSummary>)>,
+    /// The reviewers' verdicts in full.
+    risks: &'a review::RiskRecords,
     decision_view: bool,
     explains: &'a std::collections::HashMap<String, lazyagent_proto::types::DecisionExplain>,
     /// Approvals and questions are answered on the line (I4e).
@@ -3418,6 +3459,11 @@ fn timeline_block(ui: &mut Ui, c: &LineCtx, l: &Line) {
 fn detail_buttons(c: &LineCtx, l: &Line) -> Vec<Button> {
     // The actions: the first few as buttons, the rest under "More…".
     let mut buttons: Vec<Button> = vec![];
+    if l.seen_sha().is_some() {
+        let mut b = button("Seen · approve this head  (⇧S)", Act::TakeSeen(l.clone()));
+        b.hover = Some("Take the reviewer's AUTO_OK without a review of your own: your approval of this head");
+        buttons.push(b);
+    }
     let reviewing = l.top.as_ref().is_some_and(|t| t.kind == "review_request");
     // The leading item's action is on the PR (a Merge, a teammate's
     // review, a rule's open_pr): its button comes first.

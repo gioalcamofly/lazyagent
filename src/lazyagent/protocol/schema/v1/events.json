@@ -101,7 +101,7 @@
         "session_id": {"type": "string"},
         "label": {"type": "string"},
         "session_name": {"type": "string"},
-        "kind": {"enum": ["agent", "orchestrator", "shell"]},
+        "kind": {"enum": ["agent", "orchestrator", "shell", "reviewer"], "description": "reviewer: reads the worktree's PR (feature owner_review)."},
         "permission_mode": {"$ref": "methods.json#/$defs/permission_mode"},
         "model": {"type": ["string", "null"], "description": "The model alias it was started with; null: the CLI's default."},
         "clamped_from": {"type": ["string", "null"], "description": "The alias asked for, when clamped to the ceiling."},

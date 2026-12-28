@@ -1,0 +1,14 @@
+{
+  "case": "owner_seen/error_no_verdict",
+  "method": "owner_seen",
+  "params": {
+    "key": "docs-index"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "repo:docs-index has no verdict: review the PR, then approve it"
+    },
+    "id": "req-1"
+  }
+}

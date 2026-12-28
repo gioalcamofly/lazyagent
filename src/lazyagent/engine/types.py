@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 __all__ = [
     "AGENT_KIND",
     "ORCHESTRATOR_KIND",
+    "REVIEWER_KIND",
     "SHELL_KIND",
     "AgentInfo",
     "ConfigView",
@@ -20,6 +21,8 @@ __all__ = [
 AGENT_KIND = "agent"
 ORCHESTRATOR_KIND = "orchestrator"
 SHELL_KIND = "shell"
+# Reads a worker's draft PR in the worker's worktree (engine/owner_review.py).
+REVIEWER_KIND = "reviewer"
 
 
 @dataclass(frozen=True)

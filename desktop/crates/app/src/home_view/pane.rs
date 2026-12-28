@@ -12,9 +12,9 @@ use crate::notes_view::{NotesDoc, NotesKey};
 /// The title.
 const TITLE: f32 = 20.0;
 /// Body text: the summary, the next step, the facts' values.
-const BODY: f32 = 13.0;
+pub(super) const BODY: f32 = 13.0;
 /// Labels: the facts' names, ages, keys.
-const LABEL: f32 = 11.5;
+pub(super) const LABEL: f32 = 11.5;
 /// Section headers: bold caps, spaced.
 const HEAD: f32 = 10.5;
 /// The facts' label column (points).
@@ -36,7 +36,7 @@ fn dark(t: &Theme) -> bool {
 }
 
 /// A section header: small bold caps, spaced, muted (or `color`).
-fn header(ui: &mut Ui, text: &str, color: Color32) {
+pub(super) fn header(ui: &mut Ui, text: &str, color: Color32) {
     ui.label(RichText::new(text).size(HEAD).strong().extra_letter_spacing(1.0).color(color));
     ui.add_space(4.0);
 }
@@ -269,6 +269,9 @@ pub fn next_step(c: &LineCtx, l: &Line) -> String {
                 Some(p) => format!("Review the teammate's {p} on GitHub."),
                 None => "Review the teammate's PR on GitHub.".to_string(),
             },
+            (_, "Review") if l.seen_sha().is_some() => {
+                "Read the summary, then take it as seen (⇧S), or review the PR yourself.".to_string()
+            }
             (_, "Review") => match &pr_name {
                 Some(p) => format!("Review the {p}, then approve it (⇧A)."),
                 None => "Review the work, then approve it.".to_string(),
@@ -291,7 +294,7 @@ pub fn next_step(c: &LineCtx, l: &Line) -> String {
     text
 }
 
-fn capital(s: &str) -> String {
+pub(super) fn capital(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
@@ -635,6 +638,10 @@ pub(super) fn pane_ui(
         ui.spacing_mut().item_spacing.y = 4.0;
         head_ui(ui, c, l, shown, kind_color, acts);
         ui.add_space(GAP);
+        // Before the next step: what was done, and how closely to look.
+        if review::review_ui(ui, c, l, acts) {
+            ui.add_space(GAP);
+        }
         next_ui(ui, c, l, notes, forms, focus, acts);
         if let Some((doc, true)) = notes {
             ui.add_space(GAP);

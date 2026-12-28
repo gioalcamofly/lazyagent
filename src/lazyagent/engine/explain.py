@@ -94,7 +94,7 @@ class Explainer:
     def _owner(self, path: str, agent: str | None) -> str | None:
         """The live owner agent's id in ``path``."""
         engine = self._engine
-        live = [a for a in engine.agent_ids(path)
+        live = [a for a in engine.worker_ids(path)
                 if getattr(engine.get_session(path, a), "running", False)]
         if agent is not None:
             return agent if agent in live else None

@@ -1,0 +1,90 @@
+{
+  "case": "review_verdict_report/recorded",
+  "method": "review_verdict_report",
+  "params": {
+    "audit_path": "",
+    "caller": "tok-reviewer",
+    "ceiling": "AUTO_OK_POSSIBLE",
+    "critical_paths": [
+      {
+        "check": "the links",
+        "lines": "1-20",
+        "path": "docs/index.md"
+      }
+    ],
+    "gates": [],
+    "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "missing": [],
+    "model": "claude-sonnet-5-5",
+    "overrides": [
+      {
+        "check": "draft",
+        "stage_value": "ignored",
+        "team_value": "not ready"
+      }
+    ],
+    "pr": 14,
+    "questions": [
+      {
+        "author_clearable": true,
+        "file_line": "docs/index.md:3",
+        "id": "Q1",
+        "text": "Why here?"
+      }
+    ],
+    "reason": "docs only",
+    "verdict": "AUTO_OK"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "verdict": {
+        "at": 1700000000.0,
+        "attempt": 1,
+        "audit_path": "",
+        "branch": "docs-index",
+        "ceiling": "AUTO_OK_POSSIBLE",
+        "critical_paths": [
+          {
+            "check": "the links",
+            "gate": "",
+            "lines": "1-20",
+            "path": "docs/index.md"
+          }
+        ],
+        "gates": [],
+        "id": "v1",
+        "key": "repo:docs-index",
+        "missing": [],
+        "model": "claude-sonnet-5-5",
+        "overrides": [
+          {
+            "check": "draft",
+            "stage_value": "ignored",
+            "team_value": "not ready"
+          }
+        ],
+        "owner": {},
+        "pr": 14,
+        "questions": [
+          {
+            "author_clearable": true,
+            "file_line": "docs/index.md:3",
+            "id": "Q1",
+            "text": "Why here?"
+          }
+        ],
+        "reason": "docs only",
+        "reviewer": {
+          "agent_id": "a9",
+          "conversation_id": "conv-9",
+          "session_id": "s-/tmp/repo-docs-a9",
+          "session_name": ""
+        },
+        "sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "started_at": 1699999880.0,
+        "verdict": "AUTO_OK"
+      }
+    }
+  }
+}

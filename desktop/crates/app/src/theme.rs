@@ -102,6 +102,14 @@ const fn hex(v: u32) -> Color32 {
 }
 
 impl Theme {
+    /// Text that stands out from the body's.
+    pub fn strong(&self) -> Color32 {
+        match self.kind {
+            ThemeKind::Dark => Color32::WHITE,
+            ThemeKind::Light => Color32::BLACK,
+        }
+    }
+
     pub const DARK: Theme = Theme {
         kind: ThemeKind::Dark,
         bg: hex(0x121212),

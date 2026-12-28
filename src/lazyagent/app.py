@@ -42,6 +42,7 @@ from lazyagent.engine.events import (
     EngineEvent,
 )
 from lazyagent.engine.registry import AgentRegistry
+from lazyagent.engine.status import STATUS_UPDATED
 from lazyagent.engine.types import ORCHESTRATOR_KIND
 from lazyagent.models import AgentState, GitStatus, WorktreeInfo, default_base
 from lazyagent.protocol.hosted import encode_osc, host, tmux_passthrough
@@ -52,7 +53,7 @@ from lazyagent.widgets.job_log import JobLog
 from lazyagent.widgets.create_worktree_modal import CreateWorktreeModal, CreateWorktreeResult
 from lazyagent.widgets.monitored_terminal import MonitoredTerminal
 from lazyagent.widgets.remove_worktree_modal import RemoveWorktreeModal, RemoveWorktreeResult
-from lazyagent.widgets.pr_status_bar import PrStatusBar
+from lazyagent.widgets.pr_status_bar import PrStatusBar, seen_sha
 from lazyagent.widgets.prompt_modal import SpawnModal, SpawnResult
 from lazyagent.widgets.orchestrator_panel import ORCHESTRATOR_KEY
 from lazyagent.widgets.scrollable_terminal import ScrollableTerminal
@@ -159,6 +160,7 @@ class LazyAgent(App):
         Binding("alt+g", "refresh_git_status", "Git status", priority=True),
         Binding("question_mark", "help", "Help"),
         Binding("R", "restore_agents", "Restore agents", show=False),
+        Binding("S", "take_seen", "Seen: approve this head", show=False),
     ]
 
     def __init__(
@@ -170,6 +172,8 @@ class LazyAgent(App):
         self._unsubscribe_engine: Callable[[], None] | None = None
         self._selected_worktree: WorktreeInfo | None = None
         self._orchestrator_selected: bool = False
+        # The selected worktree's status row (summary, risk_review).
+        self._review_row: dict | None = None
         # The engine whose restorable agents were already offered.
         self._restore_offered_for: str | None = None
         self._selection_debounce: Timer | None = None
@@ -300,6 +304,10 @@ class LazyAgent(App):
             selected = self._selected_worktree
             if selected is not None and selected.path == data["path"]:
                 self._apply_pr_info(self.backend.get_pr_info(data["path"]))
+        elif name == STATUS_UPDATED:
+            selected = self._selected_worktree
+            if selected is not None and selected.path == data["row"].get("worktree_path"):
+                self._apply_review(data["row"])
         elif name == HIERARCHY_CHANGED:
             # A card came, went (retired) or an item changed owner.
             self._queue_cards_refresh()
@@ -606,6 +614,53 @@ class LazyAgent(App):
         except Exception:
             pass
 
+    # --- Risk-based owner review ---
+
+    def _apply_review(self, row: dict | None) -> None:
+        self._review_row = row
+        for bar in self.query(PrStatusBar):
+            bar.update_review(row)
+
+    async def _refresh_review(self, path: str) -> None:
+        """The summary and the verdict of a worktree just selected."""
+        try:
+            row = await self.backend.review_row(path)
+        except Exception:  # a lost engine: its next event brings the row
+            log.debug("review row: no data", exc_info=True)
+            return
+        if self._selected_worktree is not None and self._selected_worktree.path == path:
+            self._apply_review(row)
+
+    def action_take_seen(self) -> None:
+        """Take the reviewer's AUTO_OK of the selected worktree's PR as the
+        user's approval of that head; asks first (there is no undo here)."""
+        row = self._review_row
+        sha = seen_sha(row)
+        if row is None or sha is None:
+            self.notify("Nothing to take as seen: it needs an AUTO_OK of this head and a summary",
+                        severity="warning", timeout=4)
+            return
+
+        def on_confirm(confirmed: bool | None) -> None:
+            if confirmed:
+                self.run_worker(self._take_seen(row["key"], sha))
+
+        self.push_screen(
+            ConfirmModal("Seen · approve this head",
+                         f"The reviewer says AUTO_OK. Approve {sha[:7]} without a review of "
+                         "your own?"),
+            on_confirm,
+        )
+
+    async def _take_seen(self, key: str, sha: str) -> None:
+        try:
+            out = await self.backend.owner_seen(key, sha)
+        except (ValueError, KeyError, ConnectionError) as e:
+            self.notify(f"Not approved: {e}", severity="error", timeout=6)
+            return
+        told = (out.get("delivery") or {}).get("text")
+        self.notify(f"Seen: approved {sha[:7]}" + (f" · {told}" if told else ""), timeout=5)
+
     # --- Navigation ---
 
     async def on_list_view_highlighted(self, event: WorktreeList.Highlighted) -> None:
@@ -617,6 +672,7 @@ class LazyAgent(App):
                 span["target"] = "orchestrator"
                 self._orchestrator_selected = True
                 self._selected_worktree = None
+                self._apply_review(None)
                 self.backend.set_interest(())
                 with diag.timed(log, "sidebar.switch_to_orchestrator"):
                     await center.switch_to_orchestrator(self._repo_root)
@@ -635,6 +691,9 @@ class LazyAgent(App):
                     await center.switch_to(event.item.worktree.path)
                 self._shown = event.item.worktree.path
                 self._push_git_status_to_selected_panel()
+                self._apply_review(None)
+                self.run_worker(self._refresh_review(event.item.worktree.path),
+                                group="review_row", exclusive=True)
                 if self.backend.has_pr_info(event.item.worktree.path):
                     self._apply_pr_info(
                         self.backend.get_pr_info(event.item.worktree.path)

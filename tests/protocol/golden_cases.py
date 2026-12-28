@@ -1292,6 +1292,77 @@ async def _():
     return await _call(engine, "owner_approval_revoke", {"key": "repo:docs-index"})
 
 
+# --- Risk-based owner review --------------------------------------------------
+
+
+def _reviewed_engine():
+    """docs-index's PR, a draft at a known head, with its agent's summary
+    and a reviewer (token ``tok-reviewer``) reading it."""
+    from dataclasses import replace
+
+    from lazyagent.config import ReviewConfig, ReviewerConfig
+    from lazyagent.engine.owner_review import Run
+
+    engine = _owner_engine()
+    path = "/tmp/repo-docs"
+    engine.config.review = ReviewConfig(ReviewerConfig(enabled=True, instruction="Review it"))
+    engine.review_requests.viewer = "me"
+    pr = replace(engine.worktree_service._pr_infos[path], is_draft=True, author="me")
+    engine.worktree_service._pr_infos[path] = pr
+    engine.overlay.set_summary("repo:docs-index", "a1", "Adds the **docs index**.", None,
+                               engine.status.clock() - 300)
+    session = _session_in(path, "a9")
+    session.conversation_id = "conv-9"
+    add_session(engine, session, kind="reviewer")
+    engine._tokens["tok-reviewer"] = (path, "a9")
+    engine.owner_review.runs["repo:docs-index"] = Run(
+        "repo:docs-index", path, "a9", f"s-{path}-a9", pr.number, APPROVED_HEAD, None,
+        engine.status.clock() - 120, 1)
+    return engine
+
+
+VERDICT = {
+    "pr": 14, "head_sha": APPROVED_HEAD, "verdict": "AUTO_OK", "reason": "docs only",
+    "ceiling": "AUTO_OK_POSSIBLE", "gates": [],
+    "critical_paths": [{"path": "docs/index.md", "lines": "1-20", "check": "the links"}],
+    "questions": [{"id": "Q1", "file_line": "docs/index.md:3", "text": "Why here?",
+                   "author_clearable": True}],
+    "missing": [],
+    "overrides": [{"check": "draft", "team_value": "not ready", "stage_value": "ignored"}],
+    "audit_path": "", "model": "claude-sonnet-5-5", "caller": "tok-reviewer",
+}
+
+
+@case("review_verdict_report/recorded")
+async def _():
+    return await _call(_reviewed_engine(), "review_verdict_report", VERDICT)
+
+
+@case("review_verdict_report/error_not_a_reviewer")
+async def _():
+    return await _call(_reviewed_engine(), "review_verdict_report",
+                       {**VERDICT, "caller": "tok-orch"})
+
+
+@case("owner_seen/auto_ok")
+async def _():
+    engine = _reviewed_engine()
+    await _call(engine, "review_verdict_report", VERDICT)
+    return await _call(engine, "owner_seen", {"key": "docs-index", "sha": APPROVED_HEAD})
+
+
+@case("owner_seen/error_no_verdict")
+async def _():
+    return await _call(_reviewed_engine(), "owner_seen", {"key": "docs-index"})
+
+
+@case("rules_explain/risk_review")
+async def _():
+    engine = _reviewed_engine()
+    await _call(engine, "review_verdict_report", VERDICT)
+    return await _call(engine, "rules_explain", {"key": "repo:docs-index"})
+
+
 # --- status_gesture / orchestrator_release (Pass to orchestrator) -------------
 
 

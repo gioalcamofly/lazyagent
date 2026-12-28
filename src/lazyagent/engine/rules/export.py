@@ -135,6 +135,21 @@ def format_explain(result: dict[str, Any]) -> str:
         if (approval.get("delivery") or {}).get("text"):
             out.append(f"         {approval['delivery']['text']}")
         out.append(f"         revoke: lazyagent pr approve {result['key']} --revoke")
+    risk = result.get("risk_review")
+    if risk:
+        out.append(f"  review {risk['text']}")
+        record = risk.get("record") or {}
+        for p in record.get("critical_paths") or ():
+            lines = f":{p['lines']}" if p["lines"] else ""
+            out.append(f"         look at {p['path']}{lines}: {p['check']}")
+        for q in record.get("questions") or ():
+            where = f" ({q['file_line']})" if q["file_line"] else ""
+            out.append(f"         {q['id']}{where}: {q['text']}")
+        for o in record.get("overrides") or ():
+            out.append(f"         {o['check']}: {o['stage_value']} here, "
+                       f"{o['team_value']} for the team")
+        for missing in record.get("missing") or ():
+            out.append(f"         missing: {missing}")
     ci = result.get("ci")
     if ci:
         out.append("  CI     " + ("unrelated: " + ci["summary"] if ci["unrelated"] is True

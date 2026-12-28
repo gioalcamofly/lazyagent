@@ -25,6 +25,7 @@ chatter.
 | You are blocked | `status_report(note="...", ball="stalled")` |
 | The user must act | `status_report(note="what they must do", needs_user=true)` |
 | You end your turn while work goes on in the background (a build, a watch, a subagent) | `status_report(note="...", ball="agent", until="45m")` |
+| Your draft PR is ready for the user's review | `status_report(note="ready for your review", needs_user=true, summary="<what changed, why, how you checked it; markdown, at most 1500 characters>")` |
 | After an action outside the repo (tracker comment, PR, PR comment) | `status_report(outward={"kind": "pr_create", "ref": "<url>", "text": "..."})` |
 
 A finished hand-off to the user ("your turn to review") is `needs_user=true`,

@@ -317,6 +317,9 @@ pub(super) fn head(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, cut: &mut bo
                 icon(ui, RichText::new(text).small().color(t.muted), &format!("pull request {}{draft}", p.number));
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                if let Some(verdict) = review::current_verdict(l) {
+                    review::badge(ui, t, verdict);
+                }
                 let mut text = fact(c, l, shown);
                 if l.more > 0 {
                     text.push_str(&format!("  +{}", l.more));

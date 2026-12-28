@@ -640,7 +640,7 @@ def build_pr_parser() -> argparse.ArgumentParser:
         description="Your pull requests as lazyagent sees them. Asks the repo's "
         "engine (exit 3: none runs).",
     )
-    commands = parser.add_subparsers(dest="command", metavar="{approve}")
+    commands = parser.add_subparsers(dest="command", metavar="{approve,seen}")
     approve = commands.add_parser(
         "approve", help="Record that you approved a PR at its current head",
         description="Record that you reviewed a PR outside GitHub and approve it as it "
@@ -655,11 +655,22 @@ def build_pr_parser() -> argparse.ArgumentParser:
     approve.add_argument("--revoke", action="store_true",
                          help="Take your approval back instead")
     approve.add_argument("--json", action="store_true", help="Print the engine's JSON")
+    seen = commands.add_parser(
+        "seen", help="Take a PR's AUTO_OK verdict without a review of your own",
+        description="Approve a PR at its current head on the reviewer agent's word: refused "
+        "unless its verdict on that head is AUTO_OK and the branch's agent reported a "
+        "summary ([review.reviewer]). Its agent is told, as with approve.")
+    seen.add_argument("target", help="The branch, its row key, or #<PR number>")
+    seen.add_argument("repo", nargs="?", default=None,
+                      help="Path to git repository (default: auto-detect from cwd)")
+    seen.add_argument("--sha", help="Only if the PR's head is still this commit")
+    seen.add_argument("--json", action="store_true", help="Print the engine's JSON")
     return parser
 
 
 def pr_main(argv: list[str] | None = None) -> int:
-    """``lazyagent pr approve``: owner_approve / owner_approval_revoke."""
+    """``lazyagent pr approve`` (owner_approve / owner_approval_revoke) and
+    ``lazyagent pr seen`` (owner_seen)."""
     from lazyagent.engine.client import RequestError
     from lazyagent.worktree_manager import WorktreeManagerError
 
@@ -681,7 +692,12 @@ def pr_main(argv: list[str] | None = None) -> int:
     if socket is None:
         error(f"no engine running for {root} (start one: lazyagent engine start)")
         return NOT_RUNNING
-    if args.revoke:
+    revoke = args.command == "approve" and args.revoke
+    if args.command == "seen":
+        method, params = "owner_seen", {"key": args.target, "source": "cli"}
+        if args.sha:
+            params["sha"] = args.sha
+    elif revoke:
         method, params = "owner_approval_revoke", {"key": args.target}
         if args.sha:
             params["sha"] = args.sha
@@ -704,11 +720,11 @@ def pr_main(argv: list[str] | None = None) -> int:
         return 1
     if args.json:
         print(json.dumps(result))
-    elif args.revoke:
+    elif revoke:
         print(f"{result['key']}: approval of {result['sha'][:7]} taken back", flush=True)
     else:
         told = (result.get("delivery") or {}).get("text")
-        print(f"{result['key']}: approved #{result['pr']} at {result['sha'][:7]}"
+        print(f"{result['key']}: {'seen' if args.command == 'seen' else 'approved'} #{result['pr']} at {result['sha'][:7]}"
               f"{' already' if result.get('already') else ''}{f'; {told}' if told else ''}",
               flush=True)
     return 0

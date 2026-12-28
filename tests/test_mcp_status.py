@@ -4,6 +4,8 @@ engine wrote) over the legacy IPC socket, to an engine running real PTYs."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from lazyagent import mcp_server
@@ -203,3 +205,43 @@ async def test_owner_approve_records_the_agents_pr_head_and_refuses_the_orchestr
     _as_agent(engine, orchestrator, monkeypatch)
     with pytest.raises(Exception, match="the orchestrator cannot approve"):
         await mcp_server.owner_approve()
+
+
+async def test_a_reviewer_reports_its_verdict_and_is_stopped(engine, monkeypatch):
+    """Whole: the worker's summary through MCP, a reviewer started as a real
+    process by the engine's own pass, its verdict over the socket, its end."""
+    from lazyagent.config import ReviewConfig, ReviewerConfig
+    from lazyagent.models import PrInfo
+
+    feat, sha = engine.feat, "a" * 40
+    engine.config.review = ReviewConfig(ReviewerConfig(
+        enabled=True, instruction="verdict {pr.number} {pr.head_sha} AUTO_OK",
+        model="default"))
+    engine.worktree_service.github.set_installed(False)
+    engine.review_requests.viewer = "me"
+    engine.worktree_service._pr_infos[feat] = PrInfo(
+        7, "Feat", "OPEN", [], head_sha=sha, base_ref="main", is_draft=True, author="me")
+
+    async def head_sha(path):
+        return sha
+
+    monkeypatch.setattr(engine, "head_sha", head_sha)
+    worker = await engine.spawn_agent(feat)
+    _as_agent(engine, worker, monkeypatch)
+    out = await mcp_server.status_report(note="ready", summary="Did it",
+                                         artifact_url="https://example.test/p")
+    assert out["summary"]["text"] == "Did it"
+    with pytest.raises(Exception, match="does not review its own work"):
+        await mcp_server.review_verdict_report(7, sha, "FULL", "mine is fine")
+
+    engine.registry.states.setdefault(feat, {})[worker.agent_id] = AgentState(
+        status=AgentStatus.WAITING, agent_id=worker.agent_id)
+    records = engine.owner_review.store.records
+    for _ in range(200):
+        engine.owner_review.check(engine.status.clock())
+        if records and not engine.owner_review.runs:
+            break
+        await asyncio.sleep(0.05)
+    [record] = records["repo:feat"].values()
+    assert (record["verdict"], record["reason"], record["sha"]) == ("AUTO_OK", "scripted", sha)
+    assert engine.agent_ids(feat) == [worker.agent_id]

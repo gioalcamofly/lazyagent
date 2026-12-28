@@ -96,6 +96,8 @@ from lazyagent.engine.explain import Explainer
 from lazyagent.engine.decisions import Decisions
 from lazyagent.engine.orchestrator import FirstResponder
 from lazyagent.engine.overlay import Overlay, overlay_path
+from lazyagent.engine.owner_review import SYSTEM_PROMPT as REVIEWER_PROMPT
+from lazyagent.engine.owner_review import OwnerReview, verdicts_path
 from lazyagent.engine.methods import SpawnCaps
 from lazyagent.engine.notes import (
     ADOPTED,
@@ -130,6 +132,7 @@ from lazyagent.engine.session import (
 from lazyagent.engine.types import (
     AGENT_KIND,
     ORCHESTRATOR_KIND,
+    REVIEWER_KIND,
     SHELL_KIND,
     AgentInfo,
     ConfigView,
@@ -169,6 +172,7 @@ __all__ = [
     "AGENT_KIND",
     "ORCHESTRATOR_KEY",
     "ORCHESTRATOR_KIND",
+    "REVIEWER_KIND",
     "SHELL_KIND",
     "AgentInfo",
     "ConfigView",
@@ -336,6 +340,8 @@ class Engine:
         # The user's approvals of PR heads, outside GitHub (R3d).
         self.owner_approvals = OwnerApprovals(self)
         self.review_commits = ReviewCommits(self)
+        # The reviewer agents and their verdicts on the user's draft PRs.
+        self.owner_review = OwnerReview(self)
         # The orchestrator as first responder: routing, presence, mandate,
         # caps, revert (engine/orchestrator.py); opt-in auto-delegation.
         self.first_responder = FirstResponder(self)
@@ -425,6 +431,7 @@ class Engine:
         if self.manifest is not None and self.repo_root:
             self.actionables.open(actionables_path(self.repo_root))
             self.overlay.open(overlay_path(self.repo_root))
+            self.owner_review.store.open(verdicts_path(self.repo_root), self.status.clock())
             self.work_items.open(work_items_path(self.repo_root))
             # After the overlay: what a restart ended lands on its timeline.
             self.claims.open(claims_path(self.repo_root))
@@ -1132,6 +1139,10 @@ class Engine:
         ``__orch__:<id>``) instead of main; with an agent, the project it
         works for, kept in the manifest with ``role`` (``project_worker``)
         so a restore gives it back to its orchestrator.
+
+        ``kind="reviewer"`` (engine/owner_review.py only): an agent that
+        reads the worktree's PR. The notes of the agents that ended there
+        stay, ``model`` goes to the CLI as it is, and it is not restorable.
         """
         if notes_mode is not None and notes_mode not in NOTES_MODES:
             raise ValueError(f"Unknown notes mode: {notes_mode!r}")
@@ -1142,7 +1153,10 @@ class Engine:
             default_permission_mode,
         )
         provider_name = provider_name or self.config.agent.provider
-        choice = self.model_choice(provider_name, model, env)
+        if kind == REVIEWER_KIND:
+            choice = self._reviewer_model(provider_name, model)
+        else:
+            choice = self.model_choice(provider_name, model, env)
         resume_last = resume_mode == ResumeMode.RESUME_LAST and not resume_conversation
         project = orch_id if orch_id not in (None, hierarchy_mod.MAIN) else None
         if kind == ORCHESTRATOR_KIND:
@@ -1174,17 +1188,22 @@ class Engine:
                 orch_id=project,
             )
             return info
-        if kind != AGENT_KIND:
+        if kind not in (AGENT_KIND, REVIEWER_KIND):
             raise ValueError(f"Unknown agent kind: {kind!r}")
         if self.worktree(worktree_path) is None:
             raise ValueError(f"Unknown worktree: {worktree_path}")
         if resume_last:
             self._check_continue_in_root(worktree_path, provider_name)
+            # Its worker's, where a reviewer's may be the directory's last.
+            resume_conversation = self.owner_review.worker_conversation(
+                worktree_path, provider_name
+            )
 
         key = worktree_path
         if not agent_id or agent_id in self._agents.get(key, {}):
             agent_id = self.registry.new_agent_id(key)
-        label = label or f"Agent {agent_id[1:]}"
+        reviewer = kind == REVIEWER_KIND
+        label = label or ("Reviewer" if reviewer else f"Agent {agent_id[1:]}")
         provider = self._provider(provider_name)
         session_name = (
             agent_session_name(key, agent_id) if provider.session_name_flag else ""
@@ -1195,7 +1214,7 @@ class Engine:
         self._open_notes(
             key,
             agent_id,
-            AGENT_KIND,
+            kind,
             notes_id=notes_id,
             resume_mode=resume_mode,
             mode=notes_mode,
@@ -1209,7 +1228,8 @@ class Engine:
                 permission_mode=mode,
                 resume_mode=resume_mode,
                 instruction=instruction,
-                system_prompt=worker_system_prompt(self.config, provider, instruction),
+                system_prompt=REVIEWER_PROMPT if reviewer
+                else worker_system_prompt(self.config, provider, instruction),
                 session_name=session_name,
                 env=env,
                 spawn_id=spawn_id,
@@ -1233,8 +1253,12 @@ class Engine:
         if review_comment_ids:
             self.review_store().register(key, agent_id, review_comment_ids)
         info = self._start_agent(
-            session, label, session_name, AGENT_KIND, mode, choice=choice
+            session, label, session_name, kind, mode, choice=choice
         )
+        if reviewer:
+            self._notes_gc()
+            return info
+        self.owner_review.worker_started(key, agent_id, resume_conversation)
         self._remember(
             info,
             provider_name,
@@ -1245,6 +1269,15 @@ class Engine:
             role=role if project is not None else None,
         )
         return info
+
+    def _reviewer_model(self, provider_name: str, model: str | None) -> ModelChoice:
+        """``[review.reviewer] model``: the owner's own choice, a full model
+        id included, so neither the tier list nor the ceiling applies."""
+        if model is None or model == MODEL_DEFAULT:
+            return ModelChoice(None)
+        if self._provider(provider_name).model_flag is None:
+            raise ValueError(f"[review.reviewer] model: {provider_name} takes no model")
+        return ModelChoice(model)
 
     def model_choice(
         self,
@@ -1747,7 +1780,8 @@ class Engine:
         )
         return self._end_notes(
             self._notes_ids.pop((key, agent_id), None),
-            keep=not stopped or notes == "keep",
+            # A reviewer's end with it: its verdict is what it leaves.
+            keep=(not stopped or notes == "keep") and agent.info.kind != REVIEWER_KIND,
         )
 
     def get_session(self, key: str, agent_id: str = "") -> AgentSession | None:
@@ -1780,6 +1814,15 @@ class Engine:
 
     def agent_ids(self, key: str) -> list[str]:
         return list(self._agents.get(key, {}))
+
+    def is_reviewer(self, key: str, agent_id: str) -> bool:
+        info = self.get_agent(key, agent_id)
+        return info is not None and info.kind == REVIEWER_KIND
+
+    def worker_ids(self, key: str) -> list[str]:
+        """:meth:`agent_ids` without a reviewer: the agents that do the work
+        there, whom letters, delegations and approvals are for."""
+        return [a for a in self.agent_ids(key) if not self.is_reviewer(key, a)]
 
     def agent_states(self, key: str) -> dict[str, AgentState]:
         """The registry's view of ``key``'s agents (may be empty)."""
@@ -2068,7 +2111,7 @@ class Engine:
         if notes_id is not None and notes_id in store and notes_id not in live:
             store.revive(notes_id, key, agent_id)
         else:
-            if notes_id is None and resume_mode == ResumeMode.NEW:
+            if notes_id is None and resume_mode == ResumeMode.NEW and kind != REVIEWER_KIND:
                 store.delete_ended(key, live)
             notes_id = store.create(
                 key, agent_id, kind, mode=mode or self.config.notes.mode
@@ -2177,6 +2220,8 @@ class Engine:
     def _note_conversation(self, key: str, agent_id: str) -> None:
         session = self.get_session(key, agent_id)
         conversation = session.conversation_id if session is not None else None
+        if conversation and not self.is_reviewer(key, agent_id):
+            self.owner_review.note_worker(key, agent_id, conversation)
         notes_id = self._notes_ids.get((key, agent_id))
         if notes_id and self.notes is not None:
             if conversation:

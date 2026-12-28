@@ -1,0 +1,276 @@
+{
+  "case": "rules_explain/risk_review",
+  "method": "rules_explain",
+  "params": {
+    "key": "repo:docs-index"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "above": [
+        {
+          "failed": "gesture.kind == \"park\"",
+          "id": "park",
+          "origin": "builtin",
+          "said": "Your gesture is park",
+          "value": "false"
+        },
+        {
+          "failed": "items.parked > 0",
+          "id": "closed.parked",
+          "origin": "builtin",
+          "said": "There are open inbox items its park hides",
+          "value": "false"
+        }
+      ],
+      "answer": "\u201cmerge: approved, CI green\u201d: the PR's state is open and the PR's review decision is approved and CI on the PR is green or none and the PR's mergeability is mergeable and (the PR is yours or it is not known whether the PR is yours).",
+      "facts": [
+        {
+          "freshness": "per pass",
+          "name": "items.blocks_agent",
+          "shown": "no",
+          "source": "ActionableQueue",
+          "unknown": false,
+          "value": false
+        },
+        {
+          "freshness": "per pass",
+          "name": "items.count",
+          "shown": "1",
+          "source": "ActionableQueue",
+          "unknown": false,
+          "value": 1
+        },
+        {
+          "freshness": "per pass",
+          "name": "items.level",
+          "shown": "round",
+          "source": "ActionableQueue",
+          "unknown": false,
+          "value": "round"
+        },
+        {
+          "freshness": "per pass",
+          "name": "items.top.state",
+          "shown": "merge: approved, CI green",
+          "source": "ActionableQueue",
+          "unknown": false,
+          "value": "merge: approved, CI green"
+        }
+      ],
+      "item_rule": {
+        "above": [
+          {
+            "failed": "not queue.enabled",
+            "id": "approve",
+            "origin": "builtin",
+            "said": "The inbox queue is off",
+            "value": "false"
+          },
+          {
+            "failed": "not queue.enabled",
+            "id": "answer",
+            "origin": "builtin",
+            "said": "The inbox queue is off",
+            "value": "false"
+          },
+          {
+            "failed": "not queue.enabled",
+            "id": "agent_failed",
+            "origin": "builtin",
+            "said": "The inbox queue is off",
+            "value": "false"
+          },
+          {
+            "failed": "not queue.enabled",
+            "id": "agent_may_hang",
+            "origin": "builtin",
+            "said": "The inbox queue is off",
+            "value": "false"
+          },
+          {
+            "failed": "not queue.enabled",
+            "id": "needs_you",
+            "origin": "builtin",
+            "said": "The inbox queue is off",
+            "value": "false"
+          },
+          {
+            "failed": "not queue.enabled",
+            "id": "review_request",
+            "origin": "builtin",
+            "said": "The inbox queue is off",
+            "value": "false"
+          }
+        ],
+        "action": "open_pr",
+        "and_when": null,
+        "delegable": false,
+        "facts": [
+          {
+            "freshness": "\u2264 60 s",
+            "name": "ci.state",
+            "shown": "green",
+            "source": "PR checks",
+            "unknown": false,
+            "value": "green"
+          },
+          {
+            "freshness": "\u2264 60 s",
+            "name": "pr.mergeable",
+            "shown": "mergeable",
+            "source": "PR poller",
+            "unknown": false,
+            "value": "mergeable"
+          },
+          {
+            "freshness": "\u2264 60 s",
+            "name": "pr.mine",
+            "shown": "yes",
+            "source": "PR poller, gh's login",
+            "unknown": false,
+            "value": true
+          },
+          {
+            "freshness": "\u2264 60 s",
+            "name": "pr.review",
+            "shown": "approved",
+            "source": "PR poller",
+            "unknown": false,
+            "value": "approved"
+          },
+          {
+            "freshness": "\u2264 60 s",
+            "name": "pr.state",
+            "shown": "open",
+            "source": "PR poller",
+            "unknown": false,
+            "value": "open"
+          }
+        ],
+        "file": null,
+        "id": "merge",
+        "item": true,
+        "line": null,
+        "locked": false,
+        "num": 4,
+        "origin": "builtin",
+        "passable": false,
+        "replaces": null,
+        "says": "Approved, CI green and mergeable: merging is yours, on the PR.",
+        "verb": "Merge",
+        "when": "pr.state == \"open\" and pr.review == \"approved\" and ci.state in [\"green\", \"none\"] and pr.mergeable == \"mergeable\" and (pr.mine or unknown(pr.mine))"
+      },
+      "items": [
+        {
+          "id": "Rule:merge:repo:docs-index",
+          "kind": "rule",
+          "level": "round",
+          "rule_id": "merge",
+          "state": "merge: approved, CI green"
+        }
+      ],
+      "key": "repo:docs-index",
+      "risk_review": {
+        "record": {
+          "at": 1700000000.0,
+          "attempt": 1,
+          "audit_path": "",
+          "branch": "docs-index",
+          "ceiling": "AUTO_OK_POSSIBLE",
+          "critical_paths": [
+            {
+              "check": "the links",
+              "gate": "",
+              "lines": "1-20",
+              "path": "docs/index.md"
+            }
+          ],
+          "gates": [],
+          "id": "v1",
+          "key": "repo:docs-index",
+          "missing": [],
+          "model": "claude-sonnet-5-5",
+          "overrides": [
+            {
+              "check": "draft",
+              "stage_value": "ignored",
+              "team_value": "not ready"
+            }
+          ],
+          "owner": {},
+          "pr": 14,
+          "questions": [
+            {
+              "author_clearable": true,
+              "file_line": "docs/index.md:3",
+              "id": "Q1",
+              "text": "Why here?"
+            }
+          ],
+          "reason": "docs only",
+          "reviewer": {
+            "agent_id": "a9",
+            "conversation_id": "conv-9",
+            "session_id": "s-/tmp/repo-docs-a9",
+            "session_name": ""
+          },
+          "sha": "dddddddddddddddddddddddddddddddddddddddd",
+          "started_at": 1699999880.0,
+          "verdict": "AUTO_OK"
+        },
+        "seen_ok": true,
+        "state": "verdict",
+        "text": "AUTO_OK: docs only",
+        "verdict": {
+          "at": 1700000000.0,
+          "critical_paths": 1,
+          "id": "v1",
+          "overrides": [
+            {
+              "check": "draft",
+              "stage_value": "ignored",
+              "team_value": "not ready"
+            }
+          ],
+          "questions": 1,
+          "reason": "docs only",
+          "sha": "dddddddddddddddddddddddddddddddddddddddd",
+          "stale": false,
+          "verdict": "AUTO_OK"
+        }
+      },
+      "rule": {
+        "action": null,
+        "and_when": null,
+        "delegable": false,
+        "file": null,
+        "id": "queue",
+        "item": false,
+        "line": null,
+        "locked": true,
+        "num": 2,
+        "origin": "builtin",
+        "passable": true,
+        "replaces": null,
+        "says": "The work item's open inbox items, top first: an action ahead of an agent's report, which is then context; the line keeps the most urgent level among them. On a merged or closed PR, or a row you closed, only what an agent asks is open: a brief, an approval, a question, needs_user, a failure while it works.",
+        "verb": null,
+        "when": "items.count > 0"
+      },
+      "summary": {
+        "agent": "a1",
+        "artifact_url": null,
+        "at": 1699999700.0,
+        "text": "Adds the **docs index**."
+      },
+      "then": {
+        "action": null,
+        "ball": "you",
+        "item": false,
+        "level": "round",
+        "state": "merge: approved, CI green",
+        "verb": null
+      }
+    }
+  }
+}

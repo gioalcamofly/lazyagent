@@ -279,6 +279,11 @@ where = "home"
 does = "On your own PR waiting for your review: approve the head shown (Undo 5 s)"
 
 [[key]]
+keys = "⇧S"
+where = "home"
+does = "On a PR the reviewer says is AUTO_OK: seen, approve this head (Undo 5 s)"
+
+[[key]]
 keys = "Ctrl+Enter"
 where = "home"
 does = "On an expanded brief (or one opened with Answer here): answer"
