@@ -3486,10 +3486,9 @@ fn detail_buttons(c: &LineCtx, l: &Line) -> Vec<Button> {
         }
         buttons.push(b);
     }
-    if l.verb() == "Review" && l.approvable().is_some_and(|a| !a.approved) {
+    if l.approve_leads() || (l.verb() == "Review" && l.approvable().is_some_and(|a| !a.approved)) {
         // The user's own review, done outside GitHub (R3d): a button only
-        // where Review is the verb (it replaces nothing there); ⇧A
-        // works on every approvable line.
+        // where the head waits for it; ⇧A works on every approvable line.
         let mut b = button("Approve  (⇧A)", Act::OwnerApprove(l.clone()));
         b.hover = Some("You reviewed this head: only commits after it bring the review back");
         buttons.push(b);

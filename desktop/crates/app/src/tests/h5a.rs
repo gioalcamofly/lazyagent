@@ -527,14 +527,13 @@ fn the_pane_is_a_schematic_page_with_the_next_step_first() {
     for step in ["● commits", "◐ PR", "◐ CI", "◆ your review", "○ peer", "○ QA", "○ merge"] {
         h.get_by_label(step);
     }
-    // The next step, its sentence and its actions: the PR first.
+    // The next step, its sentence and its actions: Approve first.
     h.get_by_label("NEXT STEP");
     h.get_by_label_contains("Review the draft PR #241, then approve it (⇧A). A brief is open: Treat the Unknown");
-    let pr = h.get_by_label("Open PR · p").rect();
     let brief = h.get_by_label("View brief · v").rect();
     let notes = h.get_by_label("Notes · n").rect();
     let approve = h.get_by_label("Approve · ⇧A").rect();
-    assert!(pr.min.x < brief.min.x && brief.min.x < notes.min.x && notes.min.x < approve.min.x);
+    assert!(approve.min.x < brief.min.x && brief.min.x < notes.min.x);
     // The facts as a grid; the rest of the actions, quiet, with their keys.
     let facts = h.get_by_label("FACTS").rect();
     for label in ["PR", "CI", "Review", "Agents", "Project"] {
@@ -548,7 +547,7 @@ fn the_pane_is_a_schematic_page_with_the_next_step_first() {
     h.get_by_label_contains("a1  input");
     h.get_by_label_contains("a2  running");
     h.get_by_label("OTHER ACTIONS");
-    for b in ["Open terminal · o", "Dismiss · x", "Park until… · z", "Close… · ⇧X"] {
+    for b in ["Open PR · p", "Open terminal · o", "Dismiss · x", "Park until… · z", "Close… · ⇧X"] {
         assert!(h.get_by_label(b).rect().min.y > approve.max.y, "{b} under the next step");
     }
     // Every action is there once: no More… menu, Notes not twice.

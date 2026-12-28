@@ -748,8 +748,6 @@ fn next_ui(
     acts: &mut Vec<Act>,
 ) {
     let t = c.t;
-    let kind = l.top.as_ref().map(|t| t.kind.as_str()).unwrap_or("");
-    let answered = matches!(kind, "approval" | "question" | "decision");
     let (fill, stroke) = if dark(t) {
         (t.primary.gamma_multiply(0.14), t.primary.gamma_multiply(0.55))
     } else {
@@ -771,7 +769,7 @@ fn next_ui(
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                 for (i, b) in lead.into_iter().enumerate() {
-                    let look = if i == 0 && !answered && is_main(&b) { Look::Primary } else { Look::Secondary };
+                    let look = if i == 0 && !l.answered() && is_main(l, &b) { Look::Primary } else { Look::Secondary };
                     if key_button(ui, t, &b, look).clicked() {
                         acts.push(b.act);
                     }
@@ -783,8 +781,12 @@ fn next_ui(
 
 /// The line's main action (the first of the bar), not a secondary one
 /// the next step adds.
-fn is_main(b: &Button) -> bool {
-    !matches!(b.act, Act::BriefOpen(_) | Act::OwnerApprove(_) | Act::PaneNotes(_))
+fn is_main(l: &Line, b: &Button) -> bool {
+    match b.act {
+        Act::BriefOpen(_) | Act::PaneNotes(_) => false,
+        Act::OwnerApprove(_) => l.approve_leads(),
+        _ => true,
+    }
 }
 
 /// The next step's buttons (the main action, View brief, Approve, Notes)
@@ -796,12 +798,11 @@ fn next_buttons(c: &LineCtx, l: &Line, notes: bool) -> (Vec<Button>, Vec<Button>
         all.retain(|b| !matches!(b.act, Act::Notes(_)));
     }
     let mut lead = vec![];
-    let main = all.iter().position(|b| !detail::rare(b) && !matches!(b.act, Act::OwnerApprove(_)));
-    let main = main.filter(|i| {
-        // On a line answered above, the terminal is no next step.
-        let kind = l.top.as_ref().map(|t| t.kind.as_str()).unwrap_or("");
-        !matches!(kind, "approval" | "question" | "decision") || !matches!(all[*i].act, Act::Open(_))
-    });
+    let main =
+        all.iter().position(|b| !detail::rare(b) && (l.approve_leads() || !matches!(b.act, Act::OwnerApprove(_))));
+    // On a line answered above, or with no agent alive, the terminal is no
+    // next step.
+    let main = main.filter(|i| l.terminal_leads() || !matches!(all[*i].act, Act::Open(_)));
     if let Some(i) = main {
         lead.push(all.remove(i));
     }

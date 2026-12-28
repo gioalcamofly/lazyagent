@@ -52,8 +52,11 @@ zones, their rules and what a line says are unchanged.
     button of NEXT STEP; otherwise there is no such button;
   - NEXT STEP, a tinted box: one sentence of what to do now (an open brief
     behind the card is named), then its buttons: the main action filled,
-    View brief · v, Notes · n (when the card's agent keeps notes),
-    Approve · ⇧A. An approval's Approve and Deny, a question's answer field,
+    View brief · v, Notes · n (when the card's agent keeps notes). A head
+    that waits for the user's review (a Review rule, or a reviewer's verdict
+    on it) has Approve · ⇧A as the main action whatever the top item asks,
+    after Seen when that applies. Open terminal is never the main action
+    with no agent alive: it moves to OTHER ACTIONS. An approval's Approve and Deny, a question's answer field,
     are in the box too;
   - AGENT NOTES, hidden until `n` (or its button): the agent's session
     notes (`notes_get`) as a grid, one line per item and at most three per
