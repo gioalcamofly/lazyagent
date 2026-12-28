@@ -322,14 +322,18 @@ impl Line {
 
     /// Approve leads the line's actions, whatever its top item asks (e.g. a
     /// row handed back with a note): this head waits for the user's review,
-    /// by a Review rule or a reviewer's verdict on it.
+    /// by a Review rule or a reviewer's verdict on it. Not a `NOT_READY` one:
+    /// that goes back to the author.
     pub fn approve_leads(&self) -> bool {
-        let verdict = || self.risk().and_then(|r| r.verdict.as_ref()).is_some_and(|v| !v.stale);
+        let verdict = self.risk().and_then(|r| r.verdict.as_ref()).filter(|v| !v.stale).map(|v| v.verdict.as_str());
         let review = || {
             self.top.as_ref().is_some_and(|t| t.kind == "rule") && self.verb() == "Review"
                 || self.items().iter().any(|i| i.kind == "rule" && item_verb(i, None) == "Review")
         };
-        !self.answered() && self.approvable().is_some_and(|a| !a.approved) && (review() || verdict())
+        !self.answered()
+            && self.approvable().is_some_and(|a| !a.approved)
+            && verdict != Some("NOT_READY")
+            && (verdict.is_some() || review())
     }
 
     /// Opening the terminal can be the line's main action: an agent is

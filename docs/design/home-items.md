@@ -55,7 +55,8 @@ zones, their rules and what a line says are unchanged.
     View brief · v, Notes · n (when the card's agent keeps notes). A head
     that waits for the user's review (a Review rule, or a reviewer's verdict
     on it) has Approve · ⇧A as the main action whatever the top item asks,
-    after Seen when that applies. Open terminal is never the main action
+    after Seen when that applies; not with a NOT_READY verdict, which goes
+    back to the author. Open terminal is never the main action
     with no agent alive: it moves to OTHER ACTIONS. An approval's Approve and Deny, a question's answer field,
     are in the box too;
   - AGENT NOTES, hidden until `n` (or its button): the agent's session

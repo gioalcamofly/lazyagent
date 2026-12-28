@@ -219,6 +219,37 @@ fn on_a_narrow_home_approve_comes_first_too() {
     assert!(approve.min.x < terminal.min.x, "{approve:?} {terminal:?}");
 }
 
+/// A NOT_READY of this head goes back to the author: Approve does not lead,
+/// with a Review rule or without; ⇧A still approves. One of an older commit
+/// says nothing of this head.
+#[test]
+fn a_not_ready_verdict_does_not_lead_with_approve() {
+    for rule in [false, true] {
+        let mut h = open(|row| {
+            row["agents"] = json!([{"id": "a1", "status": "waiting", "since": 1.0}]);
+            row["risk_review"] = verdict("NOT_READY", false);
+            if rule {
+                with_review_rule(row);
+            }
+        });
+        assert_eq!(next_step(&h), [TERMINAL], "rule: {rule}");
+        let calls = fake_engine(&h, |_, _| None);
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::A);
+        h.run_steps(3);
+        assert_eq!(calls_of(&calls, "owner_approve").len(), 1, "rule: {rule}");
+        // Led by the Review rule itself: Approve is there, not first.
+        let mut l = h.state().state.home.lines[KEY].clone();
+        let top = l.top.as_mut().unwrap();
+        (top.kind, top.verb) = ("rule".into(), Some("Review".into()));
+        assert!(l.verb() == "Review" && !l.approve_leads());
+    }
+    let h = open(|row| {
+        with_review_rule(row);
+        row["risk_review"] = verdict("NOT_READY", true);
+    });
+    assert_eq!(next_step(&h), [APPROVE]);
+}
+
 /// `$TMPDIR/lazyagent-desktop-handed-back.png` (offscreen; skipped without
 /// a GPU unless LAZYAGENT_REQUIRE_GPU).
 #[test]
