@@ -850,7 +850,7 @@ mod tests {
 
     #[test]
     fn the_hint_bar_names_only_keys_the_page_lists() {
-        let bar = crate::home_view::hint_keys(true, true, true, true, true);
+        let bar = crate::home_view::hint_keys(true, true, true, true, true, true);
         let keys = &builtin().concepts.keys;
         for key in ["⇧X", "⇧U", "⇧O", "⇧Z", "⇧F", "⇧M", "⇧Y", "⇧D"] {
             assert!(bar.contains(key), "the hint bar lacks {key}");

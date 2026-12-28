@@ -5865,3 +5865,5 @@ mod orch_asks;
 mod retire;
 // No side panel lies over its neighbour, whatever it holds.
 mod side_panels;
+// The review card: summary, the reviewer's verdict, Seen.
+mod review_card;

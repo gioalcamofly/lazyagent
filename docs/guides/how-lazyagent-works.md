@@ -308,6 +308,7 @@ Single letters act on the selected line. Shifted keys ask first or are bigger.
 | `Esc` | Close the form, else collapse |
 | `a  ⇧D` | On an approval: approve / deny (deny waits 5 s for Undo) |
 | `⇧A` | On your own PR waiting for your review: approve the head shown (Undo 5 s) |
+| `⇧S` | On a PR the reviewer says is AUTO_OK: seen, approve this head (Undo 5 s) |
 | `Ctrl+Enter` | On an expanded brief (or one opened with Answer here): answer |
 | `v` | The decision view (a brief behind the line's first item too) |
 | `y  ⇧Y` | Explain this / restore its agent and explain |

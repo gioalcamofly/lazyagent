@@ -209,6 +209,16 @@ class Backend(ABC):
         no project (the flat sidebar)."""
         return None
 
+    async def review_row(self, path: str) -> dict[str, Any] | None:
+        """The status row of a worktree, for its agent's ``summary`` and its
+        ``risk_review`` (risk-based owner review); None when there is none."""
+        return None
+
+    async def owner_seen(self, key: str, sha: str) -> dict[str, Any]:
+        """Take the reviewer's ``AUTO_OK`` of ``sha`` as the user's approval;
+        ValueError when the engine refuses."""
+        raise ValueError("this engine has no risk-based review")
+
     @abstractmethod
     async def refresh_pr_info(self, paths: Collection[str]) -> None: ...
 

@@ -106,6 +106,9 @@ pub struct DiffState {
     /// Which load a reply belongs to.
     seq: u64,
     pub scroll_to: Option<usize>,
+    /// A file and its lines to show once the diff is loaded
+    /// ([`State::open_diff_at`]).
+    pub goto: Option<(String, Option<(u32, u32)>)>,
     /// How far the code is scrolled sideways (px); line numbers stay put.
     pub hoff: f32,
     /// The longest code line, in columns (tabs as four).
@@ -158,6 +161,7 @@ impl DiffState {
             top: 0,
             seq: 1,
             scroll_to: None,
+            goto: None,
             hoff: 0.0,
             cols: 0,
             rows_rect: Rect::NOTHING,
@@ -262,6 +266,19 @@ impl State {
         }
     }
 
+    /// The diff of the line's worktree, at `lines` (new side) of `path`:
+    /// read again, since the head may have moved since it was last open.
+    pub fn open_diff_at(&mut self, line: &crate::home::Line, path: &str, lines: Option<(u32, u32)>) {
+        let Some(worktree) = line.place.clone() else { return };
+        self.selected = Some(worktree.clone());
+        self.leave_home();
+        self.diff_open = true;
+        let base = self.diff.as_ref().filter(|d| d.path == worktree).map(DiffState::base_request);
+        self.load_diff(&worktree, base.unwrap_or_default());
+        let path = path.strip_prefix(&format!("{worktree}/")).unwrap_or(path).trim_start_matches("./");
+        self.diff.as_mut().expect("just set").goto = Some((path.to_string(), lines));
+    }
+
     /// Wraps the diff's long lines, or keeps each on one row (Alt+Z).
     pub fn toggle_wrap(&mut self) {
         self.saved.diff_nowrap = !self.saved.diff_nowrap;
@@ -311,6 +328,7 @@ impl State {
             top: 0,
             seq,
             scroll_to: None,
+            goto: None,
             hoff: 0.0,
             cols: 0,
             rows_rect: Rect::NOTHING,
@@ -1011,6 +1029,23 @@ impl App {
                 d.scroll_to = top.and_then(|top| d.rows.iter().position(|r| *r == top));
             }
         }
+        let mut missed = None;
+        if let Some((file, lines)) = d.goto.take() {
+            // An uncommitted file while those are hidden has no rows.
+            let at = find_lines(&d.diff, &file, lines).filter(|(fi, _)| row_of(&d.rows, *fi, None).is_some());
+            match &at {
+                Some((fi, rows)) => {
+                    let row = rows.as_ref().map(|r| *r.start());
+                    d.scroll_to = row_of(&d.rows, *fi, row);
+                    let side = split.then_some(false);
+                    d.sel = rows.as_ref().map(|r| Sel { file: *fi, side, from: *r.start(), to: *r.end() });
+                }
+                None => missed = Some(format!("{file} is not in this diff.")),
+            }
+            if let (Some((_, None)), Some((from, _))) = (&at, lines) {
+                missed = Some(format!("Line {from} of {file} is not in this diff: here is the file."));
+            }
+        }
         if let Some(fi) = jump {
             d.scroll_to = d.rows.iter().position(|r| *r == DRow::File(fi));
         }
@@ -1221,6 +1256,9 @@ impl App {
                 }
             }
         });
+        if let Some(text) = missed {
+            self.state.toast(crate::app::Severity::Info, text);
+        }
         let d = self.state.diff.as_mut().unwrap();
         d.top = top;
         if let Some(s) = new_sel {
@@ -1675,6 +1713,36 @@ pub fn file_step(rows: &[DRow], top: usize, delta: i32) -> Option<usize> {
     } else {
         rows.get(..top.min(rows.len()))?.iter().rposition(header)
     }
+}
+
+/// Where `path`'s `lines` (new side) are in the diff: its file, and the rows
+/// of those lines, when it changed any (or shows them around a change). The
+/// committed part first: that is what a reviewer read.
+pub fn find_lines(
+    d: &Diff,
+    path: &str,
+    lines: Option<(u32, u32)>,
+) -> Option<(usize, Option<std::ops::RangeInclusive<usize>>)> {
+    let fi = d.files.iter().position(|f| f.path == path)?;
+    let rows = lines.and_then(|(from, to)| {
+        let inside = |r: &diff::Row| code_row(r) && r.new.is_some_and(|n| (from..=to).contains(&n));
+        let first = d.files[fi].rows.iter().position(inside)?;
+        Some(first..=d.files[fi].rows.iter().rposition(inside)?)
+    });
+    Some((fi, rows))
+}
+
+/// The drawn row of row `ri` of file `fi` (its header without one), with a
+/// little of what is above it.
+fn row_of(rows: &[DRow], fi: usize, ri: Option<usize>) -> Option<usize> {
+    let header = rows.iter().position(|r| *r == DRow::File(fi))?;
+    let Some(ri) = ri else { return Some(header) };
+    let at = rows.iter().position(|r| match r {
+        DRow::Row(f, r) => (*f, *r) == (fi, ri),
+        DRow::Pair(f, Pair::Sides(_, right)) => *f == fi && *right == Some(ri),
+        _ => false,
+    });
+    Some(at.map_or(header, |at| at.saturating_sub(3).max(header)))
 }
 
 /// The longest code line, in columns.

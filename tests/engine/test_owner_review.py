@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import pytest
 
+from lazyagent.agent_providers import ResumeMode
 from lazyagent.config import (
     Config, HierarchyConfig, OrchestratorConfig, ReviewConfig, ReviewerConfig, load_config,
 )
@@ -641,3 +642,89 @@ async def test_the_instruction_keeps_other_braces():
     text = owner_review.fill("{pr.number} {pr.url} {pr.head_sha} {pr.base} {item.branch} {x}",
                              pr, "feat")
     assert text == f"7 u {HEAD} dev feat {{x}}"
+
+
+# --- The worker's "resume last" ---
+
+
+async def last(rig: Rig) -> str:
+    """The command of a worker started with "resume last"."""
+    info = await rig.engine.spawn_agent(FEAT, resume_mode=ResumeMode.RESUME_LAST)
+    return rig.engine.get_session(FEAT, info.agent_id).command
+
+
+def talks(rig: Rig, agent_id: str, conversation: str) -> None:
+    """The agent's CLI says which conversation it is on."""
+    rig.engine.get_session(FEAT, agent_id)._observer.conversation_id = conversation
+    rig.engine._note_conversation(FEAT, agent_id)
+
+
+async def test_resume_last_with_no_reviewer_is_the_clis_own(rig):
+    a1 = await rig.worker()
+    talks(rig, a1, "conv-worker")
+    rig.engine.stop_agent(FEAT, a1)
+    command = await last(rig)
+    assert "--continue" in command and "conv-worker" not in command
+
+
+async def test_resume_last_is_the_workers_conversation_not_the_reviewers(rig):
+    a1 = await rig.worker()
+    talks(rig, a1, "conv-worker")
+    await rig.step()
+    talks(rig, rig.reviewers[0], "conv-reviewer")
+    await rig.verdict()
+    await rig.step(1)
+    # A /clear after the review: the new one.
+    talks(rig, a1, "conv-cleared")
+    rig.engine.stop_agent(FEAT, a1)
+    command = await last(rig)
+    assert "--resume conv-cleared" in command
+    assert "--continue" not in command and "conv-reviewer" not in command
+
+
+async def test_resume_last_finds_a_worker_that_ended_before_the_review(rig):
+    a1 = await rig.worker()
+    talks(rig, a1, "conv-worker")
+    _exit(rig, a1, stopped=False)
+    await rig.step()
+    talks(rig, rig.reviewers[0], "conv-reviewer")
+    assert "--resume conv-worker" in await last(rig)
+
+
+async def test_resume_last_is_refused_when_only_the_reviewers_is_known(rig):
+    a1 = await rig.worker()
+    await rig.step()
+    talks(rig, rig.reviewers[0], "conv-reviewer")
+    rig.engine.stop_agent(FEAT, a1)
+    with pytest.raises(ValueError, match="may be its reviewer's"):
+        await last(rig)
+    # A new worker's own conversation is the one from then on.
+    a3 = (await rig.engine.spawn_agent(FEAT, "more")).agent_id
+    talks(rig, a3, "conv-new")
+    rig.engine.stop_agent(FEAT, a3)
+    assert "--resume conv-new" in await last(rig)
+
+
+async def test_the_workers_conversation_outlives_the_engine(tmp_path):
+    store = VerdictStore()
+    store.open(tmp_path / "v.json", NOW)
+    store.workers[FEAT] = {"provider": "claude", "conversation": "conv-worker",
+                           "fresh": False, "at": NOW}
+    store.workers["/tmp/bad"] = {"provider": 3}
+    store.save()
+    again = VerdictStore()
+    again.open(tmp_path / "v.json", NOW)
+    assert list(again.workers) == [FEAT]
+    assert again.workers[FEAT]["conversation"] == "conv-worker"
+
+
+async def test_resume_last_of_a_provider_that_names_no_conversation(rig):
+    rig.review.store.workers[FEAT] = {"provider": "codex", "conversation": None,
+                                      "fresh": False, "at": NOW}
+    with pytest.raises(ValueError, match="resume_mode=pick"):
+        rig.review.worker_conversation(FEAT, "codex")
+    # Another provider's last one is no reviewer's.
+    assert rig.review.worker_conversation(FEAT, "claude") is None
+    # A worker started since: it has the last one.
+    rig.review.worker_started(FEAT, "a9", None)
+    assert rig.review.worker_conversation(FEAT, "codex") is None

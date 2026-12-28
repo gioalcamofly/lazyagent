@@ -22,6 +22,7 @@ _HELP_TEXT = """\
   [bold]Alt+] / Alt+n[/bold]    Next agent tab
   [bold]Alt+[ / Alt+p[/bold]    Previous agent tab
   [bold]R[/bold]               Restore the agents an earlier session ran
+  [bold]S[/bold]               Seen: take the reviewer's AUTO_OK as your approval
 
 [bold cyan]Worktrees[/bold cyan]
   [bold]c[/bold]               Create new worktree

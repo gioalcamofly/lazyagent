@@ -45,6 +45,11 @@ zones, their rules and what a line says are unchanged.
     ✖ failing, ○ not yet) and the step the card asks for as ◆ in the
     kind's colour. Steps that do not apply are left out; no PR: only the
     commits, while an agent works;
+  - SUMMARY and REVIEWER, a card, with a risk-based review: the agent's
+    summary first, then the verdict, its critical paths (each opens the diff
+    there), questions and stage overrides, or where the reviewer is. An
+    AUTO_OK that can be taken makes "Seen · approve this head · ⇧S" the main
+    button of NEXT STEP; otherwise there is no such button;
   - NEXT STEP, a tinted box: one sentence of what to do now (an open brief
     behind the card is named), then its buttons: the main action filled,
     View brief · v, Notes · n (when the card's agent keeps notes),

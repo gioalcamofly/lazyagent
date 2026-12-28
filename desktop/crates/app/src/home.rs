@@ -33,7 +33,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lazyagent_proto::types::{
-    Actionable, Approvable, Attestation, CiRun, Claim, Decision, NeedsYouItem, PrInfo, ReviewCommits, StatusRow,
+    Actionable, Approvable, Attestation, CiRun, Claim, Decision, NeedsYouItem, PrInfo, ReviewCommits, RiskReview,
+    StatusRow, WorkSummary,
 };
 
 use crate::attention::{self, Kind};
@@ -312,6 +313,24 @@ impl Line {
     /// field `approvable`, R3d).
     pub fn approvable(&self) -> Option<&Approvable> {
         self.row.as_ref().and_then(|r| r.approvable.as_ref()).filter(|_| !self.done() && self.ghost.is_none())
+    }
+
+    /// The agent's summary of its work (feature `owner_review`).
+    pub fn summary(&self) -> Option<&WorkSummary> {
+        self.row.as_ref()?.summary.as_ref()
+    }
+
+    /// The reviewer agent on the PR, and its verdict.
+    pub fn risk(&self) -> Option<&RiskReview> {
+        self.row.as_ref()?.risk_review.as_ref()
+    }
+
+    /// The head the user may take as seen (⇧S): the engine says so, and it
+    /// is an `AUTO_OK` of the current head with a summary to read.
+    pub fn seen_sha(&self) -> Option<&str> {
+        let risk = self.risk().filter(|r| r.seen_ok && r.state == "verdict")?;
+        self.summary().filter(|_| !self.done() && self.ghost.is_none())?;
+        risk.verdict.as_ref().filter(|v| v.verdict == "AUTO_OK" && !v.stale).map(|v| v.sha.as_str())
     }
 
     /// The row's tracker task (`row.tracker`), else a tracker item's: its

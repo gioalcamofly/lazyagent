@@ -17,6 +17,7 @@ mod home_view;
 mod how_it_works;
 mod install;
 mod lifecycle;
+mod markdown;
 mod move_dialog;
 mod notes_view;
 mod notify;

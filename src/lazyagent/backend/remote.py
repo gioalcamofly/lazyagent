@@ -769,6 +769,16 @@ class RemoteBackend(Backend):
             return None  # an older engine, or none right now
         return cards_from_payloads(tree, rows)
 
+    async def review_row(self, path: str) -> dict[str, Any] | None:
+        try:
+            rows = (await self.request("status_list"))["rows"]
+        except (ValueError, KeyError, EngineUnavailable):
+            return None  # an older engine, or none right now
+        return next((r for r in rows if r.get("worktree_path") == path), None)
+
+    async def owner_seen(self, key: str, sha: str) -> dict[str, Any]:
+        return await self.request("owner_seen", key=key, sha=sha, source="home")
+
     async def restore_agents(
         self, ids: list[str] | None = None
     ) -> dict[str, list[dict[str, Any]]]:
