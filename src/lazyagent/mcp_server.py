@@ -1214,6 +1214,8 @@ async def status_report(
     outward: dict | None = None,
     until: str | float | None = None,
     delegation: str | None = None,
+    summary: str | None = None,
+    artifact_url: str | None = None,
 ) -> dict:
     """Tell the user's inbox where your work item stands, in one line.
 
@@ -1251,6 +1253,12 @@ async def status_report(
             the note; "cannot" when you cannot do it, with why. Until then
             it stays yours over your turns, also while you wait for the
             answer to a request_decision.
+        summary: What you did, for the user's review of your PR: what
+            changed, why, how you checked it, what to look at (markdown, at
+            most 1500 characters). Give it once the draft PR is ready; a new
+            one replaces it. It stays on the item, and a reviewer agent
+            starts only after it (when the user has that on).
+        artifact_url: With summary: a link to a longer page.
 
     Returns:
         Object with key (your work item; null for the orchestrator), report
@@ -1266,6 +1274,10 @@ async def status_report(
         params["until"] = until
     if delegation is not None:
         params["delegation"] = delegation
+    if summary is not None:
+        params["summary"] = summary
+    if artifact_url is not None:
+        params["artifact_url"] = artifact_url
     return await _get_client().call("status_report", _add_caller(params))
 
 
@@ -1361,6 +1373,63 @@ async def owner_approve(note: str = "") -> dict:
         ``already`` when that head was approved before.
     """
     return await _get_client().call("owner_approve", _add_caller({"note": note}))
+
+
+@mcp.tool()
+async def review_verdict_report(
+    pr: int,
+    head_sha: str,
+    verdict: str,
+    reason: str,
+    ceiling: str | None = None,
+    gates: list[dict] | None = None,
+    critical_paths: list[dict] | None = None,
+    questions: list[dict] | None = None,
+    missing: list[str] | None = None,
+    overrides: list[dict] | None = None,
+    audit_path: str | None = None,
+    model: str | None = None,
+) -> dict:
+    """End your review: how closely the user has to look at this draft PR.
+
+    Only for a reviewer lazyagent started (its first message says so), once,
+    as its last action: lazyagent stops it then. Any other agent is refused.
+    It is about one commit: when the PR's head has moved the verdict is
+    refused, and there is nothing more to do.
+
+    Args:
+        pr: The PR's number.
+        head_sha: The commit you reviewed (the head you were given).
+        verdict: "AUTO_OK" (no review of the user's own needed), "FOCUSED"
+            (they read critical_paths), "FULL" (they read all of it) or
+            "NOT_READY" (something is missing; say what in missing).
+        reason: One line the user reads first.
+        ceiling: The lightest verdict the gates allow: "AUTO_OK_POSSIBLE",
+            "FOCUSED" or "FULL". A lighter verdict is refused; required for
+            AUTO_OK.
+        gates: [{"gate": "billing", "reason": "...", "ceiling": "FOCUSED"}]
+        critical_paths: [{"path": "src/x.py", "lines": "10-40", "gate":
+            "billing", "check": "the one thing to check"}]
+        questions: [{"id": "Q1", "file_line": "src/x.py:42", "text": "...",
+            "author_clearable": false}]
+        missing: What NOT_READY waits for.
+        overrides: The team's checks this stage judged by another value:
+            [{"check": "draft", "team_value": "...", "stage_value": "..."}]
+        audit_path: Where you wrote the full review, if you did.
+        model: The model you run on.
+
+    Returns:
+        Object with verdict: the record kept (id, key, sha, at, ...).
+    """
+    params: dict[str, Any] = {"pr": pr, "head_sha": head_sha, "verdict": verdict,
+                              "reason": reason}
+    for name, value in (("ceiling", ceiling), ("gates", gates),
+                        ("critical_paths", critical_paths), ("questions", questions),
+                        ("missing", missing), ("overrides", overrides),
+                        ("audit_path", audit_path), ("model", model)):
+        if value is not None:
+            params[name] = value
+    return await _get_client().call("review_verdict_report", _add_caller(params))
 
 
 @mcp.tool()

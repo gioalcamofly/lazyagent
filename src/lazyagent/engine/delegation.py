@@ -203,7 +203,7 @@ class Delegations:
         path = row["worktree_path"]
         if path is None:
             raise ValueError(f"{key} has no worktree: no agent to delegate to")
-        live = engine.agent_ids(path)
+        live = engine.worker_ids(path)
         if agent_id is None:
             agent_id = live[0] if live else None
         if found is None:

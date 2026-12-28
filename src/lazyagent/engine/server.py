@@ -214,6 +214,10 @@ FEATURES: tuple[str, ...] = (
     # (engine/rule_runs.py): "rule:<id>" in inbox_config auto_delegate,
     # status_report delegation, row delegation rule / waits.
     "rule_delegation",
+    # Risk-based owner review (engine/owner_review.py): owner_seen,
+    # review_verdict_report, status_report summary; row summary and
+    # risk_review, rules_explain risk_review; the agent kind reviewer.
+    "owner_review",
 )
 
 STREAM_RESIZED = "stream.resized"

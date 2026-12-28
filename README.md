@@ -354,6 +354,20 @@ provider = "claude"
 # and max_spawns_per_day. false: it hears it when you restore it.
 # approvals_wake_agent = true
 
+[review.reviewer]
+# A reviewer agent reads each draft PR of yours once its agent has reported a
+# summary, and says how closely you have to look. See "Risk-based owner
+# review" below.
+# enabled = false
+# What it is started with; none, no reviewer. Placeholders: {pr.number}
+# {pr.url} {pr.head_sha} {pr.base} {item.branch}
+# instruction = "/review-risk {pr.number}"
+# A model alias or a full model id, given to the CLI as it is ("default": the
+# CLI's own; [agents] model_ceiling does not apply).
+# model = "claude-sonnet-5-5"
+# Stopped without a verdict after this many minutes.
+# timeout_min = 30
+
 [orchestrator]
 # Caps on spawns made with an agent token (0 turns one off).
 # max_spawns_per_day = 30
@@ -904,6 +918,10 @@ for the peer step, since an app can approve; the recipe reads these facts:
 | `pr.commits_after_ready` | commits and force pushes since the PR was last marked ready for review; 0 for a draft; a PR opened ready counts from its opening. Clean merges of the base branch are left out (see below) |
 | `pr.commits_after_owner_approval` | the same count from the newer of the ready event and your approval of a head: approving a PR that is already ready (after a CI fix, say) brings it to 0 without a round trip through draft, and a PR opened ready stops counting from its opening. If the commit you approved is gone (a force push), it counts from the ready event again; while the engine has not counted yet, unknown |
 | `pr.owner_approved`, `pr.owner_approved_sha` | you approved a commit still in the PR's history; the commit you approved (empty: none) |
+| `pr.verdict` | the reviewer agent's verdict on the PR's head: `AUTO_OK`, `FOCUSED`, `FULL` or `NOT_READY`; `""` when there is none, or it is of an older head (see "Risk-based owner review") |
+| `pr.verdict_sha`, `pr.verdict_stale` | the commit of the PR's newest verdict (empty: none); that commit is not the head |
+| `pr.base_is_project` | the PR's base branch is the one a project orchestrator records as its own (`[hierarchy]`), whatever it is called; false with the hierarchy off |
+| `item.summary` | the branch's agent reported a summary of its work |
 | `pr.base_merges_after_ready` | the clean merges of the base branch since then (those that differ only in `[review] generated_paths` included), which `pr.commits_after_ready` left out: for a state text such as `state_expr = 'pr.base_merges_after_ready > 0 ? "base merged since, not counted" : "waiting for peer review"'` |
 | `pr.labels` | the label names, lower case: `"qa:skip" in pr.labels` |
 
@@ -1378,6 +1396,97 @@ are errors, naming the rule, its file and line. The MCP tools
 `rules_explain` and `rules_catalog` let the orchestrator answer "why is X
 in Round?" from the engine.
 
+### Risk-based owner review
+
+Not every draft needs the same look. With a reviewer agent on, a second agent
+reads each draft PR of yours before you do and says how closely to look.
+
+```toml
+# .lazyagent.toml
+[review.reviewer]
+enabled = true
+instruction = "Review PR {pr.number} ({pr.url}) at {pr.head_sha}, base {pr.base}. End with review_verdict_report."
+```
+
+**1. The worker reports a summary**: `status_report(summary="...")`, markdown
+of at most 1500 characters (what changed, why, how it was checked), with an
+optional `artifact_url`. It stays on the line. The worker prompt asks for it
+while the reviewer is on; a `worker_preamble` of your own has to ask for it too.
+
+**2. The engine starts a reviewer** in the same worktree, as another agent tab
+with a new session and notes of its own, when the PR is an open draft of
+yours, there is a summary, the head has no verdict and no approval of yours,
+no agent there is working (or says it works on in the background), and the
+worktree is clean and at the PR's head. Files your reviewer writes in the
+worktree must be ignored by git, or the tree is no longer clean. It counts in
+the `[orchestrator]` caps; when it cannot start, the line says why.
+
+- While it runs, lazyagent sends the branch's agent nothing: messages wait.
+- A new commit stops it, and its verdict is no longer accepted. So do your own
+  approval, and a PR that is no longer a draft.
+- It is stopped once its verdict is in, or after `timeout_min`. One that ends
+  without a verdict is tried once more on that head; one you stop is not.
+- Its token can only read, keep its own notes and report its verdict. That is
+  lazyagent's side only: its terminal runs in the worktree's permission mode,
+  so its instruction must say not to edit or push.
+
+**3. It reports a verdict** on that one commit, with `review_verdict_report`:
+
+| Verdict | You |
+|---|---|
+| `AUTO_OK` | can take it as seen, with no review of your own |
+| `FOCUSED` | read the `critical_paths` |
+| `FULL` | read all of it |
+| `NOT_READY` | wait: `missing` says for what. That head is not reviewed again |
+
+```json
+{"pr": 123, "head_sha": "<sha>", "verdict": "FOCUSED", "reason": "one line",
+ "ceiling": "FOCUSED",
+ "gates": [{"gate": "billing", "reason": "touches invoices", "ceiling": "FOCUSED"}],
+ "critical_paths": [{"path": "src/x.py", "lines": "10-40", "gate": "billing", "check": "the rounding"}],
+ "questions": [{"id": "Q1", "file_line": "src/x.py:42", "text": "Why 2 decimals?", "author_clearable": true}],
+ "missing": [],
+ "overrides": [{"check": "draft", "team_value": "not ready", "stage_value": "ignored"}],
+ "audit_path": "reviews/123.md", "model": "claude-sonnet-5-5"}
+```
+
+`ceiling` (`AUTO_OK_POSSIBLE`, `FOCUSED`, `FULL`) is the lightest verdict the
+gates allow: a lighter one is refused. `overrides` names the team's own checks
+that this earlier stage judged differently. Only the reviewer the engine started for
+that PR can report, once, while its commit is still the head.
+`lazyagent status --why <branch>` shows the verdict, what to look at and the
+questions.
+
+**4. You take an `AUTO_OK` as seen** with `lazyagent pr seen <branch|#n>`: your
+approval of that head, marked as given on the verdict, told to the agent like
+any other. It is refused unless the head's verdict is `AUTO_OK`, there is a
+summary and the reviewer is on. Any other verdict: review, then approve. Any
+new head, a merge of the base too, makes a verdict stale.
+
+Verdicts are kept for 180 days in lazyagent's state directory, after the
+worktree is gone too, each with what you did on that head: seen, approved,
+review comments sent to the agent, approval taken back.
+
+In `rules.toml` the verdict is a fact like any other. For example, lines that
+say how closely to look, for PRs into a project's branch:
+
+```toml
+version = 1
+
+[[rule]]
+id = "auto-ok"
+says = "A reviewer found nothing that needs your own review."
+when = '''
+pr.state == "open" and pr.mine and pr.draft and pr.base_is_project
+and item.summary and pr.verdict == "AUTO_OK" and pr.commits_after_owner_approval != 0
+'''
+
+[rule.then]
+ball = "you"
+level = "round"
+state = "AUTO_OK: take it as seen"
+```
+
 ### Agent prompts (lazyagent prompts)
 
 The agents lazyagent starts get a short preamble; your own sessions and
@@ -1434,6 +1543,7 @@ lazyagent ships an MCP server (`lazyagent mcp`) that exposes its worktree and ag
 | `stop_agent` | Stop an agent |
 | `list_events` | Status changes since a cursor (to wait on agents) |
 | `list_restorable` / `restore_agents` / `dismiss_restorable` | The agents an earlier engine left: list, bring back, stop offering |
+| `review_verdict_report` | A reviewer agent's verdict on a draft PR ("Risk-based owner review"); refused to any other agent |
 | `review_reply` | An agent's answer to a review comment or question from the desktop Diff view (the `comment_id` its prompt gave); shown under the code. Only the agent the comment was sent to may answer it |
 
 Agents that lazyagent itself spawns (worktree agents and the orchestrator) get the server wired up automatically, under the name `lazyagent_app` and running the same lazyagent as the app, so a `lazyagent` server you register yourself can't shadow it. To drive lazyagent from a `claude` session you start by hand, register it once at user scope:

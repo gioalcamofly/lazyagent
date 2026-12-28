@@ -245,7 +245,7 @@ def _plan(engine: Engine, record: Orchestrator, dest: Orchestrator, by: str) -> 
         })
     for key in open_items:
         path = engine.status.path_of(key)
-        for agent_id in engine.agent_ids(path) if path is not None else ():
+        for agent_id in engine.worker_ids(path) if path is not None else ():
             out["workers"].append({"key": key, "worktree_path": path, "agent_id": agent_id})
     return out
 

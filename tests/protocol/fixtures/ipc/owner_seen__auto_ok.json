@@ -1,0 +1,34 @@
+{
+  "case": "owner_seen/auto_ok",
+  "method": "owner_seen",
+  "params": {
+    "key": "docs-index",
+    "sha": "dddddddddddddddddddddddddddddddddddddddd"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "after": null,
+      "agent_id": null,
+      "at": 1700000000.0,
+      "branch": "docs-index",
+      "delivery": {
+        "agent_id": null,
+        "at": null,
+        "state": "none",
+        "text": "no agent here to tell"
+      },
+      "has_previous": false,
+      "key": "repo:docs-index",
+      "merges": null,
+      "note": "",
+      "pr": 14,
+      "seen_auto_ok": true,
+      "sha": "dddddddddddddddddddddddddddddddddddddddd",
+      "source": "home",
+      "state": "head",
+      "text": "you approved ddddddd (home); the PR is a draft: no commits counted",
+      "verdict_id": "v1"
+    }
+  }
+}

@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Risk-based owner review: with `[review.reviewer] enabled = true` and an
+  `instruction`, a reviewer agent reads each draft PR of yours once its agent
+  has reported a summary, and says how closely you have to look (`AUTO_OK`,
+  `FOCUSED`, `FULL`, `NOT_READY`). It runs in the same worktree with a session
+  and notes of its own, within the spawn caps; a new commit cancels it, and the
+  branch's agent gets no messages meanwhile. `lazyagent pr seen <branch|#n>`
+  takes an `AUTO_OK` as your approval. `status_report` takes `summary` and
+  `artifact_url`; new MCP tool `review_verdict_report`; new facts `pr.verdict`,
+  `pr.verdict_sha`, `pr.verdict_stale`, `pr.base_is_project`, `item.summary`;
+  protocol feature `owner_review`. Off by default
 - A rule of yours can hand its item to the branch's agent: `[rule.delegate]`
   with a `brief` (your text, with facts as `{pr.number}` placeholders) and an
   optional `once` (what it fires once for; the PR's head by default). Opt in

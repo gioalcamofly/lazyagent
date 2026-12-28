@@ -39,6 +39,7 @@ from lazyagent.engine.trackers import TrackerFact
 from lazyagent.engine.work_items import EXT_PREFIX
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.rules.facts import RowContext
+from lazyagent.engine.types import REVIEWER_KIND
 from lazyagent.models import AgentStatus, Commit, PrInfo
 
 if TYPE_CHECKING:
@@ -197,6 +198,10 @@ class Facts:
     owner_approval: Any = None
     # rule id → its run (engine/rule_runs.py): what a rule handed the agent.
     rule_runs: dict[str, Any] | None = None
+    # The agent's summary of the work (overlay.py), and the reviewer's
+    # verdict on the PR (engine/owner_review.py, RiskFact).
+    summary: dict[str, Any] | None = None
+    risk: Any = None
 
     @property
     def commit_time(self) -> float | None:
@@ -376,6 +381,8 @@ def fingerprint(facts: Facts, derived: Derived, user: list[Any] | None = None) -
     if facts.owner_approval is not None:
         a = facts.owner_approval
         data.append(["owner_approval", a.sha, a.at, a.state, a.after])
+    if facts.risk is not None and facts.risk.sha:
+        data.append(["verdict", facts.risk.verdict, facts.risk.sha])
     if facts.tracker is not None:
         data.append([facts.tracker.status, facts.tracker.level])
     if facts.gesture is not None:
@@ -571,6 +578,8 @@ def build_row(
         row["feeder"] = feeder
     if facts.review_request is not None:
         row["review_request"] = {k: facts.review_request[k] for k in REQUEST_FIELDS}
+    if facts.summary is not None:
+        row["summary"] = dict(facts.summary)
     tracker = facts.tracker
     if tracker is not None:
         if tracker.url and tracker.url not in row["urls"]:
@@ -833,6 +842,12 @@ class StatusProjection:
             # The user's approval outside GitHub (R3d): Why? shows it with
             # Revoke.
             out["owner_approval"] = approval
+        risk = self._engine.owner_review.detail(key, facts.worktree_path, facts.pr, now)
+        if risk is not None:
+            # The reviewer's verdict, whole.
+            out["risk_review"] = risk
+        if facts.summary is not None:
+            out["summary"] = dict(facts.summary)
         out["items"] = [
             {k: i.get(k) for k in ("id", "kind", "level", "state", "rule_id")}
             for i in facts.actionables or ()
@@ -860,7 +875,7 @@ class StatusProjection:
         """The items Delegate (d) sends to the branch's first live agent."""
         if not items or facts is None:
             return []
-        live = self._engine.agent_ids(facts.worktree_path) if facts.worktree_path else []
+        live = self._engine.worker_ids(facts.worktree_path) if facts.worktree_path else []
         return self._engine.delegations.delegates(
             key, [i["id"] for i in items], live[0] if live else None)
 
@@ -986,7 +1001,8 @@ class StatusProjection:
         elif event.event == "agent.spawned":
             data = event.data if isinstance(event.data, dict) else {}
             path, agent_id = data.get("worktree_path"), data.get("agent_id")
-            if isinstance(path, str) and isinstance(agent_id, str):
+            if isinstance(path, str) and isinstance(agent_id, str) \
+                    and data.get("kind") != REVIEWER_KIND:
                 # A gone agent's hand-off there: the new agent carries on.
                 self._engine.overlay.agent_started(path, agent_id)
         if event.event == "worktrees.changed":
@@ -1347,6 +1363,7 @@ class StatusProjection:
         self._engine.first_responder.check(now)
         self._engine.attestations.check(now)
         self._engine.owner_approvals.delivery.check(now)
+        self._engine.owner_review.check(now)
         overlay.expire_reports(now)
         work_items.expire(now)
         rows: dict[str, dict[str, Any]] = {}
@@ -1371,6 +1388,8 @@ class StatusProjection:
                 released=overlay.released_note(facts.key, now),
                 spawned_by=overlay.spawned_by(facts.key),
                 rule_runs=overlay.rule_runs.get(facts.key),
+                summary=overlay.summaries.get(facts.key),
+                risk=self._engine.owner_review.fact(facts.key, facts.pr),
             )
             base.append(evolve(facts, activity_at=self._activity(facts, notes_ids, now)))
         contexts: list[RowContext] = []
@@ -1462,6 +1481,9 @@ class StatusProjection:
                 and now - changed_at > config.stale_days * 86400
             )
             rows[facts.key] = build_row(facts, derived, changed_at, fp, stale=stale)
+            risk = self._engine.owner_review.public(facts.key, facts.worktree_path, facts.pr, now)
+            if risk is not None:
+                rows[facts.key]["risk_review"] = risk
             if stale:
                 # Stale rows fold at the end of In flight: what would be lost.
                 statuses = getattr(self._engine, "git_statuses", None) or {}
@@ -1953,6 +1975,9 @@ class StatusProjection:
         ids += [a for a in engine.agent_ids(path) if a not in states]
         since = self._since.setdefault(path, {})
         for agent_id in ids:
+            if engine.is_reviewer(path, agent_id):
+                # Not one of the row's: it reads the work, it does not do it.
+                continue
             state = states.get(agent_id)
             status = state.status.value if state is not None else STARTING
             if status == AgentStatus.NO_AGENT.value:

@@ -230,6 +230,14 @@ def _owner_approved_sha(c: RowContext) -> Any:
     return approval.sha if approval is not None else ""
 
 
+def _risk(attr: str) -> Getter:
+    """The reviewer's verdict (engine/owner_review.py); unknown with no PR."""
+    def get(c: RowContext) -> Any:
+        return UNKNOWN if c.facts.risk is None else getattr(c.facts.risk, attr)
+
+    return get
+
+
 def _exists(pr: Any, known: bool) -> Any:
     """Unknown while GitHub fails and the poller never answered here."""
     return True if pr is not None else (False if known else UNKNOWN)
@@ -719,6 +727,9 @@ _fact("item.branch", TEXT, "the branch", _W, "on worktrees.changed", "free",
       row=lambda c: UNKNOWN if c.facts.branch is None else c.facts.branch)
 _fact("item.head_sha", TEXT, "the worktree's head commit", _W, "on worktrees.changed", "free",
       row=lambda c: c.facts.head or UNKNOWN)
+_fact("item.summary", BOOL, "its agent reported a summary of the work",
+      "status_report summary", "on report", "free",
+      row=lambda c: c.facts.summary is not None)
 _fact("item.restorable", NUM, "the agents to restore", "restart manifest",
       "on restorable.changed", "free", row=lambda c: c.facts.restorable)
 _fact("item.idle", DURATION, "the time since the last sign of work",
@@ -816,12 +827,23 @@ _fact("pr.owner_approved", BOOL,
       _OA, "per head", "free", row=_owner_approved)
 _fact("pr.owner_approved_sha", TEXT, "the commit you approved (empty: none)", _OA,
       "on approval", "free", row=_owner_approved_sha)
+_RV = "the reviewer agent (review_verdict_report)"
+_fact("pr.verdict", TEXT,
+      "the reviewer's verdict on the PR's head: AUTO_OK, FOCUSED, FULL or NOT_READY "
+      "(empty: none, or of an older head)", _RV, "on its report", "free", row=_risk("verdict"))
+_fact("pr.verdict_sha", TEXT, "the commit of the PR's newest verdict (empty: none)", _RV,
+      "on its report", "free", row=_risk("sha"))
+_fact("pr.verdict_stale", BOOL, "the PR's newest verdict is not of its head", _RV,
+      "≤ 60 s", "free", row=_risk("stale"))
 _fact("pr.number", NUM, "the PR's number", _PRP, "≤ 60 s", "poll",
       row=_pr_attr("number"))
 _fact("pr.url", TEXT, "the PR's link", _PRP, "≤ 60 s", "poll",
       row=lambda c: UNKNOWN if c.facts.pr is None or not c.facts.pr.url else c.facts.pr.url)
 _fact("pr.base", TEXT, "the PR's base branch", _PRP, "≤ 60 s", "poll",
       row=_pr_attr("base_ref"))
+_fact("pr.base_is_project", BOOL,
+      "the PR's base is a project orchestrator's base branch", "PR poller and [hierarchy]",
+      "≤ 60 s", "free", row=_risk("base_is_project"))
 _fact("pr.head_sha", TEXT, "the PR's head commit", _PRP, "≤ 60 s", "poll",
       row=_pr_attr("head_sha"))
 _fact("pr.merged_into", TEXT, "the branch that already holds the head (empty: none)",

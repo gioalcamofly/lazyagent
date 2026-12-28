@@ -729,6 +729,18 @@
   },
   {
    "cost": "free",
+   "freshness": "on report",
+   "name": "item.summary",
+   "phrase": "its agent reported a summary of the work",
+   "scopes": [
+    "row"
+   ],
+   "source": "status_report summary",
+   "type": "bool",
+   "values": []
+  },
+  {
+   "cost": "free",
    "freshness": "on restorable.changed",
    "name": "item.restorable",
    "phrase": "the agents to restore",
@@ -1204,6 +1216,42 @@
    "values": []
   },
   {
+   "cost": "free",
+   "freshness": "on its report",
+   "name": "pr.verdict",
+   "phrase": "the reviewer's verdict on the PR's head: AUTO_OK, FOCUSED, FULL or NOT_READY (empty: none, or of an older head)",
+   "scopes": [
+    "row"
+   ],
+   "source": "the reviewer agent (review_verdict_report)",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "free",
+   "freshness": "on its report",
+   "name": "pr.verdict_sha",
+   "phrase": "the commit of the PR's newest verdict (empty: none)",
+   "scopes": [
+    "row"
+   ],
+   "source": "the reviewer agent (review_verdict_report)",
+   "type": "text",
+   "values": []
+  },
+  {
+   "cost": "free",
+   "freshness": "≤ 60 s",
+   "name": "pr.verdict_stale",
+   "phrase": "the PR's newest verdict is not of its head",
+   "scopes": [
+    "row"
+   ],
+   "source": "the reviewer agent (review_verdict_report)",
+   "type": "bool",
+   "values": []
+  },
+  {
    "cost": "poll",
    "freshness": "≤ 60 s",
    "name": "pr.number",
@@ -1237,6 +1285,18 @@
    ],
    "source": "PR poller",
    "type": "text",
+   "values": []
+  },
+  {
+   "cost": "free",
+   "freshness": "≤ 60 s",
+   "name": "pr.base_is_project",
+   "phrase": "the PR's base is a project orchestrator's base branch",
+   "scopes": [
+    "row"
+   ],
+   "source": "PR poller and [hierarchy]",
+   "type": "bool",
    "values": []
   },
   {

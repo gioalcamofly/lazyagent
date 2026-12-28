@@ -265,7 +265,17 @@ class Mailbox:
     def ready(self, slot: tuple[str, str]) -> bool:
         """``slot``'s letters go on the next flush: its agent is free, and
         no one has text at its prompt."""
-        return self._idle(slot) is True and not self._engine.notices.why(slot)
+        return self._idle(slot) is True and not self._held(slot) \
+            and not self._engine.notices.why(slot)
+
+    def typing(self, path: str) -> bool:
+        """A letter is being typed to an agent in ``path``."""
+        return any(slot[0] == path for slot in self._sending)
+
+    def _held(self, slot: tuple[str, str]) -> bool:
+        """A reviewer reads the worktree: its agent hears nothing new until
+        the review is over (engine/owner_review.py)."""
+        return self._engine.owner_review.holds(slot)
 
     def _idle(self, slot: tuple[str, str]) -> bool | None:
         """True idle, False busy, None gone."""
@@ -297,7 +307,7 @@ class Mailbox:
                     if letter.on_gone is not None:
                         letter.on_gone()
                 continue
-            if not idle or self._engine.notices.blocked(slot, _keys(letters)):
+            if not idle or self._held(slot) or self._engine.notices.blocked(slot, _keys(letters)):
                 continue
             self._send(slot, letters)
 
@@ -323,8 +333,8 @@ class Mailbox:
                     letters = await self._last_look(letters)
                     if not letters:
                         return
-                    if not force and self._idle(slot) is not True:
-                        # A turn started meanwhile, or it is gone.
+                    if not force and (self._idle(slot) is not True or self._held(slot)):
+                        # A turn or a review started meanwhile, or it is gone.
                         back()
                         return
                 text = "\n".join(x.text for x in letters)
@@ -600,7 +610,8 @@ class FirstResponder:
         waiting: dict[tuple[str, str], str] = {}
         for wt in engine.worktrees:
             for agent_id, state in engine.agent_states(wt.path).items():
-                if state.status.value == "waiting_for_user":
+                if state.status.value == "waiting_for_user" \
+                        and not engine.is_reviewer(wt.path, agent_id):
                     waiting[(wt.path, agent_id)] = state.detail
         records = list(engine.overlay.decisions.values())
         for record in records:

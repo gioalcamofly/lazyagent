@@ -34,11 +34,12 @@ from lazyagent.engine.claims import HOLDER, NOTHING_TO_RELEASE, slot_holder
 from lazyagent.engine.events import ENGINE_RESTORED, REVIEW_REPLIED
 from lazyagent.engine.notes import MODES as NOTES_MODES
 from lazyagent.engine.notes import Notes, NotesConflict, NotesStore
+from lazyagent.engine.owner_review import REVIEWER_METHODS
 from lazyagent.engine.registry import ORCHESTRATOR_KEY
 from lazyagent.engine.reviews import check_comment_id
 from lazyagent.engine.rule_runs import ENDS
 from lazyagent.engine.status import clip_words
-from lazyagent.engine.types import AGENT_KIND, ORCHESTRATOR_KIND
+from lazyagent.engine.types import AGENT_KIND, ORCHESTRATOR_KIND, REVIEWER_KIND
 from lazyagent.models import AgentStatus
 from lazyagent.worktree_manager import WorktreeManagerError
 
@@ -130,11 +131,11 @@ class SpawnCapRefused(ValueError):
 
 def running_agents(engine: Engine) -> int:
     """The agents ``[orchestrator] max_concurrent_agents`` counts: those
-    running in worktrees. An orchestrator's session (main's, a project's or
+    running in worktrees, reviewers included. An orchestrator's session (main's, a project's or
     a part's: proposal 0015) is never one, wherever its key."""
     return sum(
         1 for wt in engine.worktrees for info in engine.list_agents(wt.path)
-        if info.kind == AGENT_KIND
+        if info.kind in (AGENT_KIND, REVIEWER_KIND)
     )
 
 
@@ -329,6 +330,8 @@ class EngineMethods:
             "ci_attestation_revoke": self.ci_attestation_revoke,
             "owner_approve": self.owner_approve,
             "owner_approval_revoke": self.owner_approval_revoke,
+            "owner_seen": self.owner_seen,
+            "review_verdict_report": self.review_verdict_report,
             "approval_answer": self.approval_answer,
             "question_answer": self.question_answer,
             "orchestrator_actions": self.orchestrator_actions,
@@ -340,6 +343,35 @@ class EngineMethods:
             "prompts_plan": self.prompts_plan,
             "prompts_apply": self.prompts_apply,
         }
+        self.handlers = {name: self._for_reviewers(name, handler)
+                         for name, handler in self.handlers.items()}
+
+    def _for_reviewers(self, name: str, handler: Handler) -> Handler:
+        """``handler``, refused to a reviewer's token unless a reviewer may
+        call it: it reads a PR and says what it found, and nothing else
+        (engine/owner_review.py)."""
+        if name in REVIEWER_METHODS:
+            return handler
+
+        async def call(params: dict) -> Any:
+            caller = params.get("caller")
+            slot = self._engine.token_slot(caller) if isinstance(caller, str) else None
+            if slot is not None and self._engine.is_reviewer(*slot):
+                raise ValueError(f"{name} is not for a reviewer: it only reads, and ends with "
+                                 "review_verdict_report")
+            return await handler(params)
+
+        return call
+
+    def _agent_param(self, params: dict, worktree_path: str) -> str | None:
+        """``agent_id``, else the worktree's only worker: a reviewer beside
+        it does not make the call ambiguous."""
+        agent_id = params.get("agent_id")
+        if not agent_id:
+            workers = self._engine.worker_ids(worktree_path)
+            if len(workers) == 1:
+                return workers[0]
+        return agent_id
 
     def _caller(self, params: dict) -> tuple[str, tuple[str, str] | None]:
         """``(role, slot)`` of a call: ``orchestrator`` or ``agent`` for a
@@ -718,6 +750,8 @@ class EngineMethods:
             raise
         if caps is not None:
             caps.done(reserved)
+        if role == USER_BY and review_comment_ids:
+            self._engine.owner_review.comments_sent(worktree_path)
         if role != USER_BY and kind == AGENT_KIND and caller_slot is not None:
             # Its workers' finished work is held for it first (claims.py):
             # the orchestrator's, or an agent's (addressed by its worktree).
@@ -774,7 +808,7 @@ class EngineMethods:
         if not agent_ids:
             raise ValueError("No running agent in this worktree")
 
-        agent_id = resolve_agent_id(agent_ids, params.get("agent_id"))
+        agent_id = resolve_agent_id(agent_ids, self._agent_param(params, worktree_path))
         _, text = self._engine.stop_agent_with_notes(
             worktree_path, agent_id, notes=notes, by=self._actor(params)
         )
@@ -826,7 +860,7 @@ class EngineMethods:
         if not agent_ids:
             raise ValueError("No agent terminal in this worktree")
 
-        agent_id = resolve_agent_id(agent_ids, params.get("agent_id"))
+        agent_id = resolve_agent_id(agent_ids, self._agent_param(params, worktree_path))
         # A backlog after a burst is parsed in slices first, so reading the
         # screen never holds the loop for long; what is left is small.
         session = self._engine.get_session(worktree_path, agent_id)
@@ -858,7 +892,7 @@ class EngineMethods:
         if not agent_ids:
             raise ValueError("No running agent in this worktree")
 
-        agent_id = resolve_agent_id(agent_ids, params.get("agent_id"))
+        agent_id = resolve_agent_id(agent_ids, self._agent_param(params, worktree_path))
         session = self._engine.get_session(worktree_path, agent_id)
         if session is None or not session.running:
             raise ValueError("Agent terminal is not ready")
@@ -1062,7 +1096,7 @@ class EngineMethods:
             agent_ids = self._engine.agent_ids(worktree_path)
             if not agent_ids:
                 raise ValueError("No running agent in this worktree")
-            slot = (worktree_path, resolve_agent_id(agent_ids, agent_id))
+            slot = (worktree_path, resolve_agent_id(agent_ids, self._agent_param(params, worktree_path)))
         elif agent_id:
             raise ValueError("agent_id needs worktree_path")
         elif caller_slot is not None:
@@ -1258,6 +1292,8 @@ class EngineMethods:
             raise ValueError("comment_ids must be a non-empty list")
         store = self._engine.review_store()
         ids = store.register(worktree_path, agent_id, comment_ids)
+        if self._caller(params)[0] == USER_BY:
+            self._engine.owner_review.comments_sent(worktree_path)
         return {
             "worktree_path": worktree_path,
             "agent_id": agent_id,
@@ -1791,6 +1827,8 @@ class EngineMethods:
         if role == ORCHESTRATOR_BY:
             raise ValueError(f"{what} is for a worker's own work item, not the orchestrator")
         path, agent_id = slot
+        if self._engine.is_reviewer(path, agent_id):
+            raise ValueError(f"{what} is for the agent that does the work, not its reviewer")
         key = self._engine.status.key_of(path)
         if key is None:
             raise ValueError(f"No work item for {path}")
@@ -1839,7 +1877,10 @@ class EngineMethods:
         (the agent's token). While the ball holds, the agent's ended turn is
         not "agent finished" (it works on in the background). delegation
         (done, cannot): it ends the work a rule of the user's handed it
-        (engine/rule_runs.py); cannot needs a note.
+        (engine/rule_runs.py); cannot needs a note. summary (markdown,
+        clipped at 1500 characters) and artifact_url (a link that goes with
+        it): what it did, for the user's review of its PR; kept on the item
+        until the next one (engine/owner_review.py).
 
         With the orchestrator's token: only ``note``, what it is doing now
         (``status_list`` ``orchestrator.report``), tied to no work item. A
@@ -1860,10 +1901,11 @@ class EngineMethods:
                 )
             if params.get("ball") is not None \
                     or params.get("outward") is not None or params.get("until") is not None \
-                    or params.get("delegation") is not None:
+                    or params.get("delegation") is not None \
+                    or params.get("summary") is not None:
                 raise ValueError(
                     "The orchestrator reports only a note (what it is doing now): ball, "
-                    "outward, delegation and until are for a worker's own work item. A choice for the "
+                    "outward, delegation, summary and until are for a worker's own work item. A choice for the "
                     "user is a brief: request_decision"
                 )
             if not note.strip():
@@ -1903,9 +1945,11 @@ class EngineMethods:
             if ends == "cannot" and not note.strip():
                 raise ValueError("note is required with delegation=\"cannot\": say why")
             self._engine.rule_runs.ending(key, agent_id)  # refused before anything is kept
+        summary, artifact_url = self._summary(params)
         if not note.strip() and outward is None and ball is None and not needs_user \
-                and ends is None:
-            raise ValueError("Nothing to report: give a note, a ball, needs_user or outward")
+                and ends is None and summary is None:
+            raise ValueError("Nothing to report: give a note, a ball, needs_user, outward or "
+                             "a summary")
         engine = self._engine
         now = engine.status.clock()
         until = overlay_mod.report_until(params.get("until"), now)
@@ -1930,12 +1974,30 @@ class EngineMethods:
                 or None,
             )
         out = {"key": key, "report": report, "outward": entry}
+        if summary is not None:
+            out["summary"] = dict(overlay.set_summary(key, agent_id, summary, artifact_url, now))
         if ends is not None:
             rule_id = engine.rule_runs.end_by_agent(
                 key, agent_id, ends, overlay_mod.one_line(note, overlay_mod.NOTE_CHARS))
             out["delegation"] = {"rule": rule_id, "outcome": ends}
         engine.status.mark_dirty()
         return out
+
+    @staticmethod
+    def _summary(params: dict) -> tuple[str | None, str | None]:
+        """status_report's ``summary`` and ``artifact_url``, checked."""
+        summary, url = params.get("summary"), params.get("artifact_url")
+        if summary is not None and not isinstance(summary, str):
+            raise ValueError("summary must be a string (markdown)")
+        summary = summary if summary and summary.strip() else None
+        if not url:
+            return summary, None
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")) \
+                or len(url) > overlay_mod.URL_CHARS or url.split() != [url]:
+            raise ValueError("artifact_url must be an http(s) link")
+        if summary is None:
+            raise ValueError("artifact_url goes with a summary")
+        return summary, url
 
     @staticmethod
     def _client(params: dict) -> str:
@@ -2285,6 +2347,34 @@ class EngineMethods:
             raise ValueError("undo must be a boolean")
         return self._engine.owner_approvals.revoke(self._approval_key(params),
                                                    sha=params.get("sha"), undo=undo)
+
+    async def owner_seen(self, params: dict) -> Any:
+        """The user takes the reviewer's AUTO_OK of a PR's head without a
+        review of their own (engine/owner_review.py): an owner approval of
+        it, marked ``seen_auto_ok`` with the ``verdict_id``, told to the
+        agent as any other. Params: key (as for owner_approve), sha (the
+        head the user saw), source (home, the default, or cli). Refused with
+        no AUTO_OK for the head, no summary, or the review off. The user's."""
+        self._user_only(params, "owner_seen")
+        source = params.get("source", "home")
+        if source not in ("home", "cli"):
+            raise ValueError("source must be home or cli")
+        out = await self._engine.owner_review.seen(self._approval_key(params),
+                                                   sha=params.get("sha"), source=source)
+        self._engine.status.flush()
+        return out
+
+    async def review_verdict_report(self, params: dict) -> Any:
+        """A reviewer's verdict on the PR of its worktree, about one head
+        commit (engine/owner_review.py). Params: pr, head_sha, verdict
+        (AUTO_OK, FOCUSED, FULL, NOT_READY), reason, ceiling, gates,
+        critical_paths, questions, missing, overrides, audit_path, model,
+        caller (the token of a reviewer the engine started)."""
+        _, slot = self._caller(params)
+        if slot is None:
+            raise ValueError("review_verdict_report needs the token of a reviewer the engine "
+                             "started")
+        return {"verdict": await self._engine.owner_review.report(slot, params)}
 
     def _approval_key(self, params: dict) -> str:
         """A live work item key from ``key``: the key itself, a branch, or

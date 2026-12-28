@@ -36,7 +36,7 @@
         "confidence": {"$ref": "#/$defs/confidence"},
         "detail": {"type": "string"},
         "session_id": {"type": "string", "description": "v1"},
-        "kind": {"enum": ["agent", "orchestrator"], "description": "v1"},
+        "kind": {"enum": ["agent", "orchestrator", "reviewer"], "description": "v1. reviewer: reads the worktree's PR (feature owner_review)."},
         "permission_mode": {"$ref": "#/$defs/permission_mode", "description": "The mode it was spawned in."},
         "model": {"type": "string", "description": "The model alias it was started with ([agents.models]); absent: the CLI's own default."},
         "size": {
@@ -646,7 +646,7 @@
         "warning": {"type": "string"},
         "text": {"type": "string", "description": "Markdown; sections are '## <name>' headings."},
         "state": {"type": "string", "x-known-values": ["live", "restorable", "orphan"]},
-        "kind": {"type": "string", "x-known-values": ["agent", "orchestrator"]},
+        "kind": {"type": "string", "x-known-values": ["agent", "orchestrator", "reviewer"]},
         "mode": {"$ref": "#/$defs/notes_mode"},
         "conversation_id": {"type": ["string", "null"]},
         "instruction": {"type": ["string", "null"], "description": "The pinned instruction (the agent's first prompt), read-only."},
@@ -712,7 +712,7 @@
               "state": {"type": "string", "x-known-values": ["live", "restorable", "orphan"]},
               "worktree_path": {"type": "string"},
               "agent_id": {"type": "string"},
-              "kind": {"type": "string", "x-known-values": ["agent", "orchestrator"]},
+              "kind": {"type": "string", "x-known-values": ["agent", "orchestrator", "reviewer"]},
               "size": {"type": "integer", "minimum": 0},
               "empty": {"type": "boolean"},
               "by": {"$ref": "#/$defs/notes_by"},
@@ -926,6 +926,8 @@
         "waits_on": {"type": "array", "items": {"$ref": "#/$defs/work_item_dependency"}, "description": "Of those, the ones still open or in review: 'waits on <title>'."},
         "feeder": {"$ref": "#/$defs/work_item", "description": "The feeder work item linked by the branch (its ticket key or its branch); absent when none is. On a review request's row, also the one whose URL is the PR's, or whose ticket is the key in the PR's title."},
         "review_request": {"$ref": "#/$defs/review_request", "description": "The open request for the user's review on the row's PR (feature review_requests); absent when there is none."},
+        "summary": {"$ref": "#/$defs/work_summary", "description": "The agent's summary of the work (feature owner_review); absent until it reports one."},
+        "risk_review": {"$ref": "#/$defs/risk_review", "description": "The reviewer agent's side of the row's PR (feature owner_review); absent when there is no verdict and none is due."},
         "owner": {"$ref": "#/$defs/row_owner", "description": "The orchestrator that owns the work item (feature hierarchy, proposal 0015): on every row with [hierarchy] enabled, absent when it is off."},
         "routed": {
           "type": "object",
@@ -947,6 +949,97 @@
           }
         }
       }
+    },
+    "work_summary": {
+      "type": "object",
+      "required": ["text", "artifact_url", "agent", "at"],
+      "properties": {
+        "text": {"type": "string", "description": "Markdown, at most 1500 characters."},
+        "artifact_url": {"type": ["string", "null"]},
+        "agent": {"type": "string"},
+        "at": {"type": "number"}
+      }
+    },
+    "risk_review": {
+      "type": "object",
+      "required": ["state", "text", "verdict", "seen_ok"],
+      "properties": {
+        "state": {"type": "string", "x-known-values": ["waiting", "running", "verdict", "stale", "failed"], "description": "waiting: no reviewer yet, text says why; running: agent_id reads the head; verdict: the head has one; stale: only an older head has, and none is due; failed: no more tries on this head."},
+        "text": {"type": "string", "description": "One line, e.g. 'no reviewer: the agent has not reported a summary'."},
+        "agent_id": {"type": "string", "description": "running: the reviewer, an agent of the worktree (kind reviewer) that the row's agents leave out."},
+        "started_at": {"type": "number"},
+        "verdict": {
+          "type": ["object", "null"],
+          "description": "The head's verdict, else the PR's newest one (stale).",
+          "required": ["id", "verdict", "reason", "sha", "at", "stale", "critical_paths", "questions", "overrides"],
+          "properties": {
+            "id": {"type": "string"},
+            "verdict": {"enum": ["AUTO_OK", "FOCUSED", "FULL", "NOT_READY"]},
+            "reason": {"type": "string"},
+            "sha": {"type": "string"},
+            "at": {"type": "number"},
+            "stale": {"type": "boolean"},
+            "critical_paths": {"type": "integer", "description": "How many; rules_explain has them."},
+            "questions": {"type": "integer"},
+            "overrides": {"type": "array", "description": "The team's checks the review stage judged by a value of its own.", "items": {"type": "object", "required": ["check", "team_value", "stage_value"], "properties": {"check": {"type": "string"}, "team_value": {"type": "string"}, "stage_value": {"type": "string"}}}}
+          }
+        },
+        "seen_ok": {"type": "boolean", "description": "owner_seen would take it: AUTO_OK on the head, a summary, not approved yet."},
+        "record": {"$ref": "#/$defs/review_verdict", "description": "rules_explain only: the verdict, whole."}
+      }
+    },
+    "review_verdict": {
+      "type": "object",
+      "description": "A reviewer's verdict on one head commit, kept after the worktree goes.",
+      "required": ["id", "key", "branch", "pr", "sha", "at", "verdict", "reason", "ceiling", "gates", "critical_paths", "questions", "missing", "overrides", "audit_path", "model", "reviewer", "started_at", "attempt", "owner"],
+      "properties": {
+        "id": {"type": "string"},
+        "key": {"type": "string"},
+        "branch": {"type": ["string", "null"]},
+        "pr": {"type": "integer"},
+        "sha": {"type": "string"},
+        "at": {"type": "number"},
+        "verdict": {"enum": ["AUTO_OK", "FOCUSED", "FULL", "NOT_READY"]},
+        "reason": {"type": "string"},
+        "ceiling": {"enum": ["AUTO_OK_POSSIBLE", "FOCUSED", "FULL", null]},
+        "gates": {"type": "array", "items": {"type": "object", "required": ["gate", "reason", "ceiling"], "properties": {"gate": {"type": "string"}, "reason": {"type": "string"}, "ceiling": {"type": "string"}}}},
+        "critical_paths": {"type": "array", "items": {"type": "object", "required": ["path", "lines", "gate", "check"], "properties": {"path": {"type": "string"}, "lines": {"type": "string"}, "gate": {"type": "string"}, "check": {"type": "string"}}}},
+        "questions": {"type": "array", "items": {"type": "object", "required": ["id", "file_line", "text", "author_clearable"], "properties": {"id": {"type": "string"}, "file_line": {"type": "string"}, "text": {"type": "string"}, "author_clearable": {"type": "boolean"}}}},
+        "missing": {"type": "array", "items": {"type": "string"}},
+        "overrides": {"type": "array", "description": "The team's checks the review stage judged by a value of its own.", "items": {"type": "object", "required": ["check", "team_value", "stage_value"], "properties": {"check": {"type": "string"}, "team_value": {"type": "string"}, "stage_value": {"type": "string"}}}},
+        "audit_path": {"type": "string"},
+        "model": {"type": ["string", "null"]},
+        "reviewer": {"type": "object", "required": ["agent_id", "session_id", "session_name", "conversation_id"], "properties": {"agent_id": {"type": "string"}, "session_id": {"type": "string"}, "session_name": {"type": "string"}, "conversation_id": {"type": ["string", "null"]}}},
+        "started_at": {"type": "number"},
+        "attempt": {"type": "integer", "minimum": 1},
+        "owner": {"type": "object", "description": "What the user did on that head: seen, approved, changes (review comments sent to the agent), revoked, each {at, source?}."},
+        "superseded_by": {"type": "string", "description": "The head that made it stale."}
+      }
+    },
+    "review_verdict_report.params": {
+      "type": "object",
+      "required": ["pr", "head_sha", "verdict", "reason"],
+      "description": "Feature owner_review. Only with the token of a reviewer the engine started, once, for the PR's current head.",
+      "properties": {
+        "pr": {"type": "integer"},
+        "head_sha": {"type": "string", "minLength": 7},
+        "verdict": {"enum": ["AUTO_OK", "FOCUSED", "FULL", "NOT_READY"]},
+        "reason": {"type": "string"},
+        "ceiling": {"enum": ["AUTO_OK_POSSIBLE", "FOCUSED", "FULL", null], "description": "The lightest verdict allowed; required with AUTO_OK."},
+        "gates": {"type": ["array", "null"], "items": {"type": "object", "required": ["gate"]}},
+        "critical_paths": {"type": ["array", "null"], "items": {"type": "object", "required": ["path", "check"]}},
+        "questions": {"type": ["array", "null"], "items": {"type": "object", "required": ["id", "text"]}},
+        "missing": {"type": ["array", "null"], "items": {"type": "string"}},
+        "overrides": {"type": ["array", "null"], "items": {"type": "object", "required": ["check"]}},
+        "audit_path": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "caller": {"$ref": "#/$defs/notes_caller"}
+      }
+    },
+    "review_verdict_report.result": {
+      "type": "object",
+      "required": ["verdict"],
+      "properties": {"verdict": {"$ref": "#/$defs/review_verdict"}}
     },
     "row_owner": {
       "type": "object",
@@ -1470,7 +1563,7 @@
       "required": ["at", "kind", "actor", "text"],
       "properties": {
         "at": {"type": "number", "description": "When it happened (a commit: its commit time)."},
-        "kind": {"type": "string", "x-known-values": ["commit", "ci", "ball", "state", "notes", "decision", "review", "outward", "action", "delegate", "approval", "undo", "attest", "owner_approval", "agent", "move"], "description": "move: the item went to another owner orchestrator (hierarchy_move)."},
+        "kind": {"type": "string", "x-known-values": ["commit", "ci", "ball", "state", "notes", "decision", "review", "outward", "action", "delegate", "approval", "undo", "attest", "owner_approval", "agent", "move", "reviewer", "verdict"], "description": "reviewer / verdict: a reviewer agent started, waits or ended, and what it reported (feature owner_review). move: the item went to another owner orchestrator (hierarchy_move)."},
         "actor": {"type": "string", "description": "user, agent:<id>, orchestrator or engine (what the engine saw)."},
         "text": {"type": "string", "description": "At most 200 characters."},
         "ref": {"type": "string", "description": "A commit sha, a decision id, a notes id, or an outward action's ref."},
@@ -1499,6 +1592,8 @@
           }
         },
         "delegation": {"enum": ["done", "cannot"], "description": "Feature rule_delegation: ends the work a rule of the user's handed this agent (refused when none did, and with ball or needs_user). done: the rule stops matching for this head (its once); cannot (needs a note): it goes to the user."},
+        "summary": {"type": ["string", "null"], "description": "Feature owner_review: what the agent did, for the user's review of its PR (markdown, clipped at 1500 characters); kept on the item until the next one."},
+        "artifact_url": {"type": ["string", "null"], "description": "Feature owner_review: with summary, an http(s) link to a longer page."},
         "until": {"type": ["number", "string"], "description": "When the ball lapses: a Unix time, or a duration from now such as \"45m\", \"2h\", \"1h30m\" (at most 8 h; default 2 h for ball agent, none for others / stalled, which hold until the agent's next turn). While the ball holds, the agent's ended turn is not \"agent finished\" (it works on in the background); past until, or once the agent runs again and ends a turn with no new report, the engine's derivation is back."},
         "caller": {"$ref": "#/$defs/notes_caller", "description": "The agent's token (required): the report is on its own work item. The orchestrator's token: only a note, what it is doing now (status_list orchestrator.report, feature orchestrator_activity)."}
       }
@@ -1508,6 +1603,7 @@
       "required": ["key", "report", "outward"],
       "properties": {
         "key": {"type": ["string", "null"], "description": "The worker's work item; null for the orchestrator's report."},
+        "summary": {"$ref": "#/$defs/work_summary"},
         "delegation": {"type": "object", "required": ["rule", "outcome"], "properties": {"rule": {"type": "string"}, "outcome": {"enum": ["done", "cannot"]}}, "description": "Feature rule_delegation: with params.delegation, the rule whose work ended."},
         "report": {
           "description": "A worker's report, or the orchestrator's {note, at}.",
@@ -1997,6 +2093,8 @@
         "source": {"enum": ["home", "agent", "cli"]},
         "note": {"type": ["string", "null"]},
         "agent_id": {"type": ["string", "null"], "description": "source agent: the agent that recorded it."},
+        "seen_auto_ok": {"const": true, "description": "Feature owner_review: the user took the reviewer's AUTO_OK, with no review of their own."},
+        "verdict_id": {"type": "string"},
         "has_previous": {"type": "boolean", "description": "It replaced an earlier approval (owner_approval_revoke undo brings that back)."},
         "state": {"enum": ["head", "counted", "lost", "pending"], "description": "head: the PR's head is the approved commit; counted: after commits since; lost: the commit is no longer in the PR's history; pending: not counted yet."},
         "after": {"type": ["integer", "null"], "description": "counted: the real commits since (clean merges of the base left out)."},
@@ -2102,6 +2200,18 @@
       }
     },
     "owner_approve.result": {"$ref": "#/$defs/owner_approval"},
+    "owner_seen.params": {
+      "type": "object",
+      "required": ["key"],
+      "description": "Feature owner_review. The user's only (no caller token): an owner approval of the head its AUTO_OK is of.",
+      "properties": {
+        "key": {"type": "string", "description": "A row key, a branch or #<PR number>."},
+        "sha": {"type": ["string", "null"], "description": "The head the user saw; refused when it moved."},
+        "source": {"enum": ["home", "cli"], "description": "Default home."},
+        "caller": {"$ref": "#/$defs/notes_caller"}
+      }
+    },
+    "owner_seen.result": {"$ref": "#/$defs/owner_approval"},
     "owner_approval_revoke.params": {
       "type": "object",
       "required": ["key"],
@@ -2369,6 +2479,8 @@
         "items": {"type": "array", "description": "The row's open inbox items, top first."},
         "auto_delegate": {"type": "string", "description": "I4g: as the row's auto_delegate; also the answer's last sentence."},
         "attestations": {"type": "array", "items": {"$ref": "#/$defs/attestation"}, "description": "R5 (feature ci_attest): the item's attestations, newest first; Why? lists the standing ones (pending, accepted, recorded) with Revoke."},
+        "summary": {"$ref": "#/$defs/work_summary", "description": "The agent's summary of the work (feature owner_review); absent until it reports one."},
+        "risk_review": {"$ref": "#/$defs/risk_review", "description": "The row's risk_review with the whole verdict (record)."},
         "owner_approval": {"$ref": "#/$defs/owner_approval", "description": "R3d (feature owner_approve): the user's standing approval, with its text; Why? shows it with Revoke."},
         "ci": {"type": "object", "required": ["unrelated", "summary", "checks", "others"], "description": "R4, while CI is red and something is configured: mechanism A per failing check, and B's attestations (R5).", "properties": {"unrelated": {"type": ["boolean", "null"]}, "summary": {"type": "string"}, "checks": {"type": "array", "items": {"type": "object", "required": ["check", "job", "mechanism", "unrelated", "detail"], "properties": {"check": {"type": "string", "description": "<workflow file>/<job name>"}, "job": {"type": "string"}, "mechanism": {"enum": ["A", "B"], "description": "B: an accepted attestation explains it (R5)."}, "unrelated": {"type": "boolean"}, "tests": {"type": ["array", "null"]}, "base_tests": {"type": ["array", "null"]}, "new": {"type": "array"}, "point": {"type": ["string", "null"]}, "compared": {"type": "string"}, "detail": {"type": "string", "description": "What decided it, or what was missing: 'junit: no JUnit artifact junit-*; pytest parser found 1 of 3 failures'."}, "base_fixed": {"type": ["boolean", "null"]}, "fixed_detail": {"type": "string"}, "attestation": {"$ref": "#/$defs/attestation", "description": "R5: the attestation that explains the check, waits for confirmation, or is recorded with no effect."}, "attest_pending": {"type": "boolean"}, "attest_note": {"type": "string", "description": "R5: why the latest attestation no longer counts: attestation rejected, revoked or expired."}, "aggregate_of": {"type": "array", "items": {"type": "string"}, "description": "R4b: an aggregate job; the failing jobs of its run it waits on."}, "gate": {"enum": ["gating", "nongating", "policy"], "description": "R4c: present when a failing check's [ci.check] table sets gating or policy; its effective gate (a non-gating check with a failing test of the branch's own gates)."}}}}, "others": {"type": "array", "description": "Failing checks with no test data (not Actions jobs): related."}, "only_nongating": {"type": "boolean", "description": "R4c: present when a failing check sets gating or policy: no failing check gates the merge."}, "required": {"type": "object", "required": ["source"], "properties": {"source": {"enum": ["protection", "default_branch", "config", "none"]}, "base": {"type": "string"}, "read_from": {"type": "string", "description": "The branch the set was read from: the base, or the default branch when the base requires none."}, "checks": {"type": "array", "items": {"type": "string"}, "description": "The required checks, as the PR's rollup names them."}}, "description": "R5a: present unless the source is none."}}},
         "ci_required": {"type": "object", "required": ["source"], "properties": {"source": {"enum": ["protection", "default_branch", "config", "none"]}, "base": {"type": "string"}, "read_from": {"type": "string", "description": "The branch the set was read from: the base, or the default branch when the base requires none."}, "checks": {"type": "array", "items": {"type": "string"}, "description": "The required checks, as the PR's rollup names them."}}, "description": "R5a: which checks gate the merge and where that came from (branch protection of the base, the default branch's, [ci.check] alone); also the answer's last sentence while CI is red."}

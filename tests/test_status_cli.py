@@ -95,6 +95,16 @@ def test_pr_approve_asks_owner_approve_from_the_cli(engine_at, capsys):
         "repo:feat: approved #7 at aaaaaaa; no agent here to tell\n"
 
 
+def test_pr_seen_asks_owner_seen_from_the_cli(engine_at, capsys):
+    engine_at({**APPROVAL, "seen_auto_ok": True, "verdict_id": "v1"})
+    assert engine_cli.pr_main(["seen", "#7", "--sha", "aaaaaaa"]) == 0
+    assert engine_at.calls == [("owner_seen", {"key": "#7", "source": "cli", "sha": "aaaaaaa"})]
+    assert capsys.readouterr().out == "repo:feat: seen #7 at aaaaaaa\n"
+    engine_at(RequestError(ErrorInfo("VALIDATION_ERROR", "The verdict is FULL, not AUTO_OK")))
+    assert engine_cli.pr_main(["seen", "feat"]) == 1
+    assert "The verdict is FULL" in capsys.readouterr().err
+
+
 def test_pr_approve_revoke_and_its_errors(engine_at, capsys):
     engine_at({**APPROVAL, "revoked": True, "standing": None})
     assert engine_cli.pr_main(["approve", "feat", "--revoke"]) == 0

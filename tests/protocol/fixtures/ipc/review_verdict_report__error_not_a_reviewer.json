@@ -1,0 +1,45 @@
+{
+  "case": "review_verdict_report/error_not_a_reviewer",
+  "method": "review_verdict_report",
+  "params": {
+    "audit_path": "",
+    "caller": "tok-orch",
+    "ceiling": "AUTO_OK_POSSIBLE",
+    "critical_paths": [
+      {
+        "check": "the links",
+        "lines": "1-20",
+        "path": "docs/index.md"
+      }
+    ],
+    "gates": [],
+    "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "missing": [],
+    "model": "claude-sonnet-5-5",
+    "overrides": [
+      {
+        "check": "draft",
+        "stage_value": "ignored",
+        "team_value": "not ready"
+      }
+    ],
+    "pr": 14,
+    "questions": [
+      {
+        "author_clearable": true,
+        "file_line": "docs/index.md:3",
+        "id": "Q1",
+        "text": "Why here?"
+      }
+    ],
+    "reason": "docs only",
+    "verdict": "AUTO_OK"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "review_verdict_report is for a reviewer the engine started: an agent does not review its own work"
+    },
+    "id": "req-1"
+  }
+}

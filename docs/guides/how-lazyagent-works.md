@@ -418,6 +418,7 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `item.repo` | the repo | text | worktree scan | on worktrees.changed | free |
 | `item.branch` | the branch | text | worktree scan | on worktrees.changed | free |
 | `item.head_sha` | the worktree's head commit | text | worktree scan | on worktrees.changed | free |
+| `item.summary` | its agent reported a summary of the work | bool | status_report summary | on report | free |
 | `item.restorable` | the agents to restore | num | restart manifest | on restorable.changed | free |
 | `item.idle` | the time since the last sign of work | duration | projection (activity, else the facts' last change) | per pass | free |
 | `config.stalled_after` | the stalled threshold | duration | config [status] stalled_hours | on start | free |
@@ -453,9 +454,13 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `pr.commits_after_owner_approval` | the pushes since the newer of the PR's ready event and your approval of its head (0: a draft; clean merges of the base left out) | num | your approval (owner_approve, Approve, lazyagent pr approve) and git, PR poller (review query) | ≤ 60 s | extra |
 | `pr.owner_approved` | you approved a commit still in the PR's history (lazyagent's record, not GitHub's) | bool | your approval (owner_approve, Approve, lazyagent pr approve) and git | per head | free |
 | `pr.owner_approved_sha` | the commit you approved (empty: none) | text | your approval (owner_approve, Approve, lazyagent pr approve) and git | on approval | free |
+| `pr.verdict` | the reviewer's verdict on the PR's head: AUTO_OK, FOCUSED, FULL or NOT_READY (empty: none, or of an older head) | text | the reviewer agent (review_verdict_report) | on its report | free |
+| `pr.verdict_sha` | the commit of the PR's newest verdict (empty: none) | text | the reviewer agent (review_verdict_report) | on its report | free |
+| `pr.verdict_stale` | the PR's newest verdict is not of its head | bool | the reviewer agent (review_verdict_report) | ≤ 60 s | free |
 | `pr.number` | the PR's number | num | PR poller | ≤ 60 s | poll |
 | `pr.url` | the PR's link | text | PR poller | ≤ 60 s | poll |
 | `pr.base` | the PR's base branch | text | PR poller | ≤ 60 s | poll |
+| `pr.base_is_project` | the PR's base is a project orchestrator's base branch | bool | PR poller and [hierarchy] | ≤ 60 s | free |
 | `pr.head_sha` | the PR's head commit | text | PR poller | ≤ 60 s | poll |
 | `pr.merged_into` | the branch that already holds the head (empty: none) | text | git (merged_into) | per head | free |
 | `ci.state` | CI on the PR | enum ci_state (green, red, running, none) | PR checks | ≤ 60 s | poll |

@@ -59,6 +59,8 @@ The rows themselves stay a projection (status.py); this store keeps only:
   GitHub (``{sha, pr, at, source, note, previous?}``): where
   ``pr.commits_after_owner_approval`` counts from (engine/owner_approvals.py),
   with its ``delivery`` to the item's agent.
+- **summaries**, per work item what its agent did, for the user's review
+  (``status_report summary``: ``{text, artifact_url, agent, at}``).
 - **owner_revokes**, per work item an approval taken back that its agent was
   not told yet (engine/approval_delivery.py).
 
@@ -129,6 +131,10 @@ TIMELINE_KINDS = (
     # An attestation filed, confirmed, rejected, revoked or expired
     # (engine/attest.py).
     "attest",
+    # A reviewer started, waits or ended, and its verdict
+    # (engine/owner_review.py).
+    "reviewer",
+    "verdict",
     # The user approved a head, or took the approval back
     # (engine/owner_approvals.py).
     "owner_approval",
@@ -138,6 +144,8 @@ NOTE_CHARS = 200
 OUTWARD_KIND_CHARS = 32
 OUTWARD_REF_CHARS = 300
 TEXT_CHARS = 200
+SUMMARY_CHARS = 1500
+URL_CHARS = 500
 DEFAULT_CLIENT = "user"
 CLIENT_CHARS = 64
 
@@ -305,6 +313,7 @@ class Overlay:
         self.next_attestation = 1
         self.owner_approvals: dict[str, dict[str, Any]] = {}
         self.owner_revokes: dict[str, dict[str, Any]] = {}
+        self.summaries: dict[str, dict[str, Any]] = {}
         # key → the agent's turn its report was made in (status.turn); in
         # memory only, so a loaded report falls back to ``turn_over``.
         self._report_turns: dict[str, int] = {}
@@ -409,6 +418,10 @@ class Overlay:
             k: r for k, r in table("owner_revokes").items()
             if isinstance(r.get("sha"), str) and isinstance(r.get("delivery"), dict)
         }
+        self.summaries = {
+            k: s for k, s in table("summaries").items()
+            if isinstance(s.get("text"), str) and isinstance(s.get("at"), (int, float))
+        }
         self.prune(self.clock())
         self._saved = self._serialize()
 
@@ -434,6 +447,7 @@ class Overlay:
                if self.attestations or self.next_attestation > 1 else {})
             | ({"owner_approvals": self.owner_approvals} if self.owner_approvals else {})
             | ({"owner_revokes": self.owner_revokes} if self.owner_revokes else {})
+            | ({"summaries": self.summaries} if self.summaries else {})
             | ({"rule_runs": self.rule_runs} if self.rule_runs else {})
             | ({"orch_reports": self.orch_reports} if self.orch_reports else {}),
             indent=1,
@@ -571,7 +585,7 @@ class Overlay:
         """A tombstone ran out: drop what was kept for the item."""
         for table in (self.gestures, self.reports, self.closed, self.timeline, self.kept,
                       self.released, self.spawned, self.delegations, self.owner_approvals,
-                      self.owner_revokes, self.rule_runs):
+                      self.owner_revokes, self.rule_runs, self.summaries):
             table.pop(key, None)
         for marks in self.seen.values():
             marks.pop(key, None)
@@ -786,6 +800,18 @@ class Overlay:
         self._report_runs[key] = state.background_runs if state is not None else 0
         self.changed()
         return r
+
+    def set_summary(self, key: str, agent_id: str, text: str, artifact_url: str | None,
+                    now: float) -> dict[str, Any]:
+        """What the agent did on ``key``, in markdown, for the user's review.
+        It is about the branch, so it outlives the agent and later reports."""
+        text = text.strip()
+        if len(text) > SUMMARY_CHARS:
+            text = text[: SUMMARY_CHARS - 1].rstrip() + "…"
+        self.summaries[key] = {"text": text, "artifact_url": artifact_url, "agent": agent_id,
+                               "at": now}
+        self.changed()
+        return self.summaries[key]
 
     def take_report(self, key: str) -> tuple[dict[str, Any], int | None, int | None]:
         """``key``'s report off its item, to :meth:`put_report` on another
