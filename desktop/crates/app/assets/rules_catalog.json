@@ -1230,6 +1230,18 @@
   {
    "cost": "free",
    "freshness": "on its report",
+   "name": "pr.verdict_paths",
+   "phrase": "the critical paths the verdict on the PR's head names (0: none, or no verdict)",
+   "scopes": [
+    "row"
+   ],
+   "source": "the reviewer agent (review_verdict_report)",
+   "type": "num",
+   "values": []
+  },
+  {
+   "cost": "free",
+   "freshness": "on its report",
    "name": "pr.verdict_sha",
    "phrase": "the commit of the PR's newest verdict (empty: none)",
    "scopes": [

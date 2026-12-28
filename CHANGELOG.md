@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   branch's agent gets no messages meanwhile. `lazyagent pr seen <branch|#n>`
   takes an `AUTO_OK` as your approval. `status_report` takes `summary` and
   `artifact_url`; new MCP tool `review_verdict_report`; new facts `pr.verdict`,
-  `pr.verdict_sha`, `pr.verdict_stale`, `pr.base_is_project`, `item.summary`;
+  `pr.verdict_paths`, `pr.verdict_sha`, `pr.verdict_stale`, `pr.base_is_project`, `item.summary`;
   protocol feature `owner_review`. Off by default
 - A rule of yours can hand its item to the branch's agent: `[rule.delegate]`
   with a `brief` (your text, with facts as `{pr.number}` placeholders) and an

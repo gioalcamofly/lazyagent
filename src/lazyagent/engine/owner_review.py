@@ -130,6 +130,8 @@ class RiskFact:
     # There is a verdict, but not of the current head.
     stale: bool = False
     base_is_project: bool = False
+    # The critical paths of the current head's verdict.
+    paths: int = 0
 
 
 @dataclass
@@ -723,7 +725,8 @@ class OwnerReview:
         if record is None:
             return RiskFact(base_is_project=project)
         stale = record["sha"] != pr.head_sha
-        return RiskFact("" if stale else record["verdict"], record["sha"], stale, project)
+        return RiskFact("" if stale else record["verdict"], record["sha"], stale, project,
+                        0 if stale else len(record["critical_paths"]))
 
     def _project_base(self, base: str | None) -> bool:
         """Whether ``base`` is the base branch a project of the hierarchy

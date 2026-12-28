@@ -455,6 +455,7 @@ What rules can read. The engine fetches a costly fact only when an active rule r
 | `pr.owner_approved` | you approved a commit still in the PR's history (lazyagent's record, not GitHub's) | bool | your approval (owner_approve, Approve, lazyagent pr approve) and git | per head | free |
 | `pr.owner_approved_sha` | the commit you approved (empty: none) | text | your approval (owner_approve, Approve, lazyagent pr approve) and git | on approval | free |
 | `pr.verdict` | the reviewer's verdict on the PR's head: AUTO_OK, FOCUSED, FULL or NOT_READY (empty: none, or of an older head) | text | the reviewer agent (review_verdict_report) | on its report | free |
+| `pr.verdict_paths` | the critical paths the verdict on the PR's head names (0: none, or no verdict) | num | the reviewer agent (review_verdict_report) | on its report | free |
 | `pr.verdict_sha` | the commit of the PR's newest verdict (empty: none) | text | the reviewer agent (review_verdict_report) | on its report | free |
 | `pr.verdict_stale` | the PR's newest verdict is not of its head | bool | the reviewer agent (review_verdict_report) | ≤ 60 s | free |
 | `pr.number` | the PR's number | num | PR poller | ≤ 60 s | poll |

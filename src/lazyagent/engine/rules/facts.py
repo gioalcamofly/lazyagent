@@ -831,6 +831,9 @@ _RV = "the reviewer agent (review_verdict_report)"
 _fact("pr.verdict", TEXT,
       "the reviewer's verdict on the PR's head: AUTO_OK, FOCUSED, FULL or NOT_READY "
       "(empty: none, or of an older head)", _RV, "on its report", "free", row=_risk("verdict"))
+_fact("pr.verdict_paths", NUM,
+      "the critical paths the verdict on the PR's head names (0: none, or no verdict)", _RV,
+      "on its report", "free", row=_risk("paths"))
 _fact("pr.verdict_sha", TEXT, "the commit of the PR's newest verdict (empty: none)", _RV,
       "on its report", "free", row=_risk("sha"))
 _fact("pr.verdict_stale", BOOL, "the PR's newest verdict is not of its head", _RV,

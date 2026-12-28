@@ -918,7 +918,8 @@ for the peer step, since an app can approve; the recipe reads these facts:
 | `pr.commits_after_ready` | commits and force pushes since the PR was last marked ready for review; 0 for a draft; a PR opened ready counts from its opening. Clean merges of the base branch are left out (see below) |
 | `pr.commits_after_owner_approval` | the same count from the newer of the ready event and your approval of a head: approving a PR that is already ready (after a CI fix, say) brings it to 0 without a round trip through draft, and a PR opened ready stops counting from its opening. If the commit you approved is gone (a force push), it counts from the ready event again; while the engine has not counted yet, unknown |
 | `pr.owner_approved`, `pr.owner_approved_sha` | you approved a commit still in the PR's history; the commit you approved (empty: none) |
-| `pr.verdict` | the reviewer agent's verdict on the PR's head: `AUTO_OK`, `FOCUSED`, `FULL` or `NOT_READY`; `""` when there is none, or it is of an older head (see "Risk-based owner review") |
+| `pr.verdict` | the reviewer agent's verdict on the PR's head: `AUTO_OK`, `FOCUSED`, `FULL` or `NOT_READY`; `""` when there is none, or it is of an older head (see "Risk-based owner review"). Upper case, as written here: `"auto_ok"` never matches |
+| `pr.verdict_paths` | how many critical paths that verdict names; 0 when there is none, or it is of an older head |
 | `pr.verdict_sha`, `pr.verdict_stale` | the commit of the PR's newest verdict (empty: none); that commit is not the head |
 | `pr.base_is_project` | the PR's base branch is the one a project orchestrator records as its own (`[hierarchy]`), whatever it is called; false with the hierarchy off |
 | `item.summary` | the branch's agent reported a summary of its work |

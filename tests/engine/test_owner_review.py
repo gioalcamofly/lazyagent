@@ -16,7 +16,8 @@ from lazyagent.config import (
 from lazyagent.engine import owner_review
 from lazyagent.engine.methods import EngineMethods
 from lazyagent.engine.owner_review import VerdictStore, check_verdict, verdicts_path
-from lazyagent.engine.rules.facts import FACTS, UNKNOWN, RowContext
+from lazyagent.engine.rules.facts import FACTS, ROW_ENV, UNKNOWN, RowContext
+from lazyagent.engine.rules.lang import compile_expr
 from lazyagent.models import AgentState, AgentStatus, GitStatus, PrInfo
 from lazyagent.worker_prompt import compose_worker_preamble
 from tests.engine.fakes import make_engine, no_pty, worktree
@@ -515,14 +516,29 @@ def fact(rig: Rig, name: str):
 async def test_the_facts_of_a_verdict(rig):
     assert fact(rig, "item.summary") is False
     assert (fact(rig, "pr.verdict"), fact(rig, "pr.verdict_stale")) == ("", False)
-    await reviewed(rig, verdict="FOCUSED", ceiling="FOCUSED")
+    assert fact(rig, "pr.verdict_paths") == 0
+    await reviewed(rig, verdict="FOCUSED", ceiling="FOCUSED", critical_paths=[
+        {"path": "a.py", "check": "x"}, {"path": "b.py", "check": "y"}])
     assert fact(rig, "item.summary") is True
+    assert fact(rig, "pr.verdict_paths") == 2
     assert (fact(rig, "pr.verdict"), fact(rig, "pr.verdict_sha")) == ("FOCUSED", HEAD)
     rig.pr(NEXT)
     assert (fact(rig, "pr.verdict"), fact(rig, "pr.verdict_sha"),
             fact(rig, "pr.verdict_stale")) == ("", HEAD, True)
+    assert fact(rig, "pr.verdict_paths") == 0
     rig.engine.worktree_service._pr_infos.clear()
     assert fact(rig, "pr.verdict") is UNKNOWN
+
+
+async def test_a_rule_compares_the_verdict_in_upper_case(rig):
+    await reviewed(rig, critical_paths=[{"path": "a.py", "check": "x"}])
+    context = RowContext(rig.engine.status.facts(KEY), rig.now, rig.now, 24)
+
+    def says(source: str):
+        return compile_expr(source, ROW_ENV, "bool")(context)
+
+    assert says('pr.verdict == "AUTO_OK" and pr.verdict_paths <= 1 and item.summary') is True
+    assert says('pr.verdict == "auto_ok"') is False
 
 
 async def test_base_is_project_reads_the_hierarchy_not_names(monkeypatch):
