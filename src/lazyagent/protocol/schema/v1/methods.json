@@ -2009,7 +2009,7 @@
           "required": ["state", "agent_id", "at", "text"],
           "description": "A home or cli approval on its way to the item's agent (engine/approval_delivery.py); null for the agent's own.",
           "properties": {
-            "state": {"enum": ["waiting", "gone", "sent", "none", "moved", "closed", "off"], "description": "waiting: for its turn to end; gone: for it to run again; sent: it knows; none: no agent there; moved / closed: not told, the head moved or the PR ended first; off: [inbox] approvals_to_agent = false."},
+            "state": {"enum": ["waiting", "gone", "sent", "none", "moved", "closed", "off"], "description": "waiting: for its turn to end; gone: for it to run again (it is being restored, or text says why not); sent: it knows; none: no agent there; moved / closed: not told, the head moved or the PR ended first; off: [inbox] approvals_to_agent = false."},
             "agent_id": {"type": ["string", "null"]},
             "at": {"type": ["number", "null"], "description": "When it was told."},
             "text": {"type": "string", "description": "One line: 'agent a1 gets it when its turn is over'."}

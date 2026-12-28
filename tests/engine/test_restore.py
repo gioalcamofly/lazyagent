@@ -17,6 +17,7 @@ from lazyagent.config import Config, EngineConfig
 from lazyagent.engine import manifest as mf
 from lazyagent.engine.engine import ORCHESTRATOR_KEY, Engine
 from lazyagent.engine.events import EngineEvent
+from lazyagent.models import PrInfo
 from lazyagent.protocol import validation
 from tests.engine.fakes import fake_agent_provider, make_engine, worktree
 
@@ -100,6 +101,39 @@ def _events(engine: Engine) -> list[EngineEvent]:
 
     engine.subscribe(record)
     return events
+
+
+async def test_an_approval_restores_the_branchs_agent_and_is_typed_to_it(world):
+    first = world.engine()
+    feat = str(world.feat)
+    a1 = await first.spawn_agent(feat, "hello")
+    first.get_session(feat, a1.agent_id)._observer.conversation_id = "conv-a1"
+    first.poll_agents()
+    await first.stop()
+
+    second = world.engine()
+    second.worktree_service.github.set_installed(False)
+    second.worktree_service._pr_infos[feat] = PrInfo(
+        7, "Feat", "OPEN", [], head_sha="a" * 40, base_ref="main")
+    key = "repo:feat"
+    await second.owner_approvals.approve(key, source="home")
+    await _until(lambda: second.get_session(feat, a1.agent_id) is not None)
+    session = second.get_session(feat, a1.agent_id)
+    assert "--resume conv-a1" in session.command
+    await _until(lambda: "your turn>" in session.screen_text())
+    # What Claude's hook logs once a resumed session is at its prompt.
+    with session._observer._log_path.open("a") as hooks:
+        hooks.write(json.dumps({"hook_event_name": "SessionStart", "source": "resume"}) + "\n")
+
+    def told() -> bool:
+        second.poll_agents()
+        second.first_responder.check(second.status.clock())
+        second.owner_approvals.delivery.check(second.status.clock())
+        return second.owner_approvals.of_key(key)["delivery"]["state"] == "sent"
+
+    await _until(told)
+    await _until(lambda: "Owner approval: PR #7" in session.screen_text())
+    assert second.list_restorable() == []
 
 
 async def test_a_restart_offers_and_restores_the_running_agents(world):
