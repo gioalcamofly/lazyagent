@@ -1167,6 +1167,8 @@ pub struct Home {
     /// The open card shows in the detail pane (Home is wide enough), as
     /// last drawn: `n` there shows the agent's notes in the pane.
     pub pane_on: bool,
+    /// The pane as last drawn: the most it may take, and its width.
+    pub pane_drawn: Option<(f32, f32)>,
     /// The pane shows its card's agent notes (the card's sel); hidden by
     /// default.
     pub pane_notes: Option<String>,

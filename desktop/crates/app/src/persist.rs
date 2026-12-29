@@ -63,6 +63,9 @@ pub struct Saved {
     /// Home's cards in comfortable density (compact by default).
     #[serde(default)]
     pub home_comfortable: bool,
+    /// The width the user dragged Home's detail pane to (points).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_pane_width: Option<f32>,
     /// The sidebar's folded cards, by orchestrator id.
     #[serde(default)]
     pub sidebar_folded: std::collections::BTreeSet<String>,

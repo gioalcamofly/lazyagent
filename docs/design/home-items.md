@@ -36,7 +36,9 @@ zones, their rules and what a line says are unchanged.
   flight's fold moved from `f` to `i`.
 - **Detail pane**: from `PANE_MIN_WIDTH` (1200 points of Home) the open
   card shows in a resizable pane on the right, so opening a card never
-  moves the list. Under that width it opens in place, as before. The pane
+  moves the list. Its edge drags from 320 points to 60 % of the window (the
+  list keeps at least 360); the width is kept per repo and clamped to the
+  window at hand. Under `PANE_MIN_WIDTH` it opens in place, as before. The pane
   is a schematic page (`home_view/pane.rs`), top to bottom:
   - a header: the kind as a tinted caps tag, the zone and age, Close · Esc;
     the title large, the one-line summary (the PR's title) in mid grey; the

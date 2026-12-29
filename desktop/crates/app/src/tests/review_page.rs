@@ -241,3 +241,71 @@ fn long_words_wrap_in_their_column() {
         assert!(r.max.x <= if r.min.x < split { split } else { WIDE }, "{r:?} runs over ({split})");
     }
 }
+
+// --- The detail pane's width ---------------------------------------------------
+
+/// The pane's width as last drawn.
+fn pane_width(h: &Harness<'static, App>) -> f32 {
+    h.state().state.home.pane_drawn.expect("the pane is drawn").1
+}
+
+fn drag_pane(h: &mut Harness<'static, App>, window: f32, by: f32) {
+    let from = egui::pos2(window - 8.0 - pane_width(h), 500.0);
+    h.drag_at(from);
+    h.run_steps(2);
+    h.hover_at(from + egui::vec2(by, 0.0));
+    h.run_steps(2);
+    h.drop_at(from + egui::vec2(by, 0.0));
+    h.run_steps(3);
+}
+
+#[test]
+fn the_pane_can_take_most_of_a_wide_window_and_leaves_the_list_room() {
+    use crate::home_view::pane_most;
+    assert_eq!(pane_most(2000.0, 1700.0), 1200.0, "60 % of the window");
+    assert_eq!(pane_most(1720.0, 1200.0), 840.0, "a wide sidebar: the list keeps its room");
+    assert_eq!(pane_most(400.0, 300.0), 320.0, "never under the least");
+}
+
+#[test]
+fn a_dragged_pane_keeps_its_width_and_a_smaller_window_only_borrows_from_it() {
+    let (mut h, _tx, _) = open("focused", WIDE, true);
+    let start = pane_width(&h);
+    assert_eq!((start, h.state().state.saved.home_pane_width), (crate::home_view::PANE_WIDTH, None));
+    drag_pane(&mut h, WIDE, -400.0);
+    let wide = pane_width(&h);
+    assert!((wide - start - 400.0).abs() < 12.0, "{start} → {wide}");
+    assert_eq!(h.state().state.saved.home_pane_width, Some(wide));
+    // The wider pane holds wider cards, and the content does not push it on.
+    h.run_steps(10);
+    assert_eq!(pane_width(&h), wide);
+    // Past its most: 60 % of the window.
+    drag_pane(&mut h, WIDE, -800.0);
+    let most = pane_width(&h);
+    assert_eq!(most, (WIDE * 0.6).floor());
+    // A smaller window clamps it and does not forget it; back, it is back.
+    h.set_size(egui::vec2(1540.0, 960.0));
+    h.run_steps(4);
+    assert!(pane_width(&h) < most);
+    assert_eq!(h.state().state.saved.home_pane_width, Some(most));
+    h.set_size(egui::vec2(WIDE, 960.0));
+    h.run_steps(4);
+    assert_eq!(pane_width(&h), most);
+    // Written, and read again by the next start.
+    let path = crate::persist::path("/r/repo", &h.state().state.conn.env);
+    h.state_mut().state.flush_saved();
+    assert_eq!(crate::persist::load(&path).home_pane_width, Some(most));
+}
+
+#[test]
+fn the_kept_width_is_restored_within_the_window() {
+    for (kept, shown) in [(700.0, 700.0), (5000.0, (WIDE * 0.6).floor()), (10.0, 320.0)] {
+        let (mut app, tx) = engine_home(&super::review_card::caps());
+        app.state.saved.home_pane_width = Some(kept);
+        let mut h = headless().with_size([WIDE, 960.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+        super::review_card::draft(&tx, "focused");
+        h.run_steps(6);
+        assert_eq!(pane_width(&h), shown, "{kept}");
+        assert_eq!(h.state().state.saved.home_pane_width, Some(kept), "only a drag changes it");
+    }
+}

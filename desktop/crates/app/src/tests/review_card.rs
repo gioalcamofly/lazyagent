@@ -14,7 +14,7 @@ const SUMMARY: &str = "Exports now **retry** when the storage answers `429`, up 
      - Backoff doubles from 1 s, with jitter\n- The job's log says each retry\n\n\
      Checked with the unit tests and one real export; see the [run](https://example.com/runs/12).";
 
-fn caps() -> Vec<&'static str> {
+pub(super) fn caps() -> Vec<&'static str> {
     I4E.iter()
         .copied()
         .chain(["rules", "actions", "item_capabilities", "owner_approve", "owner_review"])
@@ -88,7 +88,7 @@ fn pr() -> serde_json::Value {
 }
 
 /// The user's draft in the Round, as `case` says.
-fn draft(tx: &mpsc::Sender<Msg>, name: &str) {
+pub(super) fn draft(tx: &mpsc::Sender<Msg>, name: &str) {
     let since = crate::app::unix_now() - 600.0;
     let (state, risk, summary) = case(name);
     let id = "Rule:owner_review:repo:export-retries";

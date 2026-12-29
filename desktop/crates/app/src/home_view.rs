@@ -215,8 +215,18 @@ fn left(seconds: f64) -> String {
 /// Home's width (points) from which the open card shows in a pane on the
 /// right instead of under its card, so the list never jumps.
 pub const PANE_MIN_WIDTH: f32 = 1200.0;
-/// The detail pane's width when it first shows (points); it resizes.
+/// The detail pane's width until the user drags its edge (points).
 pub const PANE_WIDTH: f32 = 440.0;
+
+/// The least the detail pane takes, and the least it leaves to the list.
+pub const PANE_LEAST: f32 = 320.0;
+const LIST_LEAST: f32 = 360.0;
+
+/// The widest the detail pane goes: 60 % of the window, with the list still
+/// readable in what is left of Home.
+pub fn pane_most(window: f32, home: f32) -> f32 {
+    (window * 0.6).min(home - LIST_LEAST).max(PANE_LEAST).floor()
+}
 
 /// Input that says the user is at the keyboard (presence, I4b).
 pub fn is_user_input(e: &egui::Event) -> bool {
@@ -1873,6 +1883,7 @@ impl App {
         let undo = s.undo.clone().filter(|u| now - u.at < UNDO_FOR);
         let mut acts: Vec<Act> = vec![];
         let mut forms_out = forms.clone();
+        let mut pane_now = None;
         // The keys and the Undo stay at the bottom of Home, whatever scrolls.
         egui::Panel::bottom("home-keys").frame(egui::Frame::new().inner_margin(6)).show(ui, |ui| {
             if let Some(u) = &undo {
@@ -1903,10 +1914,18 @@ impl App {
             });
         } else {
             if pane_on {
-                egui::Panel::right("home-detail")
+                let most = pane_most(ui.ctx().content_rect().width(), ui.available_width());
+                let drawn = s.home.pane_drawn;
+                if drawn.is_some_and(|(m, _)| m != most) {
+                    // egui keeps the width a smaller window clamped it to:
+                    // start again from the user's.
+                    let id = ui.scope_id().with("home-detail");
+                    ui.data_mut(|d| d.remove::<egui::containers::panel::PanelState>(id));
+                }
+                let pane = egui::Panel::right("home-detail")
                     .resizable(true)
-                    .default_size(PANE_WIDTH)
-                    .size_range(320.0..=720.0)
+                    .default_size(s.saved.home_pane_width.unwrap_or(PANE_WIDTH))
+                    .size_range(PANE_LEAST..=most)
                     .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin {
                         left: 10,
                         right: 4,
@@ -1924,6 +1943,7 @@ impl App {
                             );
                         });
                     });
+                pane_now = Some((most, pane.response.rect.width()));
             }
             egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width());
@@ -2121,6 +2141,16 @@ impl App {
             }
             ui.add_space(8.0);
         });
+        }
+        if let Some((most, width)) = pane_now {
+            // Same room, another width: the user dragged its edge (what is in
+            // the pane never widens it).
+            let dragged = self.state.home.pane_drawn.is_some_and(|(m, w)| m == most && w != width);
+            if dragged {
+                self.state.saved.home_pane_width = Some(width);
+                self.state.touch_saved();
+            }
+            self.state.home.pane_drawn = pane_now;
         }
         self.state.home_acts(&forms, forms_out, acts, now);
     }

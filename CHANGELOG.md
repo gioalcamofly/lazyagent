@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   it in place of the list: the summary and the verdict beside the critical paths
   and the questions, then the next step and every action. The line's keys work
   there; Esc goes back
+- Desktop: Home's detail pane drags up to 60 % of the window (720 points before),
+  and its width is kept per repo
 - "Resume last" in a worktree where a reviewer ran resumes the branch's agent's
   conversation, never the reviewer's; when it is not known, it is refused
 - A rule of yours can hand its item to the branch's agent: `[rule.delegate]`
