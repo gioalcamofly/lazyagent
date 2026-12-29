@@ -1,0 +1,243 @@
+//! A line's full page (home_view/page.rs): Enter, `v` or the pane's button
+//! on a line with a review card opens it in place of the list; its keys act
+//! on that line only; Esc or its button goes back with the line selected.
+
+use super::review_card::{HEAD, KEY, WIDE, has, moved_on, open};
+use super::*;
+use crate::app::View;
+
+const BACK: &str = "← Home  (Esc)";
+const FULL_PAGE: &str = "Open full page · v";
+
+/// Home with the case's line selected and its card not open.
+fn closed(name: &str, width: f32) -> (Harness<'static, App>, mpsc::Sender<Msg>, Calls) {
+    let (mut h, tx, calls) = open(name, width, true);
+    h.state_mut().state.home.expanded = None;
+    h.run_steps(2);
+    (h, tx, calls)
+}
+
+fn on_page(h: &Harness<'static, App>) -> bool {
+    let open = h.state().state.home.page.is_some();
+    assert_eq!(h.query_by_label(BACK).is_some(), open);
+    assert_eq!(h.query_by_label_contains("fold (i)").is_none(), open, "the page is in place of the list");
+    open
+}
+
+fn press(h: &mut Harness<'static, App>, key: egui::Key) {
+    h.key_press(key);
+    h.run_steps(3);
+}
+
+#[test]
+fn enter_v_and_the_button_open_the_page_and_esc_goes_back_to_the_line() {
+    for width in [1400.0, WIDE] {
+        for key in [egui::Key::Enter, egui::Key::V] {
+            let (mut h, _tx, _) = closed("focused", width);
+            press(&mut h, key);
+            assert!(on_page(&h), "{key:?} at {width}");
+            for text in ["SUMMARY", "REVIEWER", "NEXT STEP", "FACTS", "OTHER ACTIONS", "◆ your review"] {
+                h.get_by_label(text);
+            }
+            press(&mut h, egui::Key::Escape);
+            assert!(!on_page(&h));
+            let home = &h.state().state.home;
+            assert_eq!((home.selected.as_deref(), home.expanded.as_deref()), (Some(KEY), None), "as it was");
+        }
+    }
+    // From the pane: its card is still open there on the way back.
+    let (mut h, _tx, _) = open("focused", WIDE, true);
+    h.state_mut().state.home.selected = Some("repo:docs-index".into());
+    h.run_steps(2);
+    h.get_by_label(FULL_PAGE).click();
+    h.run_steps(3);
+    assert!(on_page(&h));
+    assert!(h.query_by_label(FULL_PAGE).is_none() && h.query_by_label("Close · Esc").is_none());
+    h.get_by_label(BACK).click();
+    h.run_steps(3);
+    assert!(!on_page(&h));
+    let home = &h.state().state.home;
+    assert_eq!((home.selected.as_deref(), home.expanded.as_deref()), (Some(KEY), Some(KEY)));
+    h.get_by_label(FULL_PAGE);
+}
+
+#[test]
+fn the_places_to_look_at_are_beside_the_summary_when_there_is_room() {
+    for (width, beside) in [(WIDE, true), (1100.0, false)] {
+        let (mut h, _tx, _) = closed("focused", width);
+        press(&mut h, egui::Key::V);
+        h.run_steps(3);
+        let (summary, path) = (h.get_by_label("SUMMARY").rect(), h.get_by_label("src/retry.py:3-4").rect());
+        let (reviewer, next) = (h.get_by_label("REVIEWER").rect(), h.get_by_label("NEXT STEP").rect());
+        let question = h.get_by_label_contains("Is 5 attempts enough").rect();
+        assert_eq!(path.min.x > summary.max.x + 200.0, beside, "{width}");
+        assert_eq!(path.min.y > reviewer.max.y, !beside, "{width}");
+        assert!(question.min.y > path.max.y && next.min.y > question.max.y, "{width}");
+        assert_eq!(has(&h, "WHERE TO LOOK"), beside);
+        assert!(question.max.x <= width);
+    }
+    // Nothing to point at: one column.
+    let (mut h, _tx, _) = closed("auto-ok", WIDE);
+    press(&mut h, egui::Key::V);
+    assert!(on_page(&h) && !has(&h, "WHERE TO LOOK"));
+}
+
+#[test]
+fn keys_on_the_page_act_on_its_line_and_never_on_the_list() {
+    let (mut h, _tx, calls) = closed("auto-ok", WIDE);
+    press(&mut h, egui::Key::V);
+    // What moves, folds or filters the list does nothing.
+    for key in [egui::Key::J, egui::Key::ArrowDown, egui::Key::Tab, egui::Key::Num4, egui::Key::F, egui::Key::I] {
+        press(&mut h, key);
+    }
+    press(&mut h, egui::Key::Enter);
+    let s = &h.state().state;
+    assert_eq!((s.home.selected.as_deref(), s.home.focus_mode, s.saved.home_fold), (Some(KEY), false, false));
+    assert!(on_page(&h));
+    // A form opens on the page; Esc closes it, then the page.
+    press(&mut h, egui::Key::Z);
+    assert_eq!(h.state().state.home.parking.as_deref(), Some(KEY));
+    press(&mut h, egui::Key::Escape);
+    assert!(on_page(&h) && h.state().state.home.parking.is_none());
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::X);
+    h.run_steps(3);
+    assert_eq!(h.state().state.home.closing.as_deref(), Some(KEY));
+    press(&mut h, egui::Key::Escape);
+    assert!(on_page(&h) && h.state().state.home.closing.is_none());
+    // Seen by its key, Approve by its button, each with the Undo here.
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::S);
+    h.run_steps(3);
+    assert_eq!(calls_of(&calls, "owner_seen"), [json!({"key": KEY, "sha": HEAD, "source": "home"})]);
+    h.get_by_label("Undo  (Ctrl+Z)");
+    let (mut h, _tx, calls) = closed("focused", WIDE);
+    press(&mut h, egui::Key::Enter);
+    h.get_by_label("Approve · ⇧A").click();
+    h.run_steps(3);
+    let [sent] = calls_of(&calls, "owner_approve").try_into().unwrap();
+    assert_eq!((&sent["key"], &sent["sha"]), (&json!(KEY), &json!(HEAD)));
+    assert!(on_page(&h));
+}
+
+/// The selected line may leave the list (a fold, another zone) while its
+/// page is open: the keys still act on it, not on the list's first line.
+#[test]
+fn the_page_follows_its_line_and_closes_when_it_is_gone() {
+    let (mut h, tx, calls) = closed("auto-ok", WIDE);
+    h.state_mut().state.saved.home_fold = true;
+    press(&mut h, egui::Key::V);
+    moved_on(&tx);
+    h.run_steps(3);
+    assert!(on_page(&h), "in flight now, folded away in the list");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::A);
+    h.run_steps(3);
+    assert!(calls_of(&calls, "owner_approve").iter().all(|p| p["key"] == KEY));
+    h.state_mut().state.status_rows.remove(KEY);
+    h.state_mut().state.inbox_gen += 1;
+    h.run_steps(3);
+    assert!(!on_page(&h));
+    assert!(h.state().state.toasts.iter().any(|t| t.text.contains("left Home")));
+}
+
+#[test]
+fn a_path_opens_the_diff_and_home_comes_back_to_the_page() {
+    let (mut h, _tx, _) = closed("focused", WIDE);
+    press(&mut h, egui::Key::V);
+    h.run_steps(3);
+    h.get_by_label("src/retry.py:3-4").click();
+    h.run_steps(3);
+    assert!(h.state().state.view == View::Worktrees && h.state().state.diff_open);
+    h.state_mut().state.go_home();
+    h.run_steps(3);
+    assert!(on_page(&h));
+}
+
+#[test]
+fn a_brief_keeps_its_keys_and_a_line_without_a_review_expands() {
+    // Behind the review: `v` is the brief's, Enter the page's.
+    let brief_item = brief_item("d1", "export-retries", "round", true);
+    let (mut h, tx, _) = closed("focused", WIDE);
+    tx.send(event("decision.created", json!({"decision": brief("d1", "export-retries", true)}))).unwrap();
+    tx.send(event("actionable.created", json!({"item": brief_item}))).unwrap();
+    let mut row = serde_json::to_value(&h.state().state.status_rows[KEY]).unwrap();
+    row["needs_you"]["count"] = json!(2);
+    row["needs_you"]["items"].as_array_mut().unwrap().push(json!({
+        "id": brief_item["id"], "kind": "decision", "level": "round", "state": "decide", "since": 1.0}));
+    tx.send(event("status.updated", json!({"row": row}))).unwrap();
+    h.run_steps(3);
+    let brief = |h: &Harness<'static, App>| h.state().state.decision.as_ref().map(|d| d.id.clone());
+    press(&mut h, egui::Key::V);
+    assert_eq!(brief(&h).as_deref(), Some("d1"));
+    press(&mut h, egui::Key::Escape);
+    press(&mut h, egui::Key::Enter);
+    assert!(on_page(&h) && brief(&h).is_none());
+    // From the page too, and back to it.
+    press(&mut h, egui::Key::V);
+    assert_eq!(brief(&h).as_deref(), Some("d1"));
+    press(&mut h, egui::Key::Escape);
+    assert!(on_page(&h) && brief(&h).is_none());
+    press(&mut h, egui::Key::Escape);
+    h.state_mut().state.home.expanded = Some(KEY.into());
+    h.run_steps(3);
+    h.get_by_label("Open full page · Enter");
+    // No review card: Enter expands, `v` finds no brief.
+    h.state_mut().state.home.selected = Some("repo:search-filters".into());
+    press(&mut h, egui::Key::Enter);
+    assert_eq!(h.state().state.home.expanded.as_deref(), Some("repo:search-filters"));
+    assert!(!on_page(&h) && !has(&h, "Open full page"));
+    press(&mut h, egui::Key::V);
+    assert!(!on_page(&h));
+}
+
+#[test]
+fn enter_opens_the_page_from_focus_mode_too() {
+    let (mut h, _tx, _) = closed("focused", WIDE);
+    press(&mut h, egui::Key::F);
+    press(&mut h, egui::Key::Enter);
+    assert!(on_page(&h));
+    press(&mut h, egui::Key::Escape);
+    assert!(h.state().state.home.focus_mode && h.state().state.home.page.is_none());
+}
+
+/// `$TMPDIR/lazyagent-desktop-review-page.png` (offscreen; skipped without
+/// a GPU unless LAZYAGENT_REQUIRE_GPU).
+#[test]
+fn review_page_screenshot() {
+    let (mut h, _tx, _) = closed("focused", WIDE);
+    press(&mut h, egui::Key::V);
+    h.run_steps(3);
+    match h.render() {
+        Ok(image) => image.save(std::env::temp_dir().join("lazyagent-desktop-review-page.png")).unwrap(),
+        Err(e) if std::env::var("LAZYAGENT_REQUIRE_GPU").as_deref() == Ok("1") => panic!("{e}"),
+        Err(e) => eprintln!("skipped: {e}"),
+    }
+}
+
+/// Whatever the agents write: nothing runs over the next column or the edge.
+#[test]
+fn long_words_wrap_in_their_column() {
+    let (mut h, tx, _) = closed("focused", WIDE);
+    let long = "src/exports/a_very_long_directory_name_that_does_not_end/".repeat(6);
+    let mut full = serde_json::to_value(&h.state().state.status_rows[KEY]).unwrap();
+    full["summary"]["text"] = json!(format!("{long} and `{long}`\n- {long}"));
+    full["risk_review"]["verdict"]["reason"] = json!(long.clone());
+    let path = long.clone();
+    fake_engine(&h, move |m, p| {
+        (m == "rules_explain").then(|| {
+            json!({"key": p["key"], "rule": null, "risk_review": {"state": "verdict", "text": "", "record": {
+                "id": "v-FOCUSED", "verdict": "FOCUSED", "sha": HEAD, "reason": path.clone(), "missing": [],
+                "overrides": [], "gates": [], "ceiling": "FOCUSED", "pr": 41, "questions": [
+                    {"id": "Q1", "file_line": format!("{path}:4"), "text": path.clone(), "author_clearable": false}],
+                "critical_paths": [{"path": path.clone(), "lines": "3-4", "gate": path.clone(), "check": path.clone()}]}}})
+        })
+    });
+    h.state_mut().state.risks.clear();
+    tx.send(event("status.updated", json!({"row": full}))).unwrap();
+    press(&mut h, egui::Key::V);
+    h.run_steps(6);
+    let split = h.get_by_label("WHERE TO LOOK").rect().min.x;
+    let texts: Vec<egui::Rect> = h.query_all_by_label_contains(&long).map(|n| n.rect()).collect();
+    assert!(texts.iter().any(|r| r.min.x > split) && texts.iter().any(|r| r.min.x < split), "both columns");
+    for r in texts {
+        assert!(r.max.x <= if r.min.x < split { split } else { WIDE }, "{r:?} runs over ({split})");
+    }
+}

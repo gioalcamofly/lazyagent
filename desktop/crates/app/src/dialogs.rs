@@ -178,6 +178,7 @@ pub const KEYMAP: &[(&str, &str, &str)] = &[
     ("←  →", "Fold / unfold the card (header and counts only)", "Sidebar"),
     ("Shift+N", "New project orchestrator (a part when a project is selected)", "Outside a terminal"),
     ("J  K  ↓  ↑  Enter", "Next / previous line; Enter: answer a Now item, else expand", "Home"),
+    ("V", "The line's brief, or its full page (summary, reviewer's verdict); Esc: back", "Home"),
     ("?", "How lazyagent works, at Home: zones, the ball, every state and key", "Home"),
     ("W", "Why is this line here? (the rule, its facts, the rules above)", "Home"),
     ("O  N  P", "The line's agent terminal / its notes / its PR", "Home"),

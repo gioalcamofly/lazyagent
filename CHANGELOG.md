@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   this head" (⇧S) takes an `AUTO_OK` as your approval; it shows only when it
   can be taken. The terminal UI shows the summary and the verdict above the PR,
   with the same action on `S`
+- Desktop: a full page for reading a review. Enter or `v` on a Home line with a
+  summary or a reviewer's verdict (or "Open full page" in the detail pane) opens
+  it in place of the list: the summary and the verdict beside the critical paths
+  and the questions, then the next step and every action. The line's keys work
+  there; Esc goes back
 - "Resume last" in a worktree where a reviewer ran resumes the branch's agent's
   conversation, never the reviewer's; when it is not known, it is refused
 - A rule of yours can hand its item to the branch's agent: `[rule.delegate]`

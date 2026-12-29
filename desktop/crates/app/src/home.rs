@@ -344,6 +344,25 @@ impl Line {
         !self.answered() && self.row.as_ref().is_none_or(|r| r.agents.iter().any(|a| !ended(&a.status)))
     }
 
+    /// It has a review card: the agent's summary, a reviewer's verdict, or
+    /// both. Such a line opens on a page of its own.
+    pub fn has_review(&self) -> bool {
+        self.summary().is_some() || self.risk().is_some()
+    }
+
+    /// Enter opens the line's full page: not on one answered in place or in
+    /// its agent's terminal, whose Enter goes there.
+    pub fn enter_opens_page(&self) -> bool {
+        let asks = self.top.as_ref().is_some_and(|t| t.asks(self.brief.as_ref()));
+        self.has_review() && !self.answered() && !asks && (self.zone != Zone::Now || self.agent().is_none())
+    }
+
+    /// `v` opens the line's full page: a brief on the line keeps the key.
+    pub fn v_opens_page(&self, decision_view: bool) -> bool {
+        let brief = self.top.as_ref().is_some_and(|t| t.kind == "decision") || self.open_brief().is_some();
+        self.has_review() && !(decision_view && brief)
+    }
+
     /// The agent's summary of its work (feature `owner_review`).
     pub fn summary(&self) -> Option<&WorkSummary> {
         self.row.as_ref()?.summary.as_ref()
@@ -1151,6 +1170,8 @@ pub struct Home {
     /// The pane shows its card's agent notes (the card's sel); hidden by
     /// default.
     pub pane_notes: Option<String>,
+    /// The line open on a page of its own, in place of the list.
+    pub page: Option<Page>,
     /// The first complete lines came: from then on, nothing reorders
     /// between cut points (before, every update is a cut).
     pub ready: bool,
@@ -1159,7 +1180,35 @@ pub struct Home {
     pub only: Option<String>,
 }
 
+/// A line's full page (home_view/page.rs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    /// Its [`Line::sel`].
+    pub sel: String,
+    /// The line expanded in the list before it opened.
+    pub back: Option<String>,
+}
+
 impl Home {
+    /// The line of the open page. A ghost whose item became its line's top
+    /// is that line now. None: no page, or its line left Home.
+    pub fn page_line(&self) -> Option<&Line> {
+        let sel = &self.page.as_ref()?.sel;
+        self.get(sel).or_else(|| self.lines.get(sel.split_once('\n')?.0))
+    }
+
+    /// Closes the open form (close, label, revert, answer, reject); false
+    /// when none was.
+    pub fn close_form(&mut self) -> bool {
+        let open = self.closing.is_some()
+            || self.labeling.is_some()
+            || self.reverting.is_some()
+            || self.answering.is_some()
+            || self.rejecting.is_some();
+        (self.closing, self.labeling, self.reverting, self.answering, self.rejecting) = (None, None, None, None, None);
+        open
+    }
+
     /// A line by its [`Line::sel`]: a work item's, or a ghost.
     pub fn get(&self, sel: &str) -> Option<&Line> {
         self.lines.get(sel).or_else(|| self.ghosts.get(sel))

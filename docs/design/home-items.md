@@ -76,7 +76,20 @@ zones, their rules and what a line says are unchanged.
   Three type sizes (title 20, body 13, labels 11.5; section headers 10.5
   bold caps, spaced); colour says state (amber yours, yellow running, green
   done, red failing, blue link and primary).
-- **Tests**: `desktop/crates/app/src/tests/h5a.rs`; its screenshots, per
+- **Full page** (`home_view/page.rs`): Enter or `v` on a line with a review
+  card (a summary or a reviewer's verdict), or the pane's "Open full page",
+  opens the pane's content in place of the list. The header stays on top
+  with "← Home (Esc)"; SUMMARY and REVIEWER are on the left and WHERE TO
+  LOOK (critical paths, questions, what a NOT_READY waits for) on the right
+  from `TWO_COLUMNS` (900 points), else in one column; then NEXT STEP and
+  the rest as in the pane. The line's keys act on it, whatever the list
+  shows; the list's own keys do nothing there. Esc closes an open form,
+  then goes back with the line selected. A path opens the diff, and Home
+  comes back to the page. Enter still answers an approval or a question
+  and opens a brief or a Now line's terminal; a brief behind the line keeps
+  `v`, and the button then says Enter. Without a review card nothing changes.
+- **Tests**: `desktop/crates/app/src/tests/h5a.rs` (the full page's:
+  `review_page.rs`); its screenshots, per
   zone and theme, plus focus mode and the pane (a brief, a review with
   its PR, brief and agents, its notes open, a minimal card), are checked against
   `docs/design/desktop-screenshots/h5a-*.png`.
