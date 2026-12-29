@@ -17,8 +17,9 @@ then starts a **reviewer**: a second agent in the same worktree (kind
   ended without a verdict. A reviewer the user stopped is not started again
   on that head. Attempts are kept, so an engine restart is one that ended.
 - **What it is.** A new session with notes of its own; the worker's are left
-  alone. It takes a spawn from the caps, the project's share included; a full
-  cap uses up no attempt, and the row says which. It is not restorable, is
+  alone. It takes a slot from the limits on running agents, the project's
+  share included; a full one uses up no attempt, and the row says which. The
+  limits on spawns a day neither stop it nor count it. It is not restorable, is
   not one of the row's ``agents`` (rules, Delegate and approvals are about
   the worker), and its token may only read, keep its own notes and report its
   verdict (:data:`REVIEWER_METHODS`).
@@ -417,7 +418,7 @@ class OwnerReview:
             refused = self._refused.get(key)
             if refused is not None and refused[0] == pr.head_sha and now < refused[2]:
                 continue
-            full = engine.spawn_caps.full(engine, engine.autodelegate.share(key))
+            full = engine.spawn_caps.full(engine, engine.autodelegate.share(key), daily=False)
             if full is not None:
                 self._capped(key, pr.head_sha, full, now)
                 continue
@@ -497,7 +498,7 @@ class OwnerReview:
         wt = engine.worktree(path)
         caps = engine.spawn_caps
         try:
-            reserved = caps.reserve(engine, engine.autodelegate.share(key))
+            reserved = caps.reserve(engine, engine.autodelegate.share(key), daily=False)
         except SpawnCapRefused as e:
             self._capped(key, pr.head_sha, str(e), now)
             return

@@ -371,7 +371,8 @@ provider = "claude"
 # timeout_min = 30
 
 [orchestrator]
-# Caps on spawns made with an agent token (0 turns one off).
+# Caps on spawns made with an agent token (0 turns one off). A reviewer
+# ([review.reviewer]) counts as a running agent, never as a spawn of the day.
 # max_spawns_per_day = 30
 # max_concurrent_agents = 8
 # Pass to orchestrator: how long a claim lasts (seconds).
@@ -456,7 +457,8 @@ remove = "git worktree remove ../{name}"
 # Each project's share of the [orchestrator] spawn caps (those still bind),
 # applied to spawns into its items made with an agent token: running agents in
 # its worktrees (its long-lived worker counts as one) and spawns a day. A spawn
-# past one is refused and says which. A project's own limits (the create
+# past one is refused and says which. Reviewers count as running agents only.
+# A project's own limits (the create
 # dialog, orchestrator_create `limits`) can only lower them. 0 turns one off.
 # max_concurrent_agents = 6
 # max_spawns_per_day = 15
@@ -1424,8 +1426,10 @@ with a new session and notes of its own, when the PR is an open draft of
 yours, there is a summary, the head has no verdict and no approval of yours,
 no agent there is working (or says it works on in the background), and the
 worktree is clean and at the PR's head. Files your reviewer writes in the
-worktree must be ignored by git, or the tree is no longer clean. It counts in
-the `[orchestrator]` caps; when it cannot start, the line says why.
+worktree must be ignored by git, or the tree is no longer clean. It counts as a
+running agent (`max_concurrent_agents`, the global one and its project's share),
+and waits for a slot when that is full; it neither counts in nor is stopped by
+`max_spawns_per_day`. When it cannot start, the line says why.
 
 - While it runs, lazyagent sends the branch's agent nothing: messages wait.
 - A new commit stops it, and its verdict is no longer accepted. So do your own

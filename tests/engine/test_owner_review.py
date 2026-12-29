@@ -15,7 +15,7 @@ from lazyagent.config import (
     Config, HierarchyConfig, OrchestratorConfig, ReviewConfig, ReviewerConfig, load_config,
 )
 from lazyagent.engine import owner_review
-from lazyagent.engine.methods import EngineMethods
+from lazyagent.engine.methods import EngineMethods, SpawnCapRefused
 from lazyagent.engine.owner_review import VerdictStore, check_verdict, verdicts_path
 from lazyagent.engine.rules.facts import FACTS, ROW_ENV, UNKNOWN, RowContext
 from lazyagent.engine.rules.lang import compile_expr
@@ -255,6 +255,78 @@ async def test_a_full_cap_holds_it_back_and_the_row_says_which(monkeypatch):
     assert len(rig.reviewers) == 1
     # And the reviewer itself counts.
     assert rig.engine.spawn_caps.full(rig.engine) is not None
+
+
+def _billing(rig: Rig) -> None:
+    """The feat item is project billing's."""
+    rig.engine.hierarchy.create("billing", level="project", title="Billing", kind="project",
+                                base_branch="work/x")
+    rig.engine.hierarchy.default_owner(KEY, "billing", "orch:billing")
+
+
+@pytest.mark.parametrize("limits, project, says", [
+    ({"orchestrator": OrchestratorConfig(max_spawns_per_day=1)}, None,
+     "agents spawned 1 agents in the last 24 h"),
+    ({"hierarchy": HierarchyConfig(enabled=True, share_max_spawns_per_day=1)}, "billing",
+     "project 'billing' spawned 1 agents"),
+])
+async def test_a_full_daily_limit_does_not_stop_it(monkeypatch, limits, project, says):
+    rig = Rig(monkeypatch, config(**limits))
+    if project:
+        _billing(rig)
+    await rig.worker()
+    caps = rig.engine.spawn_caps
+    caps.done(caps.reserve(rig.engine, project))
+    assert says in caps.full(rig.engine, project)
+    await rig.step()
+    assert len(rig.reviewers) == 1
+    # Still full for a worker.
+    with pytest.raises(SpawnCapRefused, match=says):
+        caps.reserve(rig.engine, project)
+
+
+async def test_it_leaves_the_daily_budget_to_the_workers(monkeypatch):
+    rig = Rig(monkeypatch, config(
+        orchestrator=OrchestratorConfig(max_spawns_per_day=2),
+        hierarchy=HierarchyConfig(enabled=True, share_max_spawns_per_day=2)))
+    _billing(rig)
+    await rig.worker()
+    await rig.step()
+    assert len(rig.reviewers) == 1
+    caps = rig.engine.spawn_caps
+    assert (caps._spawns, caps._project_spawns["billing"]) == ([], [])
+    assert (caps._pending, caps._project_pending["billing"], caps._reserved) == (0, 0, {})
+    for _ in range(2):
+        caps.done(caps.reserve(rig.engine, "billing"))
+    with pytest.raises(SpawnCapRefused, match="max_spawns_per_day = 2"):
+        caps.reserve(rig.engine, "billing")
+
+
+async def test_a_full_project_share_of_running_agents_holds_it_back(monkeypatch):
+    rig = Rig(monkeypatch, config(
+        hierarchy=HierarchyConfig(enabled=True, share_max_concurrent_agents=2)))
+    _billing(rig)
+    await rig.worker()
+    caps = rig.engine.spawn_caps
+    slot = caps.reserve(rig.engine, "billing")  # another one, starting
+    await rig.step()
+    assert rig.reviewers == [] and rig.review.store.attempts == {}
+    assert "project 'billing' runs 2 agents" in rig.row()["risk_review"]["text"]
+    caps.release(slot)
+    await rig.step()
+    assert len(rig.reviewers) == 1
+    # And it counts in the share: a worker waits for it.
+    assert "project 'billing' runs 2 agents" in caps.full(rig.engine, "billing")
+
+
+async def test_a_failed_reviewer_start_gives_back_no_workers_spawn(rig):
+    caps = rig.engine.spawn_caps
+    caps.clock = lambda: NOW  # all in the same instant
+    caps.done(caps.reserve(rig.engine))
+    reviewer = caps.reserve(rig.engine, daily=False)
+    caps.reserve(rig.engine)
+    caps.release(reviewer)
+    assert (len(caps._spawns), caps._pending) == (2, 1)
 
 
 # --- while it runs ---
