@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `artifact_url`: a longer page as one local `.html` file. The engine keeps a
   copy that outlives the worktree, and Home's "Open the artifact" opens it in
   the browser. The desktop opens no other `file://` link
+- `review_verdict_report` takes `page_path`: a reviewer's local `.html` page with
+  each critical path's diff hunk and its question. The engine keeps a copy as
+  long as the verdict (`page_url`), and the REVIEWER card's "Open the review
+  page" opens it, only for a verdict on the current head
 - Risk-based owner review: with `[review.reviewer] enabled = true` and an
   `instruction`, a reviewer agent reads each draft PR of yours once its agent
   has reported a summary, and says how closely you have to look (`AUTO_OK`,

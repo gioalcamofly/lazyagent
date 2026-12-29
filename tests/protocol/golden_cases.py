@@ -1344,6 +1344,12 @@ async def _():
                        {**VERDICT, "caller": "tok-orch"})
 
 
+@case("review_verdict_report/error_page_path")
+async def _():
+    return await _call(_reviewed_engine(), "review_verdict_report",
+                       {**VERDICT, "page_path": "review.html"})
+
+
 @case("owner_seen/auto_ok")
 async def _():
     engine = _reviewed_engine()

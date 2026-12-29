@@ -1457,8 +1457,16 @@ and waits for a slot when that is full; it neither counts in nor is stopped by
  "questions": [{"id": "Q1", "file_line": "src/x.py:42", "text": "Why 2 decimals?", "author_clearable": true}],
  "missing": [],
  "overrides": [{"check": "draft", "team_value": "not ready", "stage_value": "ignored"}],
- "audit_path": "reviews/123.md", "model": "claude-sonnet-5-5"}
+ "audit_path": "reviews/123.md", "page_path": "/tmp/review-123.html",
+ "model": "claude-sonnet-5-5"}
 ```
+
+`page_path` (optional) is a page to read beside the verdict: one local
+self-contained `.html` file with each critical path's hunk as the diff shows it
+(removed and added lines, with context) and its question. lazyagent copies it as
+it does a summary's `artifact_path`, with the same limits, and keeps the copy as
+long as the verdict. A page it cannot take refuses the report, and the reviewer
+can send it again.
 
 `ceiling` (`AUTO_OK_POSSIBLE`, `FOCUSED`, `FULL`) is the lightest verdict the
 gates allow: a lighter one is refused. `overrides` names the team's own checks
@@ -1476,7 +1484,8 @@ new head, a merge of the base too, makes a verdict stale.
 In the desktop's Home the line has the verdict as a badge, and its details a
 card: the summary first, then the verdict, each critical path (a click opens
 the diff at those lines) and the questions, with those the branch's agent can
-clear marked. "Seen · approve this head" (⇧S, Undo 5 s) is there only when it
+clear marked. "Open the review page" opens the reviewer's page, if it attached
+one, in your browser; a stale verdict's is not shown. "Seen · approve this head" (⇧S, Undo 5 s) is there only when it
 can be taken. The terminal UI shows the summary and the verdict above the PR,
 and `S` takes it after a confirmation.
 

@@ -1,5 +1,5 @@
-//! The local pages an agent attaches to its summary: the engine keeps its
-//! copies in `$XDG_STATE_HOME/lazyagent/artifacts` (artifact_pages.py), and a
+//! The local pages an agent attaches to its summary, or a reviewer to its
+//! verdict: the engine keeps its copies in `$XDG_STATE_HOME/lazyagent/artifacts` (artifact_pages.py), and a
 //! `file://` link opens only when it is one of them. A summary is an agent's
 //! text, so any other file it names stays plain text.
 

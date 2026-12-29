@@ -433,7 +433,8 @@ class Engine:
             self.overlay.open(overlay_path(self.repo_root))
             self.owner_review.store.open(verdicts_path(self.repo_root), self.status.clock())
             artifact_pages.prune(
-                self.repo_root, [s.get("artifact_url") for s in self.overlay.summaries.values()],
+                self.repo_root, [s.get("artifact_url") for s in self.overlay.summaries.values()]
+                + self.owner_review.store.pages(),
                 self.status.clock())
             self.work_items.open(work_items_path(self.repo_root))
             # After the overlay: what a restart ended lands on its timeline.

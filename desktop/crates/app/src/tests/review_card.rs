@@ -423,6 +423,19 @@ fn a_local_page_opens_only_from_the_engines_copies() {
     }
 }
 
+/// The URLs a click just made hands to the system.
+fn opened(h: &mut Harness<'static, App>) -> Vec<String> {
+    let mut urls = vec![];
+    for _ in 0..3 {
+        h.run_steps(1);
+        urls.extend(h.output().platform_output.commands.iter().filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(o) => Some(o.url.clone()),
+            _ => None,
+        }));
+    }
+    urls
+}
+
 fn local_page_links(page: bool) {
     let (mut h, tx, _) = open("auto-ok", WIDE, true);
     if page {
@@ -449,21 +462,76 @@ fn local_page_links(page: bool) {
     let url = report(&mut h, &kept);
     for link in ["Open the artifact ▸", "the page"] {
         h.get_by_label(link).click();
-        // The frame of the click hands the URL to the system.
-        let mut opened = vec![];
-        for _ in 0..3 {
-            h.run_steps(1);
-            opened.extend(h.output().platform_output.commands.iter().filter_map(|c| match c {
-                egui::OutputCommand::OpenUrl(o) => Some(o.url.clone()),
-                _ => None,
-            }));
-        }
-        assert_eq!(opened, std::slice::from_ref(&url), "{link}");
+        assert_eq!(opened(&mut h), std::slice::from_ref(&url), "{link}");
     }
     let url = report(&mut h, &other);
     assert!(h.query_by_label("Open the artifact ▸").is_none() && h.query_by_label("the page").is_none());
     assert!(has(&h, &format!("Its artifact cannot be opened: {url}")));
     assert!(has(&h, &format!("[the page]({url})")), "as it was written");
+}
+
+const REVIEW_PAGE: &str = "Open the review page ▸";
+
+/// The verdict with a page: `inside` the engine's copies, or elsewhere.
+fn attach_page(h: &mut Harness<'static, App>, tx: &mpsc::Sender<Msg>, inside: bool) -> String {
+    let pages = crate::local_page::dir(&h.state().state.conn.env);
+    let dir = if inside { pages.join("abc/repo-export-retries") } else { pages.parent().unwrap().to_path_buf() };
+    let file = dir.join("20260102T030405Z-0123456789ab.html");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(&file, "<p>x</p>").unwrap();
+    let url = format!("file://{}", file.display());
+    let mut row = serde_json::to_value(&h.state().state.status_rows[KEY]).unwrap();
+    row["risk_review"]["verdict"]["page_url"] = json!(url);
+    tx.send(event("status.updated", json!({"row": row}))).unwrap();
+    h.run_steps(4);
+    url
+}
+
+/// The reviewer's page: a link on the REVIEWER card, in the pane and on the
+/// full page, only for a verdict on this head and one of the engine's copies.
+#[test]
+fn the_review_page_opens_only_for_this_heads_verdict_and_from_the_engines_copies() {
+    for page in [false, true] {
+        let start = |name: &str| {
+            let (mut h, tx, _) = open(name, WIDE, true);
+            assert!(h.query_by_label(REVIEW_PAGE).is_none(), "{name}: none attached");
+            if page {
+                h.key_press(egui::Key::V);
+                h.run_steps(3);
+            }
+            assert_eq!(h.state().state.home.page.is_some(), page);
+            (h, tx)
+        };
+        let (mut h, tx) = start("focused");
+        let url = attach_page(&mut h, &tx, true);
+        let (link, reviewer) = (h.get_by_label(REVIEW_PAGE).rect(), h.get_by_label("REVIEWER").rect());
+        assert!(link.min.y > reviewer.max.y);
+        h.get_by_label(REVIEW_PAGE).click();
+        assert_eq!(opened(&mut h), [url]);
+        let url = attach_page(&mut h, &tx, false);
+        assert!(h.query_by_label(REVIEW_PAGE).is_none());
+        assert!(has(&h, &format!("The review page cannot be opened: {url}")));
+        // Of an older commit: not shown at all.
+        let (mut h, tx) = start("stale");
+        attach_page(&mut h, &tx, true);
+        assert!(has(&h, "Last verdict: AUTO_OK, of 3f2a9c1, an older commit"));
+        assert!(!has(&h, "review page"));
+    }
+}
+
+/// `$TMPDIR/lazyagent-desktop-reviewer-page.png` (offscreen; skipped without
+/// a GPU unless LAZYAGENT_REQUIRE_GPU).
+#[test]
+fn reviewer_page_screenshot() {
+    let (mut h, tx, _) = open("focused", WIDE, true);
+    attach_page(&mut h, &tx, true);
+    h.get_by_label(REVIEW_PAGE);
+    match h.render() {
+        Ok(image) => image.save(std::env::temp_dir().join("lazyagent-desktop-reviewer-page.png")).unwrap(),
+        Err(e) if std::env::var("LAZYAGENT_REQUIRE_GPU").as_deref() == Ok("1") => panic!("{e}"),
+        Err(e) => eprintln!("skipped: {e}"),
+    }
 }
 
 /// `$TMPDIR/lazyagent-desktop-review-*.png`: each case, dark and light, and

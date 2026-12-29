@@ -14,7 +14,7 @@ from lazyagent.engine import artifact_pages
 from lazyagent.engine.artifact_pages import KEEP, MAX_BYTES, keep, pages_dir, prune
 from lazyagent.engine.runtime import repo_digest, state_dir
 from lazyagent.worker_prompt import SUMMARY_LINE
-from tests.engine.test_owner_review import KEY, NOW, Rig
+from tests.engine.test_owner_review import HEAD, KEY, NEXT, NOW, Rig, reviewed
 
 REPO = "/tmp/repo"
 
@@ -161,6 +161,96 @@ async def test_a_refused_page_keeps_nothing_of_the_report(rig, page):
     assert KEY not in overlay.summaries and KEY not in overlay.reports
     assert not [e for e in overlay.entries(KEY) if e["kind"] == "outward"]
     assert not artifact_pages.pages_dir(rig.engine.repo_root).exists()
+
+
+# --- a reviewer's page, on its verdict ---
+
+
+@pytest.mark.asyncio
+async def test_a_reviewers_page_goes_with_its_verdict(rig, page):
+    record = await reviewed(rig, page_path=str(page))
+    page.unlink()
+    url = record["page_url"]
+    copy = local(url)
+    assert copy.read_text() == "<h1>é</h1>" and url.startswith("file:///")
+    assert copy.parent == pages_dir(rig.engine.repo_root) / "repo-feat"
+    assert rig.review.store.records[KEY][HEAD]["page_url"] == url
+    assert rig.row()["risk_review"]["verdict"]["page_url"] == url
+    assert rig.engine.status.explain(KEY)["risk_review"]["record"]["page_url"] == url
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_without_a_page_is_as_before(rig):
+    record = await reviewed(rig)
+    assert record["page_url"] is None
+    # One kept by an engine that knew no pages.
+    del rig.review.store.records[KEY][HEAD]["page_url"]
+    assert rig.row()["risk_review"]["verdict"]["page_url"] is None
+    assert rig.review.store.pages() == [None]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_page_refuses_the_verdict_and_it_can_be_sent_again(rig, page, tmp_path):
+    await rig.worker()
+    await rig.step()
+    link = tmp_path / "link.html"
+    link.symlink_to(page)
+    for bad, why in ((3, "page_path must be a string"), ("page.html", "page_path must be an abs"),
+                     ("", "page_path must be an abs"), (str(tmp_path), "page_path must be an .html"),
+                     (f"{page}x.html", "page_path does not exist"),
+                     (str(link), "page_path is a symlink")):
+        with pytest.raises(ValueError, match=why):
+            await rig.verdict(page_path=bad)
+    assert rig.review.store.records == {} and rig.lines("verdict") == []
+    assert not pages_dir(rig.engine.repo_root).exists()
+    assert (await rig.verdict(page_path=str(page)))["verdict"]["page_url"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved", ["head", "cancelled"])
+async def test_a_review_that_ended_while_its_page_was_copied_is_refused(
+        rig, page, monkeypatch, moved):
+    await rig.worker()
+    await rig.step()
+    real = artifact_pages.keep
+
+    def slow(*args):
+        url = real(*args)
+        if moved == "head":
+            rig.pr(NEXT)
+        else:
+            rig.review.runs.clear()
+        return url
+
+    monkeypatch.setattr(artifact_pages, "keep", slow)
+    with pytest.raises(ValueError, match="stale" if moved == "head" else "cancelled"):
+        await rig.verdict(page_path=str(page))
+    assert rig.review.store.records == {}
+
+
+@pytest.mark.asyncio
+async def test_the_engine_keeps_an_old_page_a_verdict_links_to(page, monkeypatch, tmp_path):
+    import json
+
+    from lazyagent.engine.owner_review import verdicts_path
+    from tests.engine.fakes import make_engine, no_pty, worktree
+
+    no_pty(monkeypatch)
+    engine = make_engine([worktree()])
+    linked, other = (keep(engine.repo_root, k, str(page), NOW) for k in (KEY, "repo:other"))
+    for url in (linked, other):
+        os.utime(local(url), (1.0, 1.0))
+    path = verdicts_path(engine.repo_root)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"version": 1, "verdicts": {KEY: {HEAD: {
+        "id": "v1", "pr": 7, "sha": HEAD, "at": engine.status.clock(), "verdict": "FULL",
+        "owner": {}, "page_url": linked}}}}))
+    engine.open_manifest(tmp_path / "m.json")
+    await engine.start(ipc=False)
+    try:
+        assert local(linked).is_file() and not local(other).exists()
+    finally:
+        await engine.stop()
 
 
 def test_the_worker_prompt_offers_both():
