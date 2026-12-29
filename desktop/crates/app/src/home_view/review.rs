@@ -4,7 +4,7 @@
 //! questions. The summary comes first whatever the verdict: with none, no
 //! reviewer runs and nothing can be taken as seen.
 
-use lazyagent_proto::types::{RiskRecord, RiskReview, StageOverride};
+use lazyagent_proto::types::{RiskRecord, RiskReview, RiskVerdict, StageOverride};
 
 use super::pane::{BODY, LABEL, header};
 use super::*;
@@ -159,48 +159,83 @@ fn record_ui(ui: &mut Ui, t: &Theme, l: &Line, r: &RiskRecord, acts: &mut Vec<Ac
     }
 }
 
-/// The card; false when the line has neither a summary nor a review.
-pub(super) fn review_ui(ui: &mut Ui, c: &LineCtx, l: &Line, acts: &mut Vec<Act>) -> bool {
-    let t = c.t;
-    let (summary, risk) = (l.summary(), l.risk());
-    if summary.is_none() && risk.is_none() {
+/// The width from which a page shows what the reviewer points at beside the
+/// summary and the verdict, not under them (points).
+pub const TWO_COLUMNS: f32 = 900.0;
+
+/// The verdict of this head points at something (critical paths, questions,
+/// what it waits for), read in full or not yet.
+pub(super) fn points_at_code(l: &Line) -> bool {
+    let v = l.risk().and_then(|r| r.verdict.as_ref()).filter(|v| !v.stale);
+    v.is_some_and(|v| v.critical_paths + v.questions > 0 || v.verdict == "NOT_READY")
+}
+
+fn card(ui: &mut Ui, t: &Theme, add: impl FnOnce(&mut Ui)) {
+    let frame = egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0, t.border));
+    frame.corner_radius(6).inner_margin(12).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        add(ui);
+    });
+}
+
+/// The card; false when the line has neither a summary nor a review. On a
+/// wide `page`, what the reviewer points at is a second card beside it.
+pub(super) fn review_ui(ui: &mut Ui, c: &LineCtx, l: &Line, page: bool, acts: &mut Vec<Act>) -> bool {
+    if !l.has_review() {
         return false;
     }
-    egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0, t.border)).corner_radius(6).inner_margin(12).show(
-        ui,
-        |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 4.0;
-            header(ui, "SUMMARY", t.muted);
-            match summary {
-                Some(s) => {
-                    if let Some(url) = crate::markdown::show(ui, t, &s.text, BODY) {
-                        acts.push(Act::Pr(url));
-                    }
-                    if let Some(url) = s.artifact_url.as_ref().filter(|u| !u.is_empty())
-                        && ui
-                            .link(RichText::new("Open the artifact ▸").size(LABEL).color(t.primary))
-                            .on_hover_text(url)
-                            .clicked()
-                    {
-                        acts.push(Act::Pr(url.clone()));
-                    }
-                    let who = s.agent.as_deref().map(|a| format!("agent {a} · ")).unwrap_or_default();
-                    small(ui, format!("{who}{} ago", home::age(c.now - s.at)), t.muted);
-                }
-                None => small(ui, "The branch's agent has reported none.", t.muted),
-            }
-            if let Some(risk) = risk {
-                ui.add_space(8.0);
-                header(ui, "REVIEWER", t.muted);
-                verdict_ui(ui, c, l, risk, acts);
-            }
-        },
-    );
+    let verdict = l.risk().and_then(|r| r.verdict.as_ref());
+    match verdict.filter(|_| page && points_at_code(l) && ui.available_width() >= TWO_COLUMNS) {
+        Some(v) => ui.columns(2, |columns| {
+            // (A column's own layout stretches every label and link.)
+            let left = Layout::top_down(Align::Min);
+            columns[0].with_layout(left, |ui| summary_card(ui, c, l, false, acts));
+            columns[1].with_layout(left, |ui| {
+                card(ui, c.t, |ui| {
+                    header(ui, "WHERE TO LOOK", c.t.muted);
+                    places_ui(ui, c, l, v, acts);
+                });
+            });
+        }),
+        None => summary_card(ui, c, l, true, acts),
+    }
     true
 }
 
-fn verdict_ui(ui: &mut Ui, c: &LineCtx, l: &Line, risk: &RiskReview, acts: &mut Vec<Act>) {
+/// The summary, then the verdict (with its `places`, or without).
+fn summary_card(ui: &mut Ui, c: &LineCtx, l: &Line, places: bool, acts: &mut Vec<Act>) {
+    let t = c.t;
+    let (summary, risk) = (l.summary(), l.risk());
+    card(ui, t, |ui| {
+        header(ui, "SUMMARY", t.muted);
+        match summary {
+            Some(s) => {
+                if let Some(url) = crate::markdown::show(ui, t, &s.text, BODY) {
+                    acts.push(Act::Pr(url));
+                }
+                if let Some(url) = s.artifact_url.as_ref().filter(|u| !u.is_empty())
+                    && ui
+                        .link(RichText::new("Open the artifact ▸").size(LABEL).color(t.primary))
+                        .on_hover_text(url)
+                        .clicked()
+                {
+                    acts.push(Act::Pr(url.clone()));
+                }
+                let who = s.agent.as_deref().map(|a| format!("agent {a} · ")).unwrap_or_default();
+                small(ui, format!("{who}{} ago", home::age(c.now - s.at)), t.muted);
+            }
+            None => small(ui, "The branch's agent has reported none.", t.muted),
+        }
+        if let Some(risk) = risk {
+            ui.add_space(8.0);
+            header(ui, "REVIEWER", t.muted);
+            verdict_ui(ui, c, l, risk, places, acts);
+        }
+    });
+}
+
+fn verdict_ui(ui: &mut Ui, c: &LineCtx, l: &Line, risk: &RiskReview, places: bool, acts: &mut Vec<Act>) {
     let t = c.t;
     let state = state_text(risk, l.summary().is_some(), c.now);
     if !state.is_empty() {
@@ -220,6 +255,19 @@ fn verdict_ui(ui: &mut Ui, c: &LineCtx, l: &Line, risk: &RiskReview, acts: &mut 
         ui.label(RichText::new(format!("{short} · {} ago", home::age(c.now - v.at))).size(LABEL).color(t.muted));
     });
     ui.add(egui::Label::new(RichText::new(&v.reason).size(BODY).color(t.text)).wrap());
+    if places {
+        places_ui(ui, c, l, v, acts);
+    }
+    if !v.overrides.is_empty() {
+        ui.add_space(4.0);
+        let all: Vec<String> = v.overrides.iter().map(override_text).collect();
+        small(ui, format!("Stage overrides: {}", all.join(" · ")), t.muted);
+    }
+}
+
+/// What the verdict points at, once read in full.
+fn places_ui(ui: &mut Ui, c: &LineCtx, l: &Line, v: &RiskVerdict, acts: &mut Vec<Act>) {
+    let t = c.t;
     match c.risks.get(&l.key).filter(|(id, _)| *id == v.id) {
         Some((_, Some(Ok(record)))) => record_ui(ui, t, l, record, acts),
         Some((_, Some(Err(e)))) => {
@@ -232,11 +280,6 @@ fn verdict_ui(ui: &mut Ui, c: &LineCtx, l: &Line, risk: &RiskReview, acts: &mut 
             small(ui, "reading the critical paths and questions…", t.muted);
         }
         _ => {}
-    }
-    if !v.overrides.is_empty() {
-        ui.add_space(4.0);
-        let all: Vec<String> = v.overrides.iter().map(override_text).collect();
-        small(ui, format!("Stage overrides: {}", all.join(" · ")), t.muted);
     }
 }
 

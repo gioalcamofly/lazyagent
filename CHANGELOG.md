@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   this head" (⇧S) takes an `AUTO_OK` as your approval; it shows only when it
   can be taken. The terminal UI shows the summary and the verdict above the PR,
   with the same action on `S`
+- Desktop: a full page for reading a review. Enter or `v` on a Home line with a
+  summary or a reviewer's verdict (or "Open full page" in the detail pane) opens
+  it in place of the list: the summary and the verdict beside the critical paths
+  and the questions, then the next step and every action. The line's keys work
+  there; Esc goes back
+- Desktop: Home's detail pane drags up to 60 % of the window (720 points before),
+  and its width is kept per repo
+- Desktop: `Ctrl+Shift+=` / `Ctrl+Shift+−` / `Ctrl+Shift+0` zoom the whole window
+  (75 % to 200 %), kept per repo. `Ctrl+=` / `Ctrl+−` / `Ctrl+0` are still the
+  terminal's font size only
 - "Resume last" in a worktree where a reviewer ran resumes the branch's agent's
   conversation, never the reviewer's; when it is not known, it is refused
 - A rule of yours can hand its item to the branch's agent: `[rule.delegate]`

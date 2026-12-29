@@ -261,12 +261,12 @@ does = "Jump to Now, Round, To sit down with, In flight (on a brief: pick an opt
 [[key]]
 keys = "Enter"
 where = "home"
-does = "Expand (approve or answer there); open a brief (a ↳ brief: expand it)"
+does = "Expand (approve or answer there); open a brief (a ↳ brief: expand it), or the full page of work with a summary or a reviewer's verdict"
 
 [[key]]
 keys = "Esc"
 where = "home"
-does = "Close the form, else collapse"
+does = "Close the form, else collapse (on a full page: back to Home)"
 
 [[key]]
 keys = "a  ⇧D"
@@ -291,7 +291,7 @@ does = "On an expanded brief (or one opened with Answer here): answer"
 [[key]]
 keys = "v"
 where = "home"
-does = "The decision view (a brief behind the line's first item too)"
+does = "The decision view (a brief behind the line's first item too); with no brief, the full page of work with a summary or a reviewer's verdict"
 
 [[key]]
 keys = "y  ⇧Y"

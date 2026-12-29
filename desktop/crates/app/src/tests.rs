@@ -5871,3 +5871,5 @@ mod retire;
 mod side_panels;
 // The review card: summary, the reviewer's verdict, Seen.
 mod review_card;
+#[path = "tests/review_page.rs"]
+mod review_page;
