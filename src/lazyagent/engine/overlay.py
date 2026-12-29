@@ -60,7 +60,8 @@ The rows themselves stay a projection (status.py); this store keeps only:
   ``pr.commits_after_owner_approval`` counts from (engine/owner_approvals.py),
   with its ``delivery`` to the item's agent.
 - **summaries**, per work item what its agent did, for the user's review
-  (``status_report summary``: ``{text, artifact_url, agent, at}``).
+  (``status_report summary``: ``{text, artifact_url, agent, at}``; the URL is
+  ``file://`` for a page kept by artifact_pages.py).
 - **owner_revokes**, per work item an approval taken back that its agent was
   not told yet (engine/approval_delivery.py).
 

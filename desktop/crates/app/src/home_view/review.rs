@@ -174,16 +174,19 @@ pub(super) fn review_ui(ui: &mut Ui, c: &LineCtx, l: &Line, acts: &mut Vec<Act>)
             header(ui, "SUMMARY", t.muted);
             match summary {
                 Some(s) => {
-                    if let Some(url) = crate::markdown::show(ui, t, &s.text, BODY) {
+                    if let Some(url) = crate::markdown::show(ui, t, &s.text, BODY, &c.pages) {
                         acts.push(Act::Pr(url));
                     }
-                    if let Some(url) = s.artifact_url.as_ref().filter(|u| !u.is_empty())
-                        && ui
+                    if let Some(url) = s.artifact_url.as_ref().filter(|u| !u.is_empty()) {
+                        if !crate::local_page::opens(url, &c.pages) {
+                            small(ui, format!("Its artifact cannot be opened: {url}"), t.muted);
+                        } else if ui
                             .link(RichText::new("Open the artifact ▸").size(LABEL).color(t.primary))
                             .on_hover_text(url)
                             .clicked()
-                    {
-                        acts.push(Act::Pr(url.clone()));
+                        {
+                            acts.push(Act::Pr(url.clone()));
+                        }
                     }
                     let who = s.agent.as_deref().map(|a| format!("agent {a} · ")).unwrap_or_default();
                     small(ui, format!("{who}{} ago", home::age(c.now - s.at)), t.muted);

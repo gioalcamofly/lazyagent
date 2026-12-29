@@ -88,7 +88,7 @@ from lazyagent.engine.review_commits import ReviewCommits
 from lazyagent.engine.autodelegate import AutoDelegate
 from lazyagent.engine.claims import Claims, claims_path
 from lazyagent.engine import hierarchy as hierarchy_mod
-from lazyagent.engine import worktree_items, worktree_owners
+from lazyagent.engine import artifact_pages, worktree_items, worktree_owners
 from lazyagent.engine.hierarchy import PROJECT_WORKER, Hierarchy, hierarchy_path
 from lazyagent.engine.delegation import Delegations
 from lazyagent.engine.rule_runs import RuleRuns
@@ -432,6 +432,9 @@ class Engine:
             self.actionables.open(actionables_path(self.repo_root))
             self.overlay.open(overlay_path(self.repo_root))
             self.owner_review.store.open(verdicts_path(self.repo_root), self.status.clock())
+            artifact_pages.prune(
+                self.repo_root, [s.get("artifact_url") for s in self.overlay.summaries.values()],
+                self.status.clock())
             self.work_items.open(work_items_path(self.repo_root))
             # After the overlay: what a restart ended lands on its timeline.
             self.claims.open(claims_path(self.repo_root))

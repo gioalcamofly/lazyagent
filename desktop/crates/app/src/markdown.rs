@@ -1,7 +1,10 @@
 //! The little Markdown an agent's summary uses, drawn with egui's own
 //! labels (egui has no Markdown widget): headings, bullets, numbered lists,
 //! fenced code, and in a line `**bold**`, `*italic*`, `` `code` `` and
-//! `[links](https://…)`. Anything else shows as it was written.
+//! `[links](https://…)`, to the web or to a page the engine keeps
+//! (local_page.rs). Anything else shows as it was written.
+
+use std::path::Path;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 
@@ -22,7 +25,7 @@ pub enum Span {
     Bold(String),
     Italic(String),
     Code(String),
-    /// Its text and its http(s) URL.
+    /// Its text and its URL, one that opens (`local_page::opens`).
     Link(String, String),
 }
 
@@ -89,14 +92,13 @@ fn enclosed<'a>(s: &'a str, open: &str, close: &str) -> Option<(&'a str, &'a str
     tight.then_some((inner, rest))
 }
 
-fn link(s: &str) -> Option<(Span, &str)> {
+fn link<'a>(s: &'a str, pages: &Path) -> Option<(Span, &'a str)> {
     let (text, rest) = enclosed(s, "[", "](")?;
     let (url, rest) = rest.split_once(')')?;
-    let web = url.starts_with("https://") || url.starts_with("http://");
-    (web && !url.contains(char::is_whitespace)).then(|| (Span::Link(text.into(), url.into()), rest))
+    crate::local_page::opens(url, pages).then(|| (Span::Link(text.into(), url.into()), rest))
 }
 
-pub fn spans(text: &str) -> Vec<Span> {
+pub fn spans(text: &str, pages: &Path) -> Vec<Span> {
     let mut out: Vec<Span> = vec![];
     let mut plain = String::new();
     let mut rest = text;
@@ -105,7 +107,7 @@ pub fn spans(text: &str) -> Vec<Span> {
         let starts = !plain.chars().next_back().is_some_and(char::is_alphanumeric);
         let found = match c {
             '`' => enclosed(rest, "`", "`").map(|(t, r)| (Span::Code(t.into()), r)),
-            '[' => link(rest),
+            '[' => link(rest, pages),
             '*' | '_' if starts => {
                 let one = c.to_string();
                 let two = one.repeat(2);
@@ -137,11 +139,11 @@ pub fn spans(text: &str) -> Vec<Span> {
 }
 
 /// One line of text, wrapped; the URL of a link that was clicked.
-fn inline(ui: &mut Ui, t: &Theme, text: &str, size: f32, color: Color32, strong: bool) -> Option<String> {
+fn inline(ui: &mut Ui, t: &Theme, text: &str, size: f32, color: Color32, strong: bool, pages: &Path) -> Option<String> {
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::new(0.0, 2.0);
-        for span in spans(text) {
+        for span in spans(text, pages) {
             let plain = |s: &str| {
                 let r = RichText::new(s).size(size).color(color);
                 if strong { r.strong() } else { r }
@@ -166,20 +168,21 @@ fn inline(ui: &mut Ui, t: &Theme, text: &str, size: f32, color: Color32, strong:
 }
 
 /// `text` drawn in the width there is; the URL of a link that was clicked.
-pub fn show(ui: &mut Ui, t: &Theme, text: &str, size: f32) -> Option<String> {
+/// `pages`: where the engine keeps the local pages a link may open.
+pub fn show(ui: &mut Ui, t: &Theme, text: &str, size: f32, pages: &Path) -> Option<String> {
     let mut clicked = None;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         for block in blocks(text) {
             let got = match block {
-                Block::Heading(s) => inline(ui, t, &s, size, t.strong(), true),
-                Block::Text(s) => inline(ui, t, &s, size, t.text, false),
+                Block::Heading(s) => inline(ui, t, &s, size, t.strong(), true, pages),
+                Block::Text(s) => inline(ui, t, &s, size, t.text, false, pages),
                 Block::Item(depth, marker, s) => {
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.add_space(depth as f32 * 14.0);
                         ui.label(RichText::new(marker).size(size).color(t.muted));
-                        ui.vertical(|ui| inline(ui, t, &s, size, t.text, false)).inner
+                        ui.vertical(|ui| inline(ui, t, &s, size, t.text, false, pages)).inner
                     })
                     .inner
                 }
@@ -228,7 +231,7 @@ mod tests {
     #[test]
     fn spans_of_a_line() {
         assert_eq!(
-            spans("a **b** `c*d*` *e* [f](https://example.test/x)."),
+            spans("a **b** `c*d*` *e* [f](https://example.test/x).", Path::new("")),
             [
                 Span::Text("a ".into()),
                 Span::Bold("b".into()),
@@ -244,7 +247,18 @@ mod tests {
         // Not markup: words with underscores, products, an open marker, a
         // link that is not to the web.
         for plain in ["max_retry_count and 2*3*4", "**open", "a * b * c", "[x](file:///etc/passwd)", "é [ü] ñ"] {
-            assert_eq!(spans(plain), [Span::Text(plain.into())], "{plain}");
+            assert_eq!(spans(plain, Path::new("")), [Span::Text(plain.into())], "{plain}");
         }
+    }
+
+    #[test]
+    fn a_link_to_a_kept_page_is_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let page = tmp.path().join("page.html");
+        std::fs::write(&page, "x").unwrap();
+        let url = format!("file://{}", page.display());
+        let text = format!("[p]({url})");
+        assert_eq!(spans(&text, tmp.path()), [Span::Link("p".into(), url)]);
+        assert_eq!(spans(&text, &tmp.path().join("other")), [Span::Text(text.clone())]);
     }
 }

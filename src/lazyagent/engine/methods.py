@@ -27,7 +27,7 @@ from lazyagent.agent_providers import (
     ResumeMode,
     check_permission_mode,
 )
-from lazyagent.engine import actions, approvals
+from lazyagent.engine import actions, approvals, artifact_pages
 from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine import overlay as overlay_mod
 from lazyagent.engine.claims import HOLDER, NOTHING_TO_RELEASE, slot_holder
@@ -1879,8 +1879,10 @@ class EngineMethods:
         (done, cannot): it ends the work a rule of the user's handed it
         (engine/rule_runs.py); cannot needs a note. summary (markdown,
         clipped at 1500 characters) and artifact_url (a link that goes with
-        it): what it did, for the user's review of its PR; kept on the item
-        until the next one (engine/owner_review.py).
+        it) or artifact_path (a local .html file instead, copied into the
+        state dir: engine/artifact_pages.py): what it did, for the user's
+        review of its PR; kept on the item until the next one
+        (engine/owner_review.py).
 
         With the orchestrator's token: only ``note``, what it is doing now
         (``status_list`` ``orchestrator.report``), tied to no work item. A
@@ -1945,7 +1947,7 @@ class EngineMethods:
             if ends == "cannot" and not note.strip():
                 raise ValueError("note is required with delegation=\"cannot\": say why")
             self._engine.rule_runs.ending(key, agent_id)  # refused before anything is kept
-        summary, artifact_url = self._summary(params)
+        summary, artifact_url, page = self._summary(params)
         if not note.strip() and outward is None and ball is None and not needs_user \
                 and ends is None and summary is None:
             raise ValueError("Nothing to report: give a note, a ball, needs_user, outward or "
@@ -1953,6 +1955,14 @@ class EngineMethods:
         engine = self._engine
         now = engine.status.clock()
         until = overlay_mod.report_until(params.get("until"), now)
+        if page is not None:
+            # Before anything is kept: a page that cannot be taken refuses it all.
+            artifact_url = await asyncio.to_thread(
+                artifact_pages.keep, engine.repo_root or "", key, page, now)
+            # The agent, its item or its rule's work may have moved meanwhile.
+            path, agent_id, key = self._worker(params, "status_report")
+            if ends is not None:
+                engine.rule_runs.ending(key, agent_id)
         overlay = engine.overlay
         report = None
         if note.strip() or ball is not None or needs_user or ends is not None:
@@ -1984,20 +1994,30 @@ class EngineMethods:
         return out
 
     @staticmethod
-    def _summary(params: dict) -> tuple[str | None, str | None]:
-        """status_report's ``summary`` and ``artifact_url``, checked."""
+    def _summary(params: dict) -> tuple[str | None, str | None, str | None]:
+        """status_report's ``summary``, ``artifact_url`` and
+        ``artifact_path``, checked (the file is not read yet)."""
         summary, url = params.get("summary"), params.get("artifact_url")
+        page = params.get("artifact_path")
         if summary is not None and not isinstance(summary, str):
             raise ValueError("summary must be a string (markdown)")
         summary = summary if summary and summary.strip() else None
+        if page is not None:
+            if url:
+                raise ValueError("Give artifact_path (a local page) or artifact_url (a hosted "
+                                 "one), not both")
+            page = artifact_pages.check_path(page)
+            if summary is None:
+                raise ValueError("artifact_path goes with a summary")
+            return summary, None, page
         if not url:
-            return summary, None
+            return summary, None, None
         if not isinstance(url, str) or not url.startswith(("https://", "http://")) \
                 or len(url) > overlay_mod.URL_CHARS or url.split() != [url]:
             raise ValueError("artifact_url must be an http(s) link")
         if summary is None:
             raise ValueError("artifact_url goes with a summary")
-        return summary, url
+        return summary, url, None
 
     @staticmethod
     def _client(params: dict) -> str:

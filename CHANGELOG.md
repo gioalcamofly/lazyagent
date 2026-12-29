@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `status_report` takes `artifact_path` with a summary, instead of
+  `artifact_url`: a longer page as one local `.html` file. The engine keeps a
+  copy that outlives the worktree, and Home's "Open the artifact" opens it in
+  the browser. The desktop opens no other `file://` link
 - Risk-based owner review: with `[review.reviewer] enabled = true` and an
   `instruction`, a reviewer agent reads each draft PR of yours once its agent
   has reported a summary, and says how closely you have to look (`AUTO_OK`,

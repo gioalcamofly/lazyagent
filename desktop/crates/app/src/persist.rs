@@ -98,12 +98,17 @@ impl Saved {
     }
 }
 
-pub fn path(root: &str, env: &Env) -> PathBuf {
+/// `$XDG_STATE_HOME/lazyagent`, as the engine's `state_dir`.
+pub fn state_dir(env: &Env) -> PathBuf {
     let base = env
         .get("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env.get("HOME").unwrap_or_default()).join(".local/state"));
-    base.join("lazyagent").join("desktop").join(format!("{}.json", discovery::repo_digest(root)))
+    base.join("lazyagent")
+}
+
+pub fn path(root: &str, env: &Env) -> PathBuf {
+    state_dir(env).join("desktop").join(format!("{}.json", discovery::repo_digest(root)))
 }
 
 pub fn load(path: &std::path::Path) -> Saved {

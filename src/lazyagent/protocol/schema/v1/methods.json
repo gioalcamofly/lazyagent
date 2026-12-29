@@ -955,7 +955,7 @@
       "required": ["text", "artifact_url", "agent", "at"],
       "properties": {
         "text": {"type": "string", "description": "Markdown, at most 1500 characters."},
-        "artifact_url": {"type": ["string", "null"]},
+        "artifact_url": {"type": ["string", "null"], "description": "The longer page: an http(s) link, or the file:// URL of the engine's copy of a local one (artifact_path)."},
         "agent": {"type": "string"},
         "at": {"type": "number"}
       }
@@ -1594,6 +1594,7 @@
         "delegation": {"enum": ["done", "cannot"], "description": "Feature rule_delegation: ends the work a rule of the user's handed this agent (refused when none did, and with ball or needs_user). done: the rule stops matching for this head (its once); cannot (needs a note): it goes to the user."},
         "summary": {"type": ["string", "null"], "description": "Feature owner_review: what the agent did, for the user's review of its PR (markdown, clipped at 1500 characters); kept on the item until the next one."},
         "artifact_url": {"type": ["string", "null"], "description": "Feature owner_review: with summary, an http(s) link to a longer page."},
+        "artifact_path": {"type": ["string", "null"], "description": "Feature owner_review: with summary and without artifact_url, the absolute path of a longer page as one local .html file (at most 5 MB, not a symlink). The engine copies it into its state dir and the summary's artifact_url is the copy's file:// URL."},
         "until": {"type": ["number", "string"], "description": "When the ball lapses: a Unix time, or a duration from now such as \"45m\", \"2h\", \"1h30m\" (at most 8 h; default 2 h for ball agent, none for others / stalled, which hold until the agent's next turn). While the ball holds, the agent's ended turn is not \"agent finished\" (it works on in the background); past until, or once the agent runs again and ends a turn with no new report, the engine's derivation is back."},
         "caller": {"$ref": "#/$defs/notes_caller", "description": "The agent's token (required): the report is on its own work item. The orchestrator's token: only a note, what it is doing now (status_list orchestrator.report, feature orchestrator_activity)."}
       }

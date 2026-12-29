@@ -1412,7 +1412,10 @@ instruction = "Review PR {pr.number} ({pr.url}) at {pr.head_sha}, base {pr.base}
 
 **1. The worker reports a summary**: `status_report(summary="...")`, markdown
 of at most 1500 characters (what changed, why, how it was checked), with an
-optional `artifact_url`. It stays on the line. The worker prompt asks for it
+optional longer page: `artifact_url` for a hosted one, or `artifact_path` for a
+local self-contained `.html` file (at most 5 MB). lazyagent copies the file to
+`~/.local/state/lazyagent/artifacts/`, where it outlives the worktree (180 days),
+and Home opens the copy in your browser. It stays on the line. The worker prompt asks for it
 while the reviewer is on; a `worker_preamble` of your own has to ask for it too.
 
 **2. The engine starts a reviewer** in the same worktree, as another agent tab

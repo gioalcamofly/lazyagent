@@ -59,8 +59,9 @@ back: ..." undoes it.
 SUMMARY_LINE = """\
 - When your draft PR is ready for the user's review, call status_report with \
 summary: what changed, why, how you checked it and what to look at (markdown, \
-at most 1500 characters; artifact_url for a longer page). A reviewer agent then \
-reads the PR; leave the worktree clean and pushed.
+at most 1500 characters). A longer page is optional: artifact_path for a local \
+self-contained .html file (inline CSS/SVG, no network), or artifact_url for a \
+hosted one. A reviewer agent then reads the PR; leave the worktree clean and pushed.
 """
 
 

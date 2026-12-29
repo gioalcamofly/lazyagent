@@ -1866,6 +1866,7 @@ impl App {
             actions: s.engine_inbox() && s.has("actions"),
             ci_logs: &s.ci_logs,
             risks: &s.risks,
+            pages: crate::local_page::dir(&s.conn.env),
             decision_view: s.decision_view_on(),
             explains: &s.explains,
             approvals: s.inline_approvals(),
@@ -2324,6 +2325,8 @@ struct LineCtx<'a> {
     ci_logs: &'a std::collections::HashMap<String, ((i64, i64), Option<CiLogSummary>)>,
     /// The reviewers' verdicts in full.
     risks: &'a review::RiskRecords,
+    /// Where the engine keeps the agents' local pages.
+    pages: std::path::PathBuf,
     decision_view: bool,
     explains: &'a std::collections::HashMap<String, lazyagent_proto::types::DecisionExplain>,
     /// Approvals and questions are answered on the line (I4e).
