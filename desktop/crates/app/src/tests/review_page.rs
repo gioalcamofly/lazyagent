@@ -1,6 +1,8 @@
 //! A line's full page (home_view/page.rs): Enter, `v` or the pane's button
 //! on a line with a review card opens it in place of the list; its keys act
 //! on that line only; Esc or its button goes back with the line selected.
+//! Then the other two ways to read more at once: the detail pane's width and
+//! the UI's zoom, both kept.
 
 use super::review_card::{HEAD, KEY, WIDE, has, moved_on, open};
 use super::*;
@@ -308,4 +310,75 @@ fn the_kept_width_is_restored_within_the_window() {
         assert_eq!(pane_width(&h), shown, "{kept}");
         assert_eq!(h.state().state.saved.home_pane_width, Some(kept), "only a drag changes it");
     }
+}
+
+// --- The UI's zoom -------------------------------------------------------------
+
+/// As winit reports them: Ctrl is `command` too.
+const ZOOM: egui::Modifiers = egui::Modifiers { ctrl: true, command: true, shift: true, ..egui::Modifiers::NONE };
+
+fn zoomed(h: &mut Harness<'static, App>, modifiers: egui::Modifiers, key: egui::Key) -> (f32, f32) {
+    h.key_press_modifiers(modifiers, key);
+    h.run_steps(3);
+    (h.ctx.zoom_factor(), h.state().state.font_size)
+}
+
+#[test]
+fn ctrl_shift_zooms_the_ui_and_ctrl_alone_the_terminals_font() {
+    use egui::Key::{Equals, Minus, Num0, Plus};
+    let (mut h, _tx, _) = closed("focused", WIDE);
+    let font = h.state().state.font_size;
+    let ctrl = egui::Modifiers::CTRL;
+    // Shift+= is "+" on most keyboards.
+    assert_eq!(zoomed(&mut h, ZOOM, Equals), (1.1, font));
+    assert_eq!(zoomed(&mut h, ZOOM, Plus), (1.2, font));
+    assert_eq!(h.state().state.saved.ui_zoom, Some(1.2));
+    assert_eq!(zoomed(&mut h, ctrl, Equals), (1.2, font + 1.0));
+    assert_eq!(zoomed(&mut h, ctrl, Plus), (1.2, font + 2.0));
+    assert_eq!(zoomed(&mut h, ctrl, Minus), (1.2, font + 1.0));
+    assert_eq!(zoomed(&mut h, ctrl, Num0), (1.2, font));
+    assert_eq!(zoomed(&mut h, ZOOM, Minus), (1.1, font));
+    // Within its range, by tenths, from either end.
+    for _ in 0..12 {
+        zoomed(&mut h, ZOOM, Equals);
+    }
+    assert_eq!(h.ctx.zoom_factor(), 2.0);
+    for _ in 0..15 {
+        zoomed(&mut h, ZOOM, Minus);
+    }
+    assert_eq!(h.ctx.zoom_factor(), 0.75);
+    assert_eq!(zoomed(&mut h, ZOOM, Equals), (0.8, font));
+    // Kept, and written.
+    let path = crate::persist::path("/r/repo", &h.state().state.conn.env);
+    h.state_mut().state.flush_saved();
+    assert_eq!(crate::persist::load(&path).ui_zoom, Some(0.8));
+    // Where Shift+0 types "=", the key is still 0's.
+    let (physical_key, modifiers) = (Some(Num0), ZOOM);
+    h.event(egui::Event::Key { key: Equals, physical_key, pressed: true, repeat: false, modifiers });
+    h.run_steps(3);
+    assert_eq!((h.ctx.zoom_factor(), h.state().state.saved.ui_zoom), (1.0, None));
+}
+
+#[test]
+fn the_kept_zoom_applies_at_the_start_within_its_range() {
+    for (kept, factor) in [(None, 1.0), (Some(1.3), 1.3), (Some(9.0), 2.0), (Some(0.1), 0.75)] {
+        let (mut app, _tx) = engine_home(&super::review_card::caps());
+        app.state.saved.ui_zoom = kept;
+        let mut h = harness(app);
+        h.run_steps(3);
+        assert_eq!(h.ctx.zoom_factor(), factor, "{kept:?}");
+    }
+}
+
+/// The terminal has the keyboard: the zoom keys never reach its program.
+#[test]
+fn the_zoom_keys_do_not_type_in_a_terminal() {
+    let (app, _tx) = app(vec![worktree("/r/repo", "main", vec![agent("a1", "Agent", "running", "s1")])]);
+    let mut h = harness(app);
+    h.run_steps(3);
+    assert!(h.state().state.terminal_focused);
+    assert_eq!(zoomed(&mut h, ZOOM, egui::Key::Equals).0, 1.1);
+    assert_eq!(zoomed(&mut h, ZOOM, egui::Key::Minus).0, 1.0);
+    let pane = h.state().state.panes.get("s1").cloned().unwrap();
+    assert!(pane.inner.lock().unwrap().held.is_empty());
 }

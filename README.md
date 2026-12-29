@@ -215,6 +215,7 @@ They share the TUI's keys (`s`, `x`, `c`, `d`, `r`, `Shift+R`, `?`, `j`/`k` outs
 | `Ctrl+Enter` | Send: the reply box, a dialog's instruction, a diff comment |
 | `Esc` | Close a dialog |
 | `Ctrl+=` / `Ctrl+−` / `Ctrl+0` | Desktop: terminal font size larger / smaller / default |
+| `Ctrl+Shift+=` / `Ctrl+Shift+−` / `Ctrl+Shift+0` | Desktop: zoom the whole window in / out / back to 100 % (75-200 %, kept per repo) |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Desktop: copy / paste in a terminal (`Ctrl+C` copies a selection, else sends ^C) |
 | `Shift+drag`, `Shift+wheel` | Desktop: select and scroll even when the program uses the mouse |
 

@@ -172,6 +172,7 @@ pub const KEYMAP: &[(&str, &str, &str)] = &[
     ("Ctrl+Shift+B", "Collapse / expand the Worktrees sidebar (Ctrl+B outside a terminal)", "Anywhere"),
     ("G H  G W", "Home (what needs you, what is in flight) / the worktrees", "Outside a terminal"),
     ("Ctrl+=  Ctrl+−  Ctrl+0", "Terminal font size: larger, smaller, default", "Anywhere"),
+    ("Ctrl+Shift+=  Ctrl+Shift+−  Ctrl+Shift+0", "Zoom of the whole window: in, out, 100 %", "Anywhere"),
     ("J  K  ↓  ↑", "Next / previous worktree; Enter: its agent", "Sidebar"),
     ("Tab  Shift+Tab", "Next / previous orchestrator card (the hierarchy on)", "Sidebar"),
     ("m", "Move the selected worktree or part to another orchestrator (the hierarchy on)", "Sidebar"),

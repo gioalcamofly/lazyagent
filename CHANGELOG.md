@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   there; Esc goes back
 - Desktop: Home's detail pane drags up to 60 % of the window (720 points before),
   and its width is kept per repo
+- Desktop: `Ctrl+Shift+=` / `Ctrl+Shift+−` / `Ctrl+Shift+0` zoom the whole window
+  (75 % to 200 %), kept per repo. `Ctrl+=` / `Ctrl+−` / `Ctrl+0` are still the
+  terminal's font size only
 - "Resume last" in a worktree where a reviewer ran resumes the branch's agent's
   conversation, never the reviewer's; when it is not known, it is refused
 - A rule of yours can hand its item to the branch's agent: `[rule.delegate]`

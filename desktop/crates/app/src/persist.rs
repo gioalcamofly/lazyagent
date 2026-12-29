@@ -63,6 +63,9 @@ pub struct Saved {
     /// Home's cards in comfortable density (compact by default).
     #[serde(default)]
     pub home_comfortable: bool,
+    /// The whole UI's zoom (egui's factor; 1.0 when missing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_zoom: Option<f32>,
     /// The width the user dragged Home's detail pane to (points).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_pane_width: Option<f32>,
