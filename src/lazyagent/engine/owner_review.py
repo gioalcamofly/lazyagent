@@ -54,7 +54,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lazyagent.config import DEFAULT_REVIEWER_MODEL
+from lazyagent.engine import artifact_pages
 from lazyagent.engine import hierarchy as hierarchy_mod
+from lazyagent.engine.artifact_pages import KEEP
 from lazyagent.engine.events import AGENT_EXITED
 from lazyagent.engine.notes import _atomic_write
 from lazyagent.engine.overlay import one_line
@@ -78,7 +80,6 @@ MAX_ATTEMPTS = 2
 # A launch refused by what it read again (a dirty tree, another HEAD) is not
 # tried before this long, or a new head.
 RETRY_AFTER = 60.0
-KEEP = 180 * 86400.0
 VERSION = 1
 
 REASON_CHARS = 300
@@ -107,6 +108,9 @@ head commit you were given. lazyagent stops you after it. Ending without it is \
 a failed review.
 - You cannot approve, and status_report and request_decision are not yours: \
 what the user must know goes in the verdict (reason, critical_paths, questions).
+- With critical paths, you may add page_path: one self-contained .html file you \
+write outside the worktree, with each path's diff hunk (removed and added \
+lines, with context) next to its question.
 """
 
 
@@ -296,6 +300,10 @@ class VerdictStore:
             _atomic_write(self._path, json.dumps(data, indent=1, sort_keys=True).encode())
         except OSError as e:
             log.warning("could not write the verdicts to %s: %s", self._path, e)
+
+    def pages(self) -> list[str | None]:
+        """The page each verdict links to (artifact_pages.prune)."""
+        return [r.get("page_url") for by_sha in self.records.values() for r in by_sha.values()]
 
     def of_head(self, key: str, pr: PrInfo | None) -> dict[str, Any] | None:
         if pr is None or not pr.head_sha:
@@ -710,6 +718,9 @@ class OwnerReview:
         if type(number) is not int:
             raise ValueError("pr is required: the PR's number")
         checked = check_verdict(params)
+        page = params.get("page_path")
+        if page is not None:
+            page = artifact_pages.check_path(page, "page_path")
         self._running(slot)
         pr = await engine.worktree_service.ensure_pr_info(slot[0], refresh=True)
         # Again: it may have been stopped, or have reported, meanwhile.
@@ -723,14 +734,24 @@ class OwnerReview:
         if head != run.head:
             raise ValueError(f"The PR's head is {head[:7] or 'unknown'} now, not {run.head[:7]}: "
                              "this verdict is stale and was not recorded. Stop here.")
+        now, page_url = engine.status.clock(), None
+        if page is not None:
+            # Before anything is kept: a page that cannot be taken refuses it all.
+            page_url = await asyncio.to_thread(
+                artifact_pages.keep, engine.repo_root or "", run.key, page, now, "page_path")
+            # The review may have been cancelled meanwhile, or its head moved.
+            run = self._running(slot)
+            pr = engine.get_pr_info(slot[0])
+            if pr is None or pr.head_sha != run.head:
+                raise ValueError(f"The PR's head is no longer {run.head[:7]}: this verdict is "
+                                 "stale and was not recorded. Stop here.")
         run.reported = True
-        now = engine.status.clock()
         wt = engine.worktree(slot[0])
         session = engine.get_session(*slot)
         record = {
             "id": f"v{self.store.next_id}", "key": run.key,
             "branch": wt.branch if wt is not None else None, "pr": run.pr, "sha": run.head,
-            "at": now, **checked,
+            "at": now, **checked, "page_url": page_url,
             # What it ran on, else what it says it ran on.
             "model": info.model or checked["model"] or None,
             "reviewer": {"agent_id": info.agent_id, "session_id": info.session_id,
@@ -855,7 +876,8 @@ class OwnerReview:
             out["verdict"] = {k: record[k] for k in ("id", "verdict", "reason", "sha", "at")}
             out["verdict"].update(stale=not current, critical_paths=len(record["critical_paths"]),
                                   questions=len(record["questions"]),
-                                  overrides=record.get("overrides") or [])
+                                  overrides=record.get("overrides") or [],
+                                  page_url=record.get("page_url"))
         out["seen_ok"] = bool(
             waits and current and record["verdict"] == AUTO_OK
             and key in self._engine.overlay.summaries and not self._approved(key, pr))

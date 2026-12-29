@@ -1,0 +1,46 @@
+{
+  "case": "review_verdict_report/error_page_path",
+  "method": "review_verdict_report",
+  "params": {
+    "audit_path": "",
+    "caller": "tok-reviewer",
+    "ceiling": "AUTO_OK_POSSIBLE",
+    "critical_paths": [
+      {
+        "check": "the links",
+        "lines": "1-20",
+        "path": "docs/index.md"
+      }
+    ],
+    "gates": [],
+    "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "missing": [],
+    "model": "claude-sonnet-5-5",
+    "overrides": [
+      {
+        "check": "draft",
+        "stage_value": "ignored",
+        "team_value": "not ready"
+      }
+    ],
+    "page_path": "review.html",
+    "pr": 14,
+    "questions": [
+      {
+        "author_clearable": true,
+        "file_line": "docs/index.md:3",
+        "id": "Q1",
+        "text": "Why here?"
+      }
+    ],
+    "reason": "docs only",
+    "verdict": "AUTO_OK"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "page_path must be an absolute path, not review.html"
+    },
+    "id": "req-1"
+  }
+}

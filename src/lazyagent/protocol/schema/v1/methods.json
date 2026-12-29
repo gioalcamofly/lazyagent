@@ -981,6 +981,7 @@
             "stale": {"type": "boolean"},
             "critical_paths": {"type": "integer", "description": "How many; rules_explain has them."},
             "questions": {"type": "integer"},
+            "page_url": {"type": ["string", "null"], "description": "The file:// URL of the engine's copy of the page the reviewer attached (page_path)."},
             "overrides": {"type": "array", "description": "The team's checks the review stage judged by a value of its own.", "items": {"type": "object", "required": ["check", "team_value", "stage_value"], "properties": {"check": {"type": "string"}, "team_value": {"type": "string"}, "stage_value": {"type": "string"}}}}
           }
         },
@@ -1008,6 +1009,7 @@
         "missing": {"type": "array", "items": {"type": "string"}},
         "overrides": {"type": "array", "description": "The team's checks the review stage judged by a value of its own.", "items": {"type": "object", "required": ["check", "team_value", "stage_value"], "properties": {"check": {"type": "string"}, "team_value": {"type": "string"}, "stage_value": {"type": "string"}}}},
         "audit_path": {"type": "string"},
+        "page_url": {"type": ["string", "null"], "description": "The file:// URL of the engine's copy of the page the reviewer attached (page_path)."},
         "model": {"type": ["string", "null"]},
         "reviewer": {"type": "object", "required": ["agent_id", "session_id", "session_name", "conversation_id"], "properties": {"agent_id": {"type": "string"}, "session_id": {"type": "string"}, "session_name": {"type": "string"}, "conversation_id": {"type": ["string", "null"]}}},
         "started_at": {"type": "number"},
@@ -1032,6 +1034,7 @@
         "missing": {"type": ["array", "null"], "items": {"type": "string"}},
         "overrides": {"type": ["array", "null"], "items": {"type": "object", "required": ["check"]}},
         "audit_path": {"type": ["string", "null"]},
+        "page_path": {"type": ["string", "null"], "description": "The absolute path of a page to read beside the verdict, as one local .html file (at most 5 MB, not a symlink): each critical path's diff hunk and its question. The engine copies it into its state dir and the verdict's page_url is the copy's file:// URL; a page that cannot be taken refuses the report."},
         "model": {"type": ["string", "null"]},
         "caller": {"$ref": "#/$defs/notes_caller"}
       }

@@ -2399,8 +2399,10 @@ class EngineMethods:
         """A reviewer's verdict on the PR of its worktree, about one head
         commit (engine/owner_review.py). Params: pr, head_sha, verdict
         (AUTO_OK, FOCUSED, FULL, NOT_READY), reason, ceiling, gates,
-        critical_paths, questions, missing, overrides, audit_path, model,
-        caller (the token of a reviewer the engine started)."""
+        critical_paths, questions, missing, overrides, audit_path, page_path
+        (a local .html file, copied as status_report's artifact_path is; the
+        record's page_url), model, caller (the token of a reviewer the engine
+        started)."""
         _, slot = self._caller(params)
         if slot is None:
             raise ValueError("review_verdict_report needs the token of a reviewer the engine "

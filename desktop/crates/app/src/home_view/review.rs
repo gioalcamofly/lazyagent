@@ -203,6 +203,17 @@ pub(super) fn review_ui(ui: &mut Ui, c: &LineCtx, l: &Line, page: bool, acts: &m
     true
 }
 
+/// The link to a page an agent attached, or why there is none: only the web
+/// and the engine's own copies open.
+fn attached(ui: &mut Ui, c: &LineCtx, url: &str, open: &str, what: &str, acts: &mut Vec<Act>) {
+    let link = RichText::new(open).size(LABEL).color(c.t.primary);
+    if !crate::local_page::opens(url, &c.pages) {
+        small(ui, format!("{what} cannot be opened: {url}"), c.t.muted);
+    } else if ui.link(link).on_hover_text(url).clicked() {
+        acts.push(Act::Pr(url.to_string()));
+    }
+}
+
 /// The summary, then the verdict (with its `places`, or without).
 fn summary_card(ui: &mut Ui, c: &LineCtx, l: &Line, places: bool, acts: &mut Vec<Act>) {
     let t = c.t;
@@ -215,15 +226,7 @@ fn summary_card(ui: &mut Ui, c: &LineCtx, l: &Line, places: bool, acts: &mut Vec
                     acts.push(Act::Pr(url));
                 }
                 if let Some(url) = s.artifact_url.as_ref().filter(|u| !u.is_empty()) {
-                    if !crate::local_page::opens(url, &c.pages) {
-                        small(ui, format!("Its artifact cannot be opened: {url}"), t.muted);
-                    } else if ui
-                        .link(RichText::new("Open the artifact ▸").size(LABEL).color(t.primary))
-                        .on_hover_text(url)
-                        .clicked()
-                    {
-                        acts.push(Act::Pr(url.clone()));
-                    }
+                    attached(ui, c, url, "Open the artifact ▸", "Its artifact", acts);
                 }
                 let who = s.agent.as_deref().map(|a| format!("agent {a} · ")).unwrap_or_default();
                 small(ui, format!("{who}{} ago", home::age(c.now - s.at)), t.muted);
@@ -248,7 +251,7 @@ fn verdict_ui(ui: &mut Ui, c: &LineCtx, l: &Line, risk: &RiskReview, places: boo
     let Some(v) = &risk.verdict else { return };
     let short = &v.sha[..v.sha.len().min(7)];
     if v.stale {
-        // Its places and questions are of code that moved: not shown.
+        // Its places, questions and page are of code that moved: not shown.
         small(ui, format!("Last verdict: {}, of {short}, an older commit", v.verdict), t.muted);
         return;
     }
@@ -258,6 +261,9 @@ fn verdict_ui(ui: &mut Ui, c: &LineCtx, l: &Line, risk: &RiskReview, places: boo
         ui.label(RichText::new(format!("{short} · {} ago", home::age(c.now - v.at))).size(LABEL).color(t.muted));
     });
     ui.add(egui::Label::new(RichText::new(&v.reason).size(BODY).color(t.text)).wrap());
+    if let Some(url) = v.page_url.as_ref().filter(|u| !u.is_empty()) {
+        attached(ui, c, url, "Open the review page ▸", "The review page", acts);
+    }
     if places {
         places_ui(ui, c, l, v, acts);
     }

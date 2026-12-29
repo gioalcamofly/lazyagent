@@ -1398,6 +1398,7 @@ async def review_verdict_report(
     overrides: list[dict] | None = None,
     audit_path: str | None = None,
     model: str | None = None,
+    page_path: str | None = None,
 ) -> dict:
     """End your review: how closely the user has to look at this draft PR.
 
@@ -1426,6 +1427,14 @@ async def review_verdict_report(
             [{"check": "draft", "team_value": "...", "stage_value": "..."}]
         audit_path: Where you wrote the full review, if you did.
         model: The model you run on.
+        page_path: Optional: the absolute path of one local .html file (at
+            most 5 MB, not a symlink) the user reads beside the verdict. For
+            each critical path: its hunk as the diff shows it (removed and
+            added lines, with context) and its question. Self-contained
+            (inline CSS, nothing from the network), with the code's <, > and
+            & escaped. Write it outside the worktree; lazyagent keeps a copy.
+            A page that cannot be taken refuses the whole report: fix it, or
+            leave it out, and report again.
 
     Returns:
         Object with verdict: the record kept (id, key, sha, at, ...).
@@ -1435,7 +1444,8 @@ async def review_verdict_report(
     for name, value in (("ceiling", ceiling), ("gates", gates),
                         ("critical_paths", critical_paths), ("questions", questions),
                         ("missing", missing), ("overrides", overrides),
-                        ("audit_path", audit_path), ("model", model)):
+                        ("audit_path", audit_path), ("model", model),
+                        ("page_path", page_path)):
         if value is not None:
             params[name] = value
     return await _get_client().call("review_verdict_report", _add_caller(params))

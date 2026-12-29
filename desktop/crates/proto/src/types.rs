@@ -820,6 +820,9 @@ pub struct RiskVerdict {
     pub questions: u32,
     #[serde(default)]
     pub overrides: Vec<StageOverride>,
+    /// `file://`: the engine's copy of the page the reviewer attached.
+    #[serde(default)]
+    pub page_url: Option<String>,
 }
 
 /// A verdict in full, as the engine keeps it.

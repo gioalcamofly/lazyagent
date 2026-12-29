@@ -1,12 +1,13 @@
 """The local HTML pages agents attach to their summary
-(``status_report artifact_path``), copied where they outlive the worktree.
+(``status_report artifact_path``) and reviewers to their verdict
+(``review_verdict_report page_path``), copied where they outlive the worktree.
 
 Kept in ``$XDG_STATE_HOME/lazyagent/artifacts/<repo hash>/<work item>/
 <UTC time>-<sha256, short>.html`` (dirs 0700, files 0600). A copy is written
-whole or not at all and never overwritten; the summary has its ``file://``
-URL. The desktop opens a ``file://`` link only inside ``artifacts``
+whole or not at all and never overwritten; the summary or the verdict has its
+``file://`` URL. The desktop opens a ``file://`` link only inside ``artifacts``
 (local_page.rs). A copy goes :data:`KEEP` after it was made, unless a summary
-still links to it (:func:`prune`, when the engine starts).
+or a verdict still links to it (:func:`prune`, when the engine starts).
 """
 
 from __future__ import annotations
@@ -21,11 +22,12 @@ import stat
 from collections.abc import Iterable
 from pathlib import Path
 
-from lazyagent.engine.owner_review import KEEP
 from lazyagent.engine.runtime import repo_digest, state_dir
 
 log = logging.getLogger(__name__)
 
+# Verdicts are kept as long (owner_review.py).
+KEEP = 180 * 86400.0
 MAX_BYTES = 5 * 1024 * 1024
 SUFFIX = ".html"
 SLUG_CHARS = 80
@@ -35,34 +37,34 @@ def pages_dir(repo_root: str) -> Path:
     return state_dir() / "artifacts" / repo_digest(repo_root)
 
 
-def check_path(path: object) -> str:
-    """``artifact_path`` as given, before anything is read."""
+def check_path(path: object, name: str = "artifact_path") -> str:
+    """The path as given in the param ``name``, before anything is read."""
     if not isinstance(path, str) or "\0" in path:
-        raise ValueError("artifact_path must be a string: the absolute path of an .html file")
+        raise ValueError(f"{name} must be a string: the absolute path of an .html file")
     if not os.path.isabs(path):
-        raise ValueError(f"artifact_path must be an absolute path, not {path}")
+        raise ValueError(f"{name} must be an absolute path, not {path}")
     if not path.lower().endswith(SUFFIX):
-        raise ValueError(f"artifact_path must be an .html file, not {path}")
+        raise ValueError(f"{name} must be an .html file, not {path}")
     return path
 
 
-def _read(path: str) -> bytes:
+def _read(path: str, name: str) -> bytes:
     # Not through a symlink; and a FIFO is refused, not waited for.
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError as e:
         if e.errno == errno.ELOOP:
-            raise ValueError(f"artifact_path is a symlink: give the file itself ({path})") from None
+            raise ValueError(f"{name} is a symlink: give the file itself ({path})") from None
         if e.errno in (errno.ENOENT, errno.ENOTDIR):
-            raise ValueError(f"artifact_path does not exist: {path}") from None
-        raise ValueError(f"artifact_path cannot be read: {e.strerror} ({path})") from None
+            raise ValueError(f"{name} does not exist: {path}") from None
+        raise ValueError(f"{name} cannot be read: {e.strerror} ({path})") from None
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
-        raise ValueError(f"artifact_path is not a regular file: {path}")
+        raise ValueError(f"{name} is not a regular file: {path}")
     with os.fdopen(fd, "rb") as f:
         data = f.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
-        raise ValueError(f"artifact_path is over {MAX_BYTES // 1024 // 1024} MB: {path}")
+        raise ValueError(f"{name} is over {MAX_BYTES // 1024 // 1024} MB: {path}")
     return data
 
 
@@ -70,10 +72,11 @@ def _slug(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]+", "-", key).strip("-")[:SLUG_CHARS] or "item"
 
 
-def keep(repo_root: str, key: str, path: str, now: float) -> str:
+def keep(repo_root: str, key: str, path: str, now: float, name: str = "artifact_path") -> str:
     """Copy the page at ``path`` for work item ``key``: the copy's
-    ``file://`` URL. Raises ValueError when it cannot be taken."""
-    data = _read(check_path(path))
+    ``file://`` URL. Raises ValueError, about the param ``name``, when it
+    cannot be taken."""
+    data = _read(check_path(path, name), name)
     folder = pages_dir(repo_root) / _slug(key)
     for d in (folder.parent.parent, folder.parent, folder):
         d.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -96,8 +99,9 @@ def keep(repo_root: str, key: str, path: str, now: float) -> str:
 
 
 def prune(repo_root: str, linked: Iterable[str | None], now: float) -> list[Path]:
-    """Remove the repo's copies older than :data:`KEEP` that no summary links
-    to (``linked``: the summaries' URLs), and the folders left empty."""
+    """Remove the repo's copies older than :data:`KEEP` that nothing links to
+    (``linked``: the URLs of the summaries and the verdicts), and the folders
+    left empty."""
     linked, removed = set(linked), []
     try:
         folders = [d for d in pages_dir(repo_root).iterdir() if d.is_dir() and not d.is_symlink()]
