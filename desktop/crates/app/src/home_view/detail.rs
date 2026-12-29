@@ -275,8 +275,14 @@ pub(super) fn rare(b: &Button) -> bool {
     b.more || !b.enabled || matches!(b.act, Act::LabelOpen(_))
 }
 
+/// Whether the line's first action, `b`, is its main one (stressed).
+pub(super) fn leads(l: &Line, b: &Button) -> bool {
+    !l.answered() && (l.terminal_leads() || !matches!(b.act, Act::Open(_)))
+}
+
 /// The item's actions with the one its verb asks for first (Delegate on a
-/// red CI); a Pass that cannot be used now says why on hover.
+/// red CI, Approve on a head to review); a Pass that cannot be used now
+/// says why on hover.
 pub(super) fn ordered_buttons(c: &LineCtx, l: &Line) -> Vec<Button> {
     let mut buttons = detail_buttons(c, l);
     let delegate = |b: &Button| {
@@ -285,6 +291,14 @@ pub(super) fn ordered_buttons(c: &LineCtx, l: &Line) -> Vec<Button> {
     if let Some(i) = buttons.iter().position(delegate) {
         let b = buttons.remove(i);
         buttons.insert(0, b);
+    }
+    if l.approve_leads() {
+        // The user's review of this head goes before all else.
+        buttons.sort_by_key(|b| match b.act {
+            Act::TakeSeen(_) => 0,
+            Act::OwnerApprove(_) => 1,
+            _ => 2,
+        });
     }
     for b in buttons.iter_mut().filter(|b| matches!(b.act, Act::Pass(_)) && !b.enabled) {
         b.hover = c.pass.err();
@@ -309,10 +323,9 @@ pub fn split_texts(buttons: &[(&str, bool, bool)]) -> (Vec<String>, Vec<String>)
 fn actions(ui: &mut Ui, c: &LineCtx, l: &Line, acts: &mut Vec<Act>) {
     let t = c.t;
     let (shown, rest): (Vec<Button>, Vec<Button>) = ordered_buttons(c, l).into_iter().partition(|b| !rare(b));
-    let answered = matches!(l.top.as_ref().map(|t| t.kind.as_str()), Some("approval" | "question" | "decision"));
     ui.horizontal_wrapped(|ui| {
         for (i, b) in shown.into_iter().enumerate() {
-            let button = if i == 0 && !answered {
+            let button = if i == 0 && leads(l, &b) {
                 primary(t, RichText::new(b.text))
             } else {
                 egui::Button::new(RichText::new(b.text))

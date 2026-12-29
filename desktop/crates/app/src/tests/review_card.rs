@@ -226,6 +226,19 @@ fn seen_shows_only_for_an_auto_ok_of_this_head_with_a_summary() {
 }
 
 #[test]
+fn approve_leads_a_review_unless_the_verdict_is_not_ready() {
+    for (name, leads) in [("focused", true), ("not-ready", false)] {
+        let (h, _tx, _) = open(name, WIDE, true);
+        let (approve, pr) = (h.get_by_label("Approve · ⇧A").rect(), h.get_by_label("Open PR · p").rect());
+        let facts = h.get_by_label("FACTS").rect();
+        assert!(approve.max.y < facts.min.y, "{name}: in the next step");
+        // The PR is main, before Approve; else it is among the others.
+        assert_eq!(pr.min.y > facts.max.y, leads, "{name}");
+        assert!(leads || pr.min.x < approve.min.x, "{name}");
+    }
+}
+
+#[test]
 fn the_engine_alone_does_not_make_an_odd_row_seen() {
     let line = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut row = status_row("export-retries", "inbox", Some("round"), "you", "x", 60.0);

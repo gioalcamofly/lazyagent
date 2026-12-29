@@ -344,9 +344,9 @@ pub(super) fn quick_actions(ui: &mut Ui, c: &LineCtx, l: &Line, acts: &mut Vec<A
         buttons.push(("Approve  (a)".into(), Act::Approve(l.clone(), true), true));
         buttons.push(("Deny  (⇧D)".into(), Act::Approve(l.clone(), false), false));
     }
-    let answered = matches!(kind, "approval" | "question" | "decision");
     for (i, b) in detail::ordered_buttons(c, l).into_iter().filter(|b| !detail::rare(b)).enumerate() {
-        buttons.push((b.text, b.act, i == 0 && !answered));
+        let main = i == 0 && detail::leads(l, &b);
+        buttons.push((b.text, b.act, main));
     }
     if buttons.is_empty() {
         return;

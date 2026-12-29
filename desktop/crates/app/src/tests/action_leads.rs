@@ -1,7 +1,7 @@
 //! A Home line shows what the user has to do, not the channel the news came
 //! by: a rule item (a user rule's Review) leads with its own verb, the
 //! agent's report behind it is context on the line, the primary button
-//! follows the leading item's action (Open PR), and the expanded line says
+//! follows the leading item (Approve on a Review, then Open PR), and the expanded line says
 //! each thing once (a draft's "review required" is no peer review yet).
 
 use super::*;
@@ -83,11 +83,11 @@ fn the_rule_leads_with_its_verb_and_the_report_is_context() {
     assert!(h.query_by_label("Read").is_none());
 
     expand(&mut h);
-    // The primary action is on the PR; Approve next, the terminal after.
+    // The user's review leads: Approve, then the PR, the terminal after.
     let pr = h.get_by_label("Open PR  (p)").rect();
     let approve = h.get_by_label("Approve  (⇧A)").rect();
     let terminal = h.get_by_label("Open terminal  (o)").rect();
-    assert!(pr.min.x < approve.min.x && approve.min.x < terminal.min.x, "{pr:?} {approve:?} {terminal:?}");
+    assert!(approve.min.x < pr.min.x && pr.min.x < terminal.min.x, "{pr:?} {approve:?} {terminal:?}");
     assert!(h.query_by_label("PR  (p)").is_none(), "one button for the PR");
     // Said once: the PR line, with the draft's review in words.
     assert_eq!(h.query_all_by_label_contains("PR #23").count(), 1);

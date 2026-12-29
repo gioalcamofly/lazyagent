@@ -5840,6 +5840,10 @@ mod h2;
 // agent's report is context, the primary button follows the action.
 mod action_leads;
 
+// A row handed back with a note whose PR waits for the user's review:
+// Approve leads; the terminal never does with no agent alive.
+mod handed_back;
+
 // H5a: Home as cards by zone, focus mode on `f`, the detail pane on a wide
 // Home (proposal 0015).
 mod h5a;

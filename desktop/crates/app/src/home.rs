@@ -315,6 +315,35 @@ impl Line {
         self.row.as_ref().and_then(|r| r.approvable.as_ref()).filter(|_| !self.done() && self.ghost.is_none())
     }
 
+    /// The line is answered in place: an approval, a question, a brief.
+    pub fn answered(&self) -> bool {
+        matches!(self.top.as_ref().map(|t| t.kind.as_str()), Some("approval" | "question" | "decision"))
+    }
+
+    /// Approve leads the line's actions, whatever its top item asks (e.g. a
+    /// row handed back with a note): this head waits for the user's review,
+    /// by a Review rule or a reviewer's verdict on it. Not a `NOT_READY` one:
+    /// that goes back to the author.
+    pub fn approve_leads(&self) -> bool {
+        let verdict = self.risk().and_then(|r| r.verdict.as_ref()).filter(|v| !v.stale).map(|v| v.verdict.as_str());
+        let review = || {
+            self.top.as_ref().is_some_and(|t| t.kind == "rule") && self.verb() == "Review"
+                || self.items().iter().any(|i| i.kind == "rule" && item_verb(i, None) == "Review")
+        };
+        !self.answered()
+            && self.approvable().is_some_and(|a| !a.approved)
+            && verdict != Some("NOT_READY")
+            && (verdict.is_some() || review())
+    }
+
+    /// Opening the terminal can be the line's main action: an agent is
+    /// alive in it (an ended one does nothing there), and the line is not
+    /// answered in place. The client's own queue does not list its agents.
+    pub fn terminal_leads(&self) -> bool {
+        let ended = |s: &str| matches!(s, "completed" | "failed" | "interrupted" | "exited");
+        !self.answered() && self.row.as_ref().is_none_or(|r| r.agents.iter().any(|a| !ended(&a.status)))
+    }
+
     /// The agent's summary of its work (feature `owner_review`).
     pub fn summary(&self) -> Option<&WorkSummary> {
         self.row.as_ref()?.summary.as_ref()
