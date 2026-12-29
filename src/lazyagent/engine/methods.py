@@ -144,7 +144,11 @@ class SpawnCaps:
     applied to the spawns asked for with an agent token. One per engine:
     every server's methods share it. With ``[hierarchy] enabled``, a spawn
     into a project's item also takes from that project's share
-    (``[hierarchy.shares]``, lowered by the project's ``limits``)."""
+    (``[hierarchy.shares]``, lowered by the project's ``limits``).
+
+    ``daily=False`` (a reviewer, engine/owner_review.py) leaves out the two
+    limits a day, the global one and the share's: they neither refuse the
+    spawn nor count it. The limits on running agents apply to every spawn."""
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.clock = clock
@@ -154,35 +158,41 @@ class SpawnCaps:
         # Per project: its spawns' times and its pending ones.
         self._project_spawns: dict[str, list[float]] = {}
         self._project_pending: dict[str, int] = {}
-        self._reserved: dict[float, str] = {}
+        # Each spawn not started yet, by its time, and its project.
+        self._reserved: dict[float, str | None] = {}
 
-    def reserve(self, engine: Engine, project: str | None = None) -> float:
+    def reserve(self, engine: Engine, project: str | None = None, *,
+                daily: bool = True) -> float:
         """Take one spawn from the caps (and from ``project``'s share), or
         raise :class:`SpawnCapRefused` (a ``ValueError``: a
         VALIDATION_ERROR) saying which one is full. Give it back with
         :meth:`release` when the spawn fails, :meth:`done` when it starts."""
-        full = self.full(engine, project)
+        full = self.full(engine, project, daily=daily)
         if full is not None:
             raise SpawnCapRefused(full)
+        # Unique, so that release() never gives back another spawn's.
         at = self.clock()
-        while at in self._reserved:
+        while at in self._reserved or at in self._spawns:
             at += 1e-6
-        self._spawns.append(at)
+        self._reserved[at] = project
         self._pending += 1
+        if daily:
+            self._spawns.append(at)
         if project is not None:
-            self._project_spawns.setdefault(project, []).append(at)
+            if daily:
+                self._project_spawns.setdefault(project, []).append(at)
             self._project_pending[project] = self._project_pending.get(project, 0) + 1
-            self._reserved[at] = project
         return at
 
-    def full(self, engine: Engine, project: str | None = None) -> str | None:
+    def full(self, engine: Engine, project: str | None = None, *,
+             daily: bool = True) -> str | None:
         """Why a spawn would be refused now (which cap is full), or None;
         takes nothing."""
         config = engine.config.orchestrator
         now = self.clock()
         self._spawns = [t for t in self._spawns if now - t < _DAY]
         cap = config.max_spawns_per_day
-        if cap and len(self._spawns) >= cap:
+        if daily and cap and len(self._spawns) >= cap:
             return (
                 f"spawn refused: agents spawned {len(self._spawns)} agents in "
                 f"the last 24 h (max_spawns_per_day = {cap} in [orchestrator] "
@@ -197,15 +207,16 @@ class SpawnCaps:
                 ".lazyagent.toml). Stop one first, or ask the user."
             )
         if project is not None:
-            return self._project_full(engine, project, now)
+            return self._project_full(engine, project, now, daily)
         return None
 
-    def _project_full(self, engine: Engine, project: str, now: float) -> str | None:
+    def _project_full(self, engine: Engine, project: str, now: float,
+                      daily: bool) -> str | None:
         share = hierarchy_mod.shares(engine, project)
         spawns = [t for t in self._project_spawns.get(project, ()) if now - t < _DAY]
         self._project_spawns[project] = spawns
         cap = share["max_spawns_per_day"]
-        if cap and len(spawns) >= cap:
+        if daily and cap and len(spawns) >= cap:
             return (
                 f"spawn refused: project {project!r} spawned {len(spawns)} agents in the "
                 f"last 24 h (its share: max_spawns_per_day = {cap}, [hierarchy.shares] or "

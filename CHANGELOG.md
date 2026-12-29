@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `instruction`, a reviewer agent reads each draft PR of yours once its agent
   has reported a summary, and says how closely you have to look (`AUTO_OK`,
   `FOCUSED`, `FULL`, `NOT_READY`). It runs in the same worktree with a session
-  and notes of its own, within the spawn caps; a new commit cancels it, and the
+  and notes of its own, within `max_concurrent_agents` (global and the
+  project's share) but outside `max_spawns_per_day`; a new commit cancels it, and the
   branch's agent gets no messages meanwhile. `lazyagent pr seen <branch|#n>`
   takes an `AUTO_OK` as your approval. `status_report` takes `summary` and
   `artifact_url`; new MCP tool `review_verdict_report`; new facts `pr.verdict`,
