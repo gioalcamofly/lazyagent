@@ -193,6 +193,11 @@ pub fn ghost_sel(key: &str, item: &str) -> String {
 }
 
 impl Line {
+    /// The user's approval that no agent will hear.
+    pub fn approval_unheard(&self) -> Option<&lazyagent_proto::types::ApprovalUnheard> {
+        self.row.as_ref().and_then(|r| r.approval_unheard.as_ref())
+    }
+
     /// The row's `ci_note`: every failing check is unrelated to the branch.
     pub fn ci_note(&self) -> Option<&str> {
         self.row.as_ref().and_then(|r| r.ci_note.as_deref()).filter(|n| !n.is_empty())

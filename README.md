@@ -351,9 +351,10 @@ provider = "claude"
 # that back), its branch's agent is told, once its turn is over. false: it is
 # only recorded.
 # approvals_to_agent = true
-# When that agent is not running but can be restored, restore it to hear the
-# approval: once per approval, within [orchestrator]'s max_concurrent_agents
-# and max_spawns_per_day. false: it hears it when you restore it.
+# When that agent is not running, restore it to hear the approval, or start a
+# new one when there is none to restore: once per approval, within
+# [orchestrator]'s max_concurrent_agents and max_spawns_per_day. false: it
+# hears it when you restore it.
 # approvals_wake_agent = true
 
 [review.reviewer]
@@ -1055,9 +1056,14 @@ told) is restored to hear it, once per approval and within the
 approvals_wake_agent = false`, it gets it when you restore it (the line says
 "not restored" and which cap). With several agents on the
 branch, the one whose status report is on the line gets it, else the oldest.
-With none, nothing is sent and the line says "no agent here to tell". If a
-real commit lands before the agent is told, it is not told: approve the new
-head. Taking an approval back (Undo, Revoke, `--revoke`) is told too, when
+With none, neither running nor to restore (you stopped it, or its session
+ended), a new agent is started in the worktree to hear it, on the same terms:
+the same CLI, resuming the last agent's conversation when it is known, with
+the notes left there. When no agent will hear it (a cap is full, it could not
+start, waking is off), the line in Home says "your approval of <sha> reached
+no agent" and why, with **Start agent**: it starts one there, outside the
+caps, and tells it. If a real commit lands before the agent is told, it is not
+told: approve the new head. Taking an approval back (Undo, Revoke, `--revoke`) is told too, when
 the agent knew (it is restored for that too). `[inbox] approvals_to_agent = false` turns this off.
 
 Every rule asks `pr.mine`: checking out a teammate's branch (to try it,

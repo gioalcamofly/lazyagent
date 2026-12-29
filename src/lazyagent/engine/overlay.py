@@ -62,6 +62,9 @@ The rows themselves stay a projection (status.py); this store keeps only:
 - **summaries**, per work item what its agent did, for the user's review
   (``status_report summary``: ``{text, artifact_url, agent, at}``; the URL is
   ``file://`` for a page kept by artifact_pages.py).
+- **last_agents**, per work item the last agent that worked on it (``{path,
+  agent, provider, conversation}``): what a new one takes up when an approval
+  finds nobody there (engine/approval_delivery.py).
 - **owner_revokes**, per work item an approval taken back that its agent was
   not told yet (engine/approval_delivery.py).
 
@@ -315,6 +318,7 @@ class Overlay:
         self.owner_approvals: dict[str, dict[str, Any]] = {}
         self.owner_revokes: dict[str, dict[str, Any]] = {}
         self.summaries: dict[str, dict[str, Any]] = {}
+        self.last_agents: dict[str, dict[str, Any]] = {}
         # key → the agent's turn its report was made in (status.turn); in
         # memory only, so a loaded report falls back to ``turn_over``.
         self._report_turns: dict[str, int] = {}
@@ -423,6 +427,11 @@ class Overlay:
             k: s for k, s in table("summaries").items()
             if isinstance(s.get("text"), str) and isinstance(s.get("at"), (int, float))
         }
+        self.last_agents = {
+            k: a for k, a in table("last_agents").items()
+            if all(isinstance(a.get(f), str) for f in ("path", "agent", "provider"))
+            and isinstance(a.get("conversation"), (str, type(None)))
+        }
         self.prune(self.clock())
         self._saved = self._serialize()
 
@@ -449,6 +458,7 @@ class Overlay:
             | ({"owner_approvals": self.owner_approvals} if self.owner_approvals else {})
             | ({"owner_revokes": self.owner_revokes} if self.owner_revokes else {})
             | ({"summaries": self.summaries} if self.summaries else {})
+            | ({"last_agents": self.last_agents} if self.last_agents else {})
             | ({"rule_runs": self.rule_runs} if self.rule_runs else {})
             | ({"orch_reports": self.orch_reports} if self.orch_reports else {}),
             indent=1,
@@ -586,13 +596,32 @@ class Overlay:
         """A tombstone ran out: drop what was kept for the item."""
         for table in (self.gestures, self.reports, self.closed, self.timeline, self.kept,
                       self.released, self.spawned, self.delegations, self.owner_approvals,
-                      self.owner_revokes, self.rule_runs, self.summaries):
+                      self.owner_revokes, self.rule_runs, self.summaries,
+                      self.last_agents):
             table.pop(key, None)
         for marks in self.seen.values():
             marks.pop(key, None)
         for attestation_id in [i for i, a in self.attestations.items() if a.get("key") == key]:
             del self.attestations[attestation_id]
         self.changed()
+
+    def note_agent(self, key: str, path: str, agent: str, conversation: str | None,
+                   provider: str | None = None) -> None:
+        """``agent`` works on ``key``: it started (``provider``), or is on
+        ``conversation`` now. One that started keeps the conversation before
+        it until it has its own."""
+        old = self.last_agents.get(key) or {}
+        same = old.get("path") == path
+        if provider is None:
+            if not same or old["agent"] != agent:
+                return  # not the last one
+            provider = old["provider"]
+        elif conversation is None and same and old["provider"] == provider:
+            conversation = old["conversation"]
+        new = {"path": path, "agent": agent, "provider": provider, "conversation": conversation}
+        if new != old:
+            self.last_agents[key] = new
+            self.changed()
 
     # --- The orchestrator's ---
 

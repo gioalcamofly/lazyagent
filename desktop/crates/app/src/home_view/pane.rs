@@ -672,6 +672,9 @@ pub(super) fn body_ui(
     if let Some(text) = l.row.as_ref().and_then(|r| r.auto_delegate.as_ref()) {
         ui.label(RichText::new(text).size(LABEL).color(t.yellow));
     }
+    if let Some(u) = l.approval_unheard() {
+        ui.label(RichText::new(&u.text).size(LABEL).color(t.yellow));
+    }
     explain_block(ui, c, l);
     owner_block(ui, c, l, forms, focus, acts);
     others_ui(ui, c, l, notes.is_some(), acts);

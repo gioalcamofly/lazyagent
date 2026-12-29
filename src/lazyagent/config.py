@@ -161,8 +161,8 @@ class InboxConfig:
     # with `lazyagent pr approve`, or takes that back
     # (engine/approval_delivery.py).
     approvals_to_agent: bool = True
-    # Restore that agent first when it is not running (within the
-    # [orchestrator] caps, once per approval).
+    # Restore that agent first when it is not running, or start a new one
+    # when there is none (within the [orchestrator] caps, once per approval).
     approvals_wake_agent: bool = True
 
 

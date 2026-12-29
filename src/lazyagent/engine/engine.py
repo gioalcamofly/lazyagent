@@ -1263,6 +1263,7 @@ class Engine:
             self._notes_gc()
             return info
         self.owner_review.worker_started(key, agent_id, resume_conversation)
+        self._note_agent(key, agent_id, resume_conversation, provider_name)
         self._remember(
             info,
             provider_name,
@@ -2221,11 +2222,30 @@ class Engine:
         self._reconcile_restorable()
         self._notes_gc()
 
+    def _note_agent(self, path: str, agent_id: str, conversation: str | None,
+                    provider: str | None = None) -> None:
+        """Who worked last on the item of ``path`` (overlay.note_agent)."""
+        status = getattr(self, "status", None)
+        key = status.key_of(path) if status is not None and path != ORCHESTRATOR_KEY else None
+        if key is not None:
+            self.overlay.note_agent(key, path, agent_id, conversation, provider)
+
+    def ended_notes(self, path: str) -> Meta | None:
+        """The latest notes an agent that ended in ``path`` left."""
+        if self.notes is None:
+            return None
+        live = set(self._notes_ids.values())
+        ended = [m for m in self.notes.list()
+                 if m.worktree_path == path and m.kind == AGENT_KIND and m.notes_id not in live]
+        return max(ended, key=lambda m: m.ended_at or m.updated_at, default=None)
+
     def _note_conversation(self, key: str, agent_id: str) -> None:
         session = self.get_session(key, agent_id)
         conversation = session.conversation_id if session is not None else None
         if conversation and not self.is_reviewer(key, agent_id):
             self.owner_review.note_worker(key, agent_id, conversation)
+            if session.first_prompt:  # before it there is nothing to resume
+                self._note_agent(key, agent_id, conversation)
         notes_id = self._notes_ids.get((key, agent_id))
         if notes_id and self.notes is not None:
             if conversation:

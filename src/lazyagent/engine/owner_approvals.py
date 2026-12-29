@@ -304,6 +304,14 @@ class OwnerApprovals:
                               f"{local[:7]}: the approval is of what is pushed.")
         return out
 
+    def start_agent(self, key: str, sha: Any) -> dict[str, Any]:
+        """Start an agent to hear the approval that reached none."""
+        path = self._engine.status.path_of(key)
+        out = self._public(self.delivery.start(key, sha),
+                           self._engine.get_pr_info(path) if path is not None else None)
+        out["already"] = True
+        return out
+
     def _again(self, record: dict[str, Any], pr: PrInfo, path: str, source: str,
                agent_id: str | None) -> dict[str, Any]:
         """The head already approved: nothing new to record. The agent saying

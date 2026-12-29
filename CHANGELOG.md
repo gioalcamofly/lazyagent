@@ -71,6 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   restored" and which cap; a head that moved restores nobody. Taking an approval
   back restores the agent only if it knew of it. `[inbox] approvals_wake_agent =
   false` keeps the old behaviour: it hears it when you restore it
+- An approval that finds no agent, neither running nor to restore, starts a new
+  one in the worktree and tells it: the same CLI as the last one there, resuming
+  its conversation when known, with the notes it left. Once per approval, within
+  the same caps, and not for a head that moved or a PR that ended. While no agent
+  will hear an approval, its line in Home says so and why, with "Start agent"
+  (row `approval_unheard`; `owner_approve {start_agent}`)
 - An orchestrator (main, a project's or a part's) can ask you through Home:
   `request_decision` with its token files a decision brief of its own. It shows
   in the inbox under its project (name, colour, filter chip), or on one of its

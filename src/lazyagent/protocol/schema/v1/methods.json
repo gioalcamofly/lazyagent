@@ -927,6 +927,15 @@
         "feeder": {"$ref": "#/$defs/work_item", "description": "The feeder work item linked by the branch (its ticket key or its branch); absent when none is. On a review request's row, also the one whose URL is the PR's, or whose ticket is the key in the PR's title."},
         "review_request": {"$ref": "#/$defs/review_request", "description": "The open request for the user's review on the row's PR (feature review_requests); absent when there is none."},
         "summary": {"$ref": "#/$defs/work_summary", "description": "The agent's summary of the work (feature owner_review); absent until it reports one."},
+        "approval_unheard": {
+          "type": "object",
+          "required": ["sha", "text"],
+          "description": "The user's approval of the PR (feature owner_approve) reached no agent and none will hear it unless the user acts: Home offers Start agent (owner_approve with this sha and start_agent). Absent otherwise.",
+          "properties": {
+            "sha": {"type": "string", "description": "The approved commit."},
+            "text": {"type": "string", "description": "One line: 'your approval of abc1234 reached no agent: no agent here to tell (not started: …)'."}
+          }
+        },
         "risk_review": {"$ref": "#/$defs/risk_review", "description": "The reviewer agent's side of the row's PR (feature owner_review); absent when there is no verdict and none is due."},
         "owner": {"$ref": "#/$defs/row_owner", "description": "The orchestrator that owns the work item (feature hierarchy, proposal 0015): on every row with [hierarchy] enabled, absent when it is off."},
         "routed": {
@@ -2111,7 +2120,7 @@
           "required": ["state", "agent_id", "at", "text"],
           "description": "A home or cli approval on its way to the item's agent (engine/approval_delivery.py); null for the agent's own.",
           "properties": {
-            "state": {"enum": ["waiting", "gone", "sent", "none", "moved", "closed", "off"], "description": "waiting: for its turn to end; gone: for it to run again (it is being restored, or text says why not); sent: it knows; none: no agent there; moved / closed: not told, the head moved or the PR ended first; off: [inbox] approvals_to_agent = false."},
+            "state": {"enum": ["waiting", "gone", "sent", "none", "moved", "closed", "off"], "description": "waiting: for its turn to end; gone: for it to run again (it is being restored, or with agent_id null a new one started, or text says why not); sent: it knows; none: no agent there, and none is started; moved / closed: not told, the head moved or the PR ended first; off: [inbox] approvals_to_agent = false."},
             "agent_id": {"type": ["string", "null"]},
             "at": {"type": ["number", "null"], "description": "When it was told."},
             "text": {"type": "string", "description": "One line: 'agent a1 gets it when its turn is over'."}
@@ -2200,6 +2209,7 @@
         "sha": {"type": ["string", "null"], "description": "The user's: the head they reviewed (≥ 7 characters); refused when the PR's head moved."},
         "source": {"enum": ["home", "cli"], "description": "The user's: where the approval was given (default home)."},
         "note": {"type": ["string", "null"]},
+        "start_agent": {"type": "boolean", "description": "The user's, with the sha of a row's approval_unheard: record nothing, start (or restore) an agent there to hear that approval, outside the spawn caps."},
         "caller": {"$ref": "#/$defs/notes_caller"}
       }
     },
