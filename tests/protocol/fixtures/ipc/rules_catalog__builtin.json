@@ -214,12 +214,12 @@
             "where": "home"
           },
           {
-            "does": "Expand (approve or answer there); open a brief (a \u21b3 brief: expand it)",
+            "does": "Expand (approve or answer there); open a brief (a \u21b3 brief: expand it), or the full page of work with a summary or a reviewer's verdict",
             "keys": "Enter",
             "where": "home"
           },
           {
-            "does": "Close the form, else collapse",
+            "does": "Close the form, else collapse (on a full page: back to Home)",
             "keys": "Esc",
             "where": "home"
           },
@@ -244,7 +244,7 @@
             "where": "home"
           },
           {
-            "does": "The decision view (a brief behind the line's first item too)",
+            "does": "The decision view (a brief behind the line's first item too); with no brief, the full page of work with a summary or a reviewer's verdict",
             "keys": "v",
             "where": "home"
           },

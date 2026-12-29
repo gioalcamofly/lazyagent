@@ -5,16 +5,16 @@
 
 use super::*;
 
-const HEAD: &str = "3f2a9c1e5b7d40a8c6e2f1b0d9a8c7e6f5d4c3b2";
+pub(super) const HEAD: &str = "3f2a9c1e5b7d40a8c6e2f1b0d9a8c7e6f5d4c3b2";
 /// A window whose Home has its detail pane.
-const WIDE: f32 = 1720.0;
-const KEY: &str = "repo:export-retries";
+pub(super) const WIDE: f32 = 1720.0;
+pub(super) const KEY: &str = "repo:export-retries";
 const SEEN: &str = "Seen · approve this head";
 const SUMMARY: &str = "Exports now **retry** when the storage answers `429`, up to 5 times.\n\n\
      - Backoff doubles from 1 s, with jitter\n- The job's log says each retry\n\n\
      Checked with the unit tests and one real export; see the [run](https://example.com/runs/12).";
 
-fn caps() -> Vec<&'static str> {
+pub(super) fn caps() -> Vec<&'static str> {
     I4E.iter()
         .copied()
         .chain(["rules", "actions", "item_capabilities", "owner_approve", "owner_review"])
@@ -88,7 +88,7 @@ fn pr() -> serde_json::Value {
 }
 
 /// The user's draft in the Round, as `case` says.
-fn draft(tx: &mpsc::Sender<Msg>, name: &str) {
+pub(super) fn draft(tx: &mpsc::Sender<Msg>, name: &str) {
     let since = crate::app::unix_now() - 600.0;
     let (state, risk, summary) = case(name);
     let id = "Rule:owner_review:repo:export-retries";
@@ -130,7 +130,7 @@ fn others(tx: &mpsc::Sender<Msg>) {
 }
 
 /// The row once the approval was told and the agent marked the PR ready.
-fn moved_on(tx: &mpsc::Sender<Msg>) {
+pub(super) fn moved_on(tx: &mpsc::Sender<Msg>) {
     let mut row = status_row("export-retries", "in_flight", None, "others", "waiting for peer review", 1.0);
     row["pr"] = pr();
     (row["pr"]["draft"], row["pr"]["review"]) = (json!(false), json!("REVIEW_REQUIRED"));
@@ -143,7 +143,7 @@ fn moved_on(tx: &mpsc::Sender<Msg>) {
     tx.send(event("status.updated", json!({"row": row}))).unwrap();
 }
 
-fn engine(h: &Harness<'static, App>, verdict: &'static str) -> Calls {
+pub(super) fn engine(h: &Harness<'static, App>, verdict: &'static str) -> Calls {
     fake_engine(h, move |m, p| match m {
         "rules_explain" => {
             let mut full = risk("verdict", Some(verdict), false, false);
@@ -172,7 +172,7 @@ fn diff_text() -> String {
 }
 
 /// Home with the case's card open; `verdict` is what the engine explains.
-fn open(name: &str, width: f32, dark: bool) -> (Harness<'static, App>, mpsc::Sender<Msg>, Calls) {
+pub(super) fn open(name: &str, width: f32, dark: bool) -> (Harness<'static, App>, mpsc::Sender<Msg>, Calls) {
     let (mut app, tx) = engine_home(&caps());
     app.state.look_from = crate::app::unix_now();
     let mut h = headless().with_size([width, 960.0]).build_ui_state(|ui, app: &mut App| app.draw(ui), app);
@@ -199,7 +199,7 @@ fn open(name: &str, width: f32, dark: bool) -> (Harness<'static, App>, mpsc::Sen
     (h, tx, calls)
 }
 
-fn has(h: &Harness<'static, App>, text: &str) -> bool {
+pub(super) fn has(h: &Harness<'static, App>, text: &str) -> bool {
     h.query_all_by_label_contains(text).next().is_some()
 }
 
@@ -415,10 +415,21 @@ fn a_long_card_never_lies_over_the_list() {
 }
 
 /// A summary's local page: a link only when it is one the engine kept, both
-/// as its artifact and in its text.
+/// as its artifact and in its text, in the pane and on the full page.
 #[test]
 fn a_local_page_opens_only_from_the_engines_copies() {
+    for page in [false, true] {
+        local_page_links(page);
+    }
+}
+
+fn local_page_links(page: bool) {
     let (mut h, tx, _) = open("auto-ok", WIDE, true);
+    if page {
+        h.key_press(egui::Key::V);
+        h.run_steps(3);
+    }
+    assert_eq!(h.state().state.home.page.is_some(), page);
     let pages = crate::local_page::dir(&h.state().state.conn.env);
     let kept = pages.join("abc/repo-export-retries/20260102T030405Z-0123456789ab.html");
     let other = pages.parent().unwrap().join("other.html");

@@ -304,13 +304,13 @@ Single letters act on the selected line. Shifted keys ask first or are bigger.
 | `j k ↓ ↑` | Next / previous line |
 | `Tab` | Next line that needs you |
 | `1 2 3 4` | Jump to Now, Round, To sit down with, In flight (on a brief: pick an option) |
-| `Enter` | Expand (approve or answer there); open a brief (a ↳ brief: expand it) |
-| `Esc` | Close the form, else collapse |
+| `Enter` | Expand (approve or answer there); open a brief (a ↳ brief: expand it), or the full page of work with a summary or a reviewer's verdict |
+| `Esc` | Close the form, else collapse (on a full page: back to Home) |
 | `a  ⇧D` | On an approval: approve / deny (deny waits 5 s for Undo) |
 | `⇧A` | On your own PR waiting for your review: approve the head shown (Undo 5 s) |
 | `⇧S` | On a PR the reviewer says is AUTO_OK: seen, approve this head (Undo 5 s) |
 | `Ctrl+Enter` | On an expanded brief (or one opened with Answer here): answer |
-| `v` | The decision view (a brief behind the line's first item too) |
+| `v` | The decision view (a brief behind the line's first item too); with no brief, the full page of work with a summary or a reviewer's verdict |
 | `y  ⇧Y` | Explain this / restore its agent and explain |
 | `w` | Why is this line here? |
 | `o` | The agent's terminal |

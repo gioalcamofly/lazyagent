@@ -21,6 +21,8 @@ const HEAD: f32 = 10.5;
 const LABEL_W: f32 = 88.0;
 /// Between blocks (points).
 const GAP: f32 = 18.0;
+/// The header's width from which Open full page fits beside Close (points).
+const FULL_PAGE_BESIDE: f32 = 390.0;
 /// At most this many lines per notes section.
 pub const NOTES_PER_SECTION: usize = 3;
 
@@ -630,49 +632,62 @@ pub(super) fn pane_ui(
         );
         return;
     };
-    let focus = std::mem::take(&mut forms.focus);
-    let shown = if l.ghost.is_some() { Zone::Deep } else { l.zone };
-    let (_, kind_color, _) = card::icon_of(c, l, shown);
     egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 16, top: 14, bottom: 20 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
-        head_ui(ui, c, l, shown, kind_color, acts);
+        head_ui(ui, c, l, false, acts);
         ui.add_space(GAP);
-        // Before the next step: what was done, and how closely to look.
-        if review::review_ui(ui, c, l, acts) {
-            ui.add_space(GAP);
-        }
-        next_ui(ui, c, l, notes, forms, focus, acts);
-        if let Some((doc, true)) = notes {
-            ui.add_space(GAP);
-            notes_ui(ui, c, l, doc, acts);
-        }
-        ask_ui(ui, c, l, forms, focus, acts);
-        ui.add_space(GAP);
-        if facts_ui(ui, c, l, acts) {
-            ui.add_space(4.0);
-        }
-        // The skip list: why no agent was sent ([inbox] auto_delegate_skip_checks).
-        if let Some(text) = l.row.as_ref().and_then(|r| r.auto_delegate.as_ref()) {
-            ui.label(RichText::new(text).size(LABEL).color(t.yellow));
-        }
-        explain_block(ui, c, l);
-        owner_block(ui, c, l, forms, focus, acts);
-        others_ui(ui, c, l, notes.is_some(), acts);
-        forms_block(ui, c, l, forms, focus, acts);
-        ui.add_space(GAP);
-        let more = detail::more_open(ui, l);
-        let id = egui::Id::unique(("home-more", l.sel()));
-        let text = if more { "Show less ▾".to_string() } else { format!("Show more ▸  {}", more_words(c, l)) };
-        if ui.add(egui::Button::new(RichText::new(text).size(LABEL).color(t.muted)).frame(false)).clicked() {
-            ui.data_mut(|d| d.insert_temp(id, !more));
-        }
-        if more {
-            items_block(ui, c, l, forms, acts);
-            timeline_block(ui, c, l);
-            moved_lines(ui, c, l);
-        }
+        body_ui(ui, c, l, notes, forms, false, acts);
     });
+}
+
+/// Everything under the header, in the pane or on the line's own `page`
+/// (there the review card has two columns, with the room for them).
+pub(super) fn body_ui(
+    ui: &mut Ui,
+    c: &LineCtx,
+    l: &Line,
+    notes: Option<(&NotesDoc, bool)>,
+    forms: &mut Forms,
+    page: bool,
+    acts: &mut Vec<Act>,
+) {
+    let t = c.t;
+    let focus = std::mem::take(&mut forms.focus);
+    // Before the next step: what was done, and how closely to look.
+    if review::review_ui(ui, c, l, page, acts) {
+        ui.add_space(GAP);
+    }
+    next_ui(ui, c, l, notes, forms, focus, acts);
+    if let Some((doc, true)) = notes {
+        ui.add_space(GAP);
+        notes_ui(ui, c, l, doc, acts);
+    }
+    ask_ui(ui, c, l, forms, focus, acts);
+    ui.add_space(GAP);
+    if facts_ui(ui, c, l, acts) {
+        ui.add_space(4.0);
+    }
+    // The skip list: why no agent was sent ([inbox] auto_delegate_skip_checks).
+    if let Some(text) = l.row.as_ref().and_then(|r| r.auto_delegate.as_ref()) {
+        ui.label(RichText::new(text).size(LABEL).color(t.yellow));
+    }
+    explain_block(ui, c, l);
+    owner_block(ui, c, l, forms, focus, acts);
+    others_ui(ui, c, l, notes.is_some(), acts);
+    forms_block(ui, c, l, forms, focus, acts);
+    ui.add_space(GAP);
+    let more = detail::more_open(ui, l);
+    let id = egui::Id::unique(("home-more", l.sel()));
+    let text = if more { "Show less ▾".to_string() } else { format!("Show more ▸  {}", more_words(c, l)) };
+    if ui.add(egui::Button::new(RichText::new(text).size(LABEL).color(t.muted)).frame(false)).clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !more));
+    }
+    if more {
+        items_block(ui, c, l, forms, acts);
+        timeline_block(ui, c, l);
+        moved_lines(ui, c, l);
+    }
 }
 
 /// What "Show more" holds, in words.
@@ -690,8 +705,24 @@ fn more_words(c: &LineCtx, l: &Line) -> String {
     words.join(" · ")
 }
 
-fn head_ui(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, kind: Color32, acts: &mut Vec<Act>) {
+/// The kind, the zone and age, the title, the summary and the PR's way. On
+/// the line's `page` there is no Close: the page has its own way back.
+pub(super) fn head_ui(ui: &mut Ui, c: &LineCtx, l: &Line, page: bool, acts: &mut Vec<Act>) {
     let t = c.t;
+    let shown = if l.ghost.is_some() { Zone::Deep } else { l.zone };
+    let (_, kind, _) = card::icon_of(c, l, shown);
+    let full = (!page && l.has_review()).then(|| {
+        let key = match (l.v_opens_page(c.decision_view), l.enter_opens_page()) {
+            (true, _) => "  (v)",
+            (false, true) => "  (Enter)",
+            _ => "",
+        };
+        let mut b = button(format!("Open full page{key}"), Act::PageOpen(l.clone()));
+        b.hover = Some("The summary, the critical paths and the questions, with room to read them");
+        b
+    });
+    // A narrow pane has no room for it beside Close: a row of its own.
+    let beside = ui.available_width() >= FULL_PAGE_BESIDE;
     ui.horizontal(|ui| {
         let (word, _) = card::status_word(c, l, shown);
         let word = if word.is_empty() { zone_name(shown).to_string() } else { word };
@@ -703,13 +734,28 @@ fn head_ui(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, kind: Color32, acts:
         ui.label(
             RichText::new(format!("{} · {}", zone_name(shown), home::age(c.now - since))).size(LABEL).color(t.muted),
         );
+        if page {
+            return;
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let close = Button { text: "Close  (Esc)".into(), hover: None, enabled: true, more: false, act: Act::Fold };
             if key_button(ui, t, &close, Look::Quiet).clicked() {
                 acts.push(Act::Toggle(l.sel()));
             }
+            if let Some(b) = full.as_ref().filter(|_| beside)
+                && key_button(ui, t, b, Look::Quiet).clicked()
+            {
+                acts.push(Act::PageOpen(l.clone()));
+            }
         });
     });
+    if let Some(b) = full.as_ref().filter(|_| !beside) {
+        ui.with_layout(Layout::top_down(Align::Max), |ui| {
+            if key_button(ui, t, b, Look::Quiet).clicked() {
+                acts.push(Act::PageOpen(l.clone()));
+            }
+        });
+    }
     ui.add_space(6.0);
     ui.add(egui::Label::new(RichText::new(card::title(l)).size(TITLE).strong().color(t.text)).wrap());
     if let Some(s) = summary(l) {

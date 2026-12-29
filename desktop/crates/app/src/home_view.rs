@@ -41,6 +41,7 @@ use crate::theme::Theme;
 
 pub(crate) mod card;
 mod detail;
+mod page;
 mod pane;
 pub(crate) mod review;
 #[cfg(test)]
@@ -199,6 +200,8 @@ enum Act {
     Density,
     /// The line's open brief in the decision view (View brief, v).
     BriefOpen(Line),
+    /// The line on a page of its own.
+    PageOpen(Line),
     /// The detail pane's agent notes, shown or hidden (its card's sel).
     PaneNotes(String),
 }
@@ -212,8 +215,18 @@ fn left(seconds: f64) -> String {
 /// Home's width (points) from which the open card shows in a pane on the
 /// right instead of under its card, so the list never jumps.
 pub const PANE_MIN_WIDTH: f32 = 1200.0;
-/// The detail pane's width when it first shows (points); it resizes.
+/// The detail pane's width until the user drags its edge (points).
 pub const PANE_WIDTH: f32 = 440.0;
+
+/// The least the detail pane takes, and the least it leaves to the list.
+pub const PANE_LEAST: f32 = 320.0;
+const LIST_LEAST: f32 = 360.0;
+
+/// The widest the detail pane goes: 60 % of the window, with the list still
+/// readable in what is left of Home.
+pub fn pane_most(window: f32, home: f32) -> f32 {
+    (window * 0.6).min(home - LIST_LEAST).max(PANE_LEAST).floor()
+}
 
 /// Input that says the user is at the keyboard (presence, I4b).
 pub fn is_user_input(e: &egui::Event) -> bool {
@@ -329,22 +342,17 @@ impl State {
             self.undo_last();
             return true;
         }
+        if let Some(line) = self.home.page_line().cloned() {
+            // The page's own keys, then those of its line: never the list's.
+            return self.page_key(&line, take) || self.line_key(&line, take);
+        }
         if self.home.focus_mode && self.focus_key(take) {
             return true;
         }
         if take(Modifiers::NONE, Key::Escape) {
             // Esc closes the open form, else collapses the expanded line.
             let h = &mut self.home;
-            if h.closing.is_some()
-                || h.labeling.is_some()
-                || h.reverting.is_some()
-                || h.answering.is_some()
-                || h.rejecting.is_some()
-            {
-                (h.closing, h.labeling, h.reverting, h.answering, h.rejecting) = (None, None, None, None, None);
-            } else if h.item_open.is_some() {
-                h.item_open = None;
-            } else {
+            if !h.close_form() && h.item_open.take().is_none() {
                 h.expanded = None;
             }
             return true;
@@ -361,18 +369,10 @@ impl State {
         }
         // An expanded brief takes 1-4 (its options) and Ctrl+Enter (answer);
         // otherwise 1-4 jump to Now, Round, To sit down with, In flight.
-        const DIGITS: [Key; 4] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
-        let brief = self.expanded_brief();
-        if let Some(d) = &brief {
-            if let Some(i) = DIGITS.iter().take(d.brief.options.len()).position(|k| take(Modifiers::NONE, *k)) {
-                self.home.brief_choice = Some((d.id.clone(), d.brief.options[i].key.clone()));
-                return true;
-            }
-            if take(Modifiers::CTRL, Key::Enter) {
-                self.answer_brief_inline(d);
-                return true;
-            }
+        if self.brief_key(take) {
+            return true;
         }
+        const DIGITS: [Key; 4] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
         if let Some(i) = DIGITS.iter().position(|k| take(Modifiers::NONE, *k)) {
             let zone = [Zone::Now, Zone::Round, Zone::Deep, Zone::Flight][i];
             if zone == Zone::Flight && folded {
@@ -411,6 +411,26 @@ impl State {
             return true;
         }
         let Some(line) = self.home.current(folded) else { return false };
+        self.line_key(&line, take)
+    }
+
+    /// An expanded brief's keys: 1-4 (its options) and Ctrl+Enter (answer).
+    fn brief_key(&mut self, take: &impl Fn(Modifiers, Key) -> bool) -> bool {
+        const DIGITS: [Key; 4] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+        let Some(d) = self.expanded_brief() else { return false };
+        if let Some(i) = DIGITS.iter().take(d.brief.options.len()).position(|k| take(Modifiers::NONE, *k)) {
+            self.home.brief_choice = Some((d.id.clone(), d.brief.options[i].key.clone()));
+            return true;
+        }
+        if take(Modifiers::CTRL, Key::Enter) {
+            self.answer_brief_inline(&d);
+            return true;
+        }
+        false
+    }
+
+    /// The keys that act on one line: the selected one, or the page's.
+    fn line_key(&mut self, line: &Line, take: &impl Fn(Modifiers, Key) -> bool) -> bool {
         let kind = line.top.as_ref().map(|t| t.kind.clone()).unwrap_or_default();
         let approval = kind == "approval" && self.inline_approvals();
         let after_g = self.pending_g.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
@@ -418,30 +438,32 @@ impl State {
             let asks = line.top.as_ref().is_some_and(|t| t.asks(line.brief.as_ref()));
             let brief = line.top.as_ref().is_some_and(|t| t.kind == "decision" && t.decision_id.is_some());
             if brief && !asks && self.decision_view_on() && line.ghost.is_none() {
-                self.open_line_decision(&line);
+                self.open_line_decision(line);
             } else if approval || (kind == "question" && self.inline_questions()) {
                 // Answered on the line: Enter shows the ask in full.
                 self.toggle_line(&line.sel());
                 if kind == "question" && self.home.expanded == Some(line.sel()) {
-                    self.open_answer(&line);
+                    self.open_answer(line);
                 }
             } else if (line.zone == Zone::Now || asks) && line.agent().is_some() {
-                self.open_line(&line);
+                self.open_line(line);
+            } else if line.enter_opens_page() {
+                self.open_page(line);
             } else {
                 self.toggle_line(&line.sel());
             }
         } else if !after_g && take(Modifiers::SHIFT, Key::A) {
             // ⇧A before a: a shortcut without Shift also takes Shift.
-            self.approve_head(&line);
+            self.approve_head(line);
         } else if self.has(F_OWNER_REVIEW) && take(Modifiers::SHIFT, Key::S) {
-            self.take_seen(&line);
+            self.take_seen(line);
         } else if approval && !after_g && take(Modifiers::NONE, Key::A) {
             // (g a is Home: the g came first.)
-            self.answer_approval(&line, true);
+            self.answer_approval(line, true);
         } else if take(Modifiers::SHIFT, Key::D) {
             // ⇧D before d: a shortcut without Shift also takes Shift.
             if approval {
-                self.answer_approval(&line, false);
+                self.answer_approval(line, false);
             } else {
                 self.toast(Severity::Info, "⇧D denies an approval: this line has none.");
             }
@@ -456,27 +478,29 @@ impl State {
                 .and_then(|u| u.top.as_ref()?.decision_id.clone());
             if let Some(id) = opened.filter(|_| self.decision_view_on()) {
                 self.open_decision(&id, &line.key);
+            } else if self.home.page.is_none() && line.v_opens_page(self.decision_view_on()) {
+                self.open_page(line);
             } else if !self.decision_view_on() {
                 self.toast(Severity::Info, "This engine has no decision view: expand the line (Enter).");
-            } else if !self.open_line_decision(&line) {
+            } else if !self.open_line_decision(line) {
                 self.toast(Severity::Info, "No brief on this line.");
             }
         } else if take(Modifiers::SHIFT, Key::Y) {
-            self.explain_line(&line, true);
+            self.explain_line(line, true);
         } else if take(Modifiers::NONE, Key::Y) {
-            self.explain_line(&line, false);
+            self.explain_line(line, false);
         } else if take(Modifiers::SHIFT, Key::O) {
-            self.pass_line(&line);
+            self.pass_line(line);
         } else if take(Modifiers::NONE, Key::O) {
-            self.open_line(&line);
+            self.open_line(line);
         } else if take(Modifiers::NONE, Key::N) {
             // In the detail pane, its agent's notes show there; else (or
             // with none written) the terminal and its notes panel.
             let in_pane = self.home.pane_on && self.home.expanded.as_deref() == Some(line.sel().as_str());
-            if in_pane && self.line_notes(&line).is_some() {
+            if in_pane && self.line_notes(line).is_some() {
                 self.toggle_pane_notes(&line.sel());
             } else {
-                self.open_line(&line);
+                self.open_line(line);
                 self.notes_open = true;
             }
         } else if take(Modifiers::SHIFT, Key::P) {
@@ -491,11 +515,11 @@ impl State {
                 None => self.toast(Severity::Info, "No PR for this item yet."),
             }
         } else if take(Modifiers::SHIFT, Key::X) {
-            self.close_menu(&line);
+            self.close_menu(line);
         } else if take(Modifiers::NONE, Key::X) {
-            self.dismiss_line(&line);
+            self.dismiss_line(line);
         } else if take(Modifiers::NONE, Key::Z) {
-            if line.top.is_none() && !self.can_gesture(&line) {
+            if line.top.is_none() && !self.can_gesture(line) {
                 self.toast(Severity::Info, "Nothing to park: it leaves once it is merged.");
             } else {
                 self.home.expanded = Some(line.sel());
@@ -503,18 +527,18 @@ impl State {
                 self.home.park_whole = line.top.is_none();
             }
         } else if take(Modifiers::NONE, Key::D) {
-            self.delegate_line(&line);
+            self.delegate_line(line);
         } else if take(Modifiers::NONE, Key::L) {
-            self.open_label(&line);
+            self.open_label(line);
         } else if take(Modifiers::SHIFT, Key::U) {
-            self.open_revert(&line);
+            self.open_revert(line);
         } else if take(Modifiers::NONE, Key::U) {
-            self.take_back(&line);
+            self.take_back(line);
         } else if take(Modifiers::NONE, Key::M) {
-            self.seen_line(&line);
+            self.seen_line(line);
         } else if !after_g && take(Modifiers::NONE, Key::W) {
             // (g w is the worktrees: the g came first.)
-            self.open_why(&line);
+            self.open_why(line);
         } else if self.first_responder() && take(Modifiers::NONE, Key::T) {
             self.toggle_strip();
         } else {
@@ -528,15 +552,7 @@ impl State {
     /// `f` leaves. True when one was taken.
     fn focus_key(&mut self, take: &impl Fn(Modifiers, Key) -> bool) -> bool {
         if take(Modifiers::NONE, Key::Escape) {
-            let h = &mut self.home;
-            if h.closing.is_some()
-                || h.labeling.is_some()
-                || h.reverting.is_some()
-                || h.answering.is_some()
-                || h.rejecting.is_some()
-            {
-                (h.closing, h.labeling, h.reverting, h.answering, h.rejecting) = (None, None, None, None, None);
-            } else {
+            if !self.home.close_form() {
                 self.toggle_focus();
             }
             return true;
@@ -598,12 +614,15 @@ impl State {
     }
 
     /// Enter in focus mode (the card is open already): its brief in the
-    /// decision view, else its agent's terminal, else its PR.
+    /// decision view, else its full page, else its agent's terminal, else
+    /// its PR.
     fn focus_open(&mut self) {
         let Some((line, _)) = self.home.focus_line() else { return };
         let brief = line.top.as_ref().is_some_and(|t| t.kind == "decision" && t.decision_id.is_some());
         if brief && self.decision_view_on() && line.ghost.is_none() {
             self.open_line_decision(&line);
+        } else if line.enter_opens_page() {
+            self.open_page(&line);
         } else if line.agent().is_some() {
             self.open_line(&line);
         } else if let Some(url) = line.url.clone() {
@@ -1760,6 +1779,11 @@ pub fn line_keys(c: &KeysCtx, line: Option<&Line>) -> String {
             }
         }
     }
+    if line.is_some_and(Line::enter_opens_page)
+        && let Some(k) = keys.iter_mut().find(|k| **k == "Enter expand")
+    {
+        *k = "Enter full page";
+    }
     let mut seen = std::collections::HashSet::new();
     keys.retain(|k| seen.insert(*k));
     keys.truncate(BAR_KEYS);
@@ -1786,6 +1810,9 @@ impl App {
         }
         if self.state.why.is_some() {
             self.why_view(ui);
+            return;
+        }
+        if self.page_view(ui) {
             return;
         }
         let t = self.state.theme;
@@ -1817,19 +1844,7 @@ impl App {
         self.state.fetch_risk();
         let selected = self.state.home.current(folded).map(|l| l.sel());
         let home = &self.state.home;
-        let forms = Forms {
-            expanded: home.expanded.clone(),
-            parking: home.parking.clone(),
-            park_whole: home.park_whole,
-            closing: home.closing.clone(),
-            labeling: home.labeling.clone(),
-            reverting: home.reverting.clone(),
-            rejecting: home.rejecting.clone(),
-            answering: home.answering.clone(),
-            brief_choice: home.brief_choice.clone(),
-            item_open: home.item_open.clone(),
-            focus: home.focus_form,
-        };
+        let forms = Forms::of(home);
         let lines: Vec<Vec<Line>> =
             home::ZONES.iter().map(|z| home.shown_in(*z).into_iter().cloned().collect()).collect();
         let next_round: Vec<Line> = home.next_round().into_iter().cloned().collect();
@@ -1850,41 +1865,8 @@ impl App {
         let (focus_at, inbox_n) = (home.focus_at, if focus_mode { home.inbox_lines().len() } else { 0 });
         let s = &self.state;
         let counts = s.status_counts;
-        let ctx = LineCtx {
-            t: &t,
-            now,
-            look: s.look_from,
-            pass: s.can_pass(),
-            engine: s.engine_inbox(),
-            gestures: s.gestures(),
-            first_responder: s.first_responder(),
-            delegation: s.engine_inbox() && s.has("delegation"),
-            delegate_all: s.engine_inbox() && s.has("delegate_all"),
-            parks: s.parks(),
-            selected: selected.as_deref(),
-            timelines: &s.timelines,
-            actions: s.engine_inbox() && s.has("actions"),
-            ci_logs: &s.ci_logs,
-            risks: &s.risks,
-            pages: crate::local_page::dir(&s.conn.env),
-            decision_view: s.decision_view_on(),
-            explains: &s.explains,
-            approvals: s.inline_approvals(),
-            questions: s.inline_questions(),
-            close_stop: s.has(F_CLOSE_STOP),
-            why: s.has("rules"),
-            restorable: s.restorable.iter().map(|r| r.worktree_path.clone()).collect(),
-            comfortable: s.saved.home_comfortable,
-            pane: pane_on,
-        };
-        let keys_ctx = KeysCtx {
-            approvals: ctx.approvals,
-            decision_view: ctx.decision_view,
-            delegation: ctx.delegation,
-            gestures: ctx.gestures,
-            pass: ctx.pass.is_ok(),
-            why: ctx.why,
-        };
+        let ctx = s.line_ctx(&t, now, selected.as_deref(), pane_on);
+        let keys_ctx = KeysCtx::of(&ctx);
         let selected_line = selected.as_ref().and_then(|k| s.home.get(k)).cloned();
         let rules_line = rules_error_line(&s.rules_errors);
         let rules_all: Vec<String> = s.rules_errors.iter().map(rules_problem_text).collect();
@@ -1901,18 +1883,11 @@ impl App {
         let undo = s.undo.clone().filter(|u| now - u.at < UNDO_FOR);
         let mut acts: Vec<Act> = vec![];
         let mut forms_out = forms.clone();
+        let mut pane_now = None;
         // The keys and the Undo stay at the bottom of Home, whatever scrolls.
         egui::Panel::bottom("home-keys").frame(egui::Frame::new().inner_margin(6)).show(ui, |ui| {
             if let Some(u) = &undo {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&u.text).color(t.text));
-                    if ui.button("Undo  (Ctrl+Z)").clicked() {
-                        acts.push(Act::Undo);
-                    }
-                    let left = (UNDO_FOR - (now - u.at)).max(0.0).ceil();
-                    ui.label(RichText::new(format!("{left:.0} s")).small().color(t.muted));
-                });
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                undo_bar(ui, &t, u, now, &mut acts);
             }
             // One line of its own: the selected line's keys, never a wall.
             let keys = if focus_mode {
@@ -1939,10 +1914,18 @@ impl App {
             });
         } else {
             if pane_on {
-                egui::Panel::right("home-detail")
+                let most = pane_most(ui.ctx().content_rect().width(), ui.available_width());
+                let drawn = s.home.pane_drawn;
+                if drawn.is_some_and(|(m, _)| m != most) {
+                    // egui keeps the width a smaller window clamped it to:
+                    // start again from the user's.
+                    let id = ui.scope_id().with("home-detail");
+                    ui.data_mut(|d| d.remove::<egui::containers::panel::PanelState>(id));
+                }
+                let pane = egui::Panel::right("home-detail")
                     .resizable(true)
-                    .default_size(PANE_WIDTH)
-                    .size_range(320.0..=720.0)
+                    .default_size(s.saved.home_pane_width.unwrap_or(PANE_WIDTH))
+                    .size_range(PANE_LEAST..=most)
                     .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin {
                         left: 10,
                         right: 4,
@@ -1960,6 +1943,7 @@ impl App {
                             );
                         });
                     });
+                pane_now = Some((most, pane.response.rect.width()));
             }
             egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width());
@@ -2158,7 +2142,25 @@ impl App {
             ui.add_space(8.0);
         });
         }
-        let s = &mut self.state;
+        if let Some((most, width)) = pane_now {
+            // Same room, another width: the user dragged its edge (what is in
+            // the pane never widens it).
+            let dragged = self.state.home.pane_drawn.is_some_and(|(m, w)| m == most && w != width);
+            if dragged {
+                self.state.saved.home_pane_width = Some(width);
+                self.state.touch_saved();
+            }
+            self.state.home.pane_drawn = pane_now;
+        }
+        self.state.home_acts(&forms, forms_out, acts, now);
+    }
+}
+
+impl State {
+    /// Runs what a frame of Home (or of a line's page) asked for: the text
+    /// typed in its forms, then its buttons.
+    fn home_acts(&mut self, forms: &Forms, forms_out: Forms, mut acts: Vec<Act>, now: f64) {
+        let s = self;
         if !forms_out.focus {
             s.home.focus_form = false;
         }
@@ -2197,6 +2199,7 @@ impl App {
                         s.toast(Severity::Info, "No brief on this line.");
                     }
                 }
+                Act::PageOpen(l) => s.open_page(&l),
                 Act::PaneNotes(sel) => s.toggle_pane_notes(&sel),
                 Act::Pr(url) => s.url_to_open = Some(url),
                 Act::Dismiss(l) => s.dismiss_line(&l),
@@ -2290,6 +2293,65 @@ impl App {
     }
 }
 
+impl State {
+    /// What the lines and the open card read, for one frame.
+    fn line_ctx<'a>(&'a self, t: &'a Theme, now: f64, selected: Option<&'a str>, pane: bool) -> LineCtx<'a> {
+        LineCtx {
+            t,
+            now,
+            look: self.look_from,
+            pass: self.can_pass(),
+            engine: self.engine_inbox(),
+            gestures: self.gestures(),
+            first_responder: self.first_responder(),
+            delegation: self.engine_inbox() && self.has("delegation"),
+            delegate_all: self.engine_inbox() && self.has("delegate_all"),
+            parks: self.parks(),
+            selected,
+            timelines: &self.timelines,
+            actions: self.engine_inbox() && self.has("actions"),
+            ci_logs: &self.ci_logs,
+            risks: &self.risks,
+            pages: crate::local_page::dir(&self.conn.env),
+            decision_view: self.decision_view_on(),
+            explains: &self.explains,
+            approvals: self.inline_approvals(),
+            questions: self.inline_questions(),
+            close_stop: self.has(F_CLOSE_STOP),
+            why: self.has("rules"),
+            restorable: self.restorable.iter().map(|r| r.worktree_path.clone()).collect(),
+            comfortable: self.saved.home_comfortable,
+            pane,
+        }
+    }
+}
+
+impl KeysCtx {
+    fn of(c: &LineCtx) -> KeysCtx {
+        KeysCtx {
+            approvals: c.approvals,
+            decision_view: c.decision_view,
+            delegation: c.delegation,
+            gestures: c.gestures,
+            pass: c.pass.is_ok(),
+            why: c.why,
+        }
+    }
+}
+
+/// The last gesture's Undo and the seconds it has left.
+fn undo_bar(ui: &mut Ui, t: &Theme, u: &Undo, now: f64, acts: &mut Vec<Act>) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(&u.text).color(t.text));
+        if ui.button("Undo  (Ctrl+Z)").clicked() {
+            acts.push(Act::Undo);
+        }
+        let left = (UNDO_FOR - (now - u.at)).max(0.0).ceil();
+        ui.label(RichText::new(format!("{left:.0} s")).small().color(t.muted));
+    });
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+}
+
 /// The open forms of Home's lines (a copy the text fields edit).
 #[derive(Clone, PartialEq)]
 struct Forms {
@@ -2304,6 +2366,24 @@ struct Forms {
     brief_choice: Option<(String, String)>,
     item_open: Option<(String, String)>,
     focus: bool,
+}
+
+impl Forms {
+    fn of(home: &home::Home) -> Forms {
+        Forms {
+            expanded: home.expanded.clone(),
+            parking: home.parking.clone(),
+            park_whole: home.park_whole,
+            closing: home.closing.clone(),
+            labeling: home.labeling.clone(),
+            reverting: home.reverting.clone(),
+            rejecting: home.rejecting.clone(),
+            answering: home.answering.clone(),
+            brief_choice: home.brief_choice.clone(),
+            item_open: home.item_open.clone(),
+            focus: home.focus_form,
+        }
+    }
 }
 
 struct LineCtx<'a> {

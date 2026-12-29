@@ -8,7 +8,7 @@ use super::*;
 /// forms).
 pub(super) fn body(ui: &mut Ui, c: &LineCtx, l: &Line, forms: &mut Forms, focus: bool, acts: &mut Vec<Act>) {
     let more = more_open(ui, l);
-    if review::review_ui(ui, c, l, acts) {
+    if review::review_ui(ui, c, l, false, acts) {
         ui.add_space(4.0);
     }
     ask_block(ui, c, l, forms, focus, acts);

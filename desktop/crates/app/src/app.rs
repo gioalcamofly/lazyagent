@@ -885,6 +885,11 @@ impl State {
         self.saver.touch();
     }
 
+    /// The whole UI's zoom, as kept.
+    pub fn ui_zoom(&self) -> f32 {
+        self.saved.ui_zoom.unwrap_or(1.0).clamp(*UI_ZOOM.start(), *UI_ZOOM.end())
+    }
+
     pub fn touch_saved(&mut self) {
         self.saver.touch();
     }
@@ -1333,6 +1338,32 @@ impl State {
     }
 }
 
+/// The UI zoom's range; it moves by tenths.
+pub const UI_ZOOM: std::ops::RangeInclusive<f32> = 0.75..=2.0;
+
+/// Ctrl+Shift with = / − / 0, taken from this frame's keys: the UI's zoom
+/// after them, None when none was pressed. The place of the key on the
+/// keyboard counts for 0: where Shift+0 types "=", it still resets.
+fn ui_zoom_keys(input: &mut egui::InputState, zoom: f32) -> Option<f32> {
+    let mut out = None;
+    input.events.retain(|e| {
+        let egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } = e else { return true };
+        if !modifiers.matches_exact(Modifiers::CTRL | Modifiers::SHIFT) {
+            return true;
+        }
+        let tenths = out.unwrap_or(zoom) * 10.0;
+        let next = match key {
+            _ if *key == Key::Num0 || *physical_key == Some(Key::Num0) => 1.0,
+            Key::Equals | Key::Plus => ((tenths + 0.01).floor() + 1.0) / 10.0,
+            Key::Minus => ((tenths - 0.01).ceil() - 1.0) / 10.0,
+            _ => return true,
+        };
+        out = Some(next.clamp(*UI_ZOOM.start(), *UI_ZOOM.end()));
+        false
+    });
+    out
+}
+
 pub struct App {
     pub state: State,
     rx: Receiver<Msg>,
@@ -1392,14 +1423,17 @@ impl App {
         if take(Modifiers::ALT, Key::OpenBracket) || take(Modifiers::ALT, Key::P) {
             s.cycle_tab(-1);
         }
+        // Before the terminal's font: a shortcut without Shift also takes Shift.
+        if let Some(zoom) = ctx.input_mut(|i| ui_zoom_keys(i, s.ui_zoom())) {
+            s.saved.ui_zoom = (zoom != 1.0).then_some(zoom);
+            s.touch_saved();
+            ctx.set_zoom_factor(zoom);
+        }
         let zoom = |s: &mut State, size: f32| {
             s.font_size = size.clamp(7.0, 40.0);
             s.atlas = None;
         };
-        if take(Modifiers::CTRL, Key::Equals)
-            || take(Modifiers::CTRL | Modifiers::SHIFT, Key::Equals)
-            || take(Modifiers::CTRL, Key::Plus)
-        {
+        if take(Modifiers::CTRL, Key::Equals) || take(Modifiers::CTRL, Key::Plus) {
             zoom(s, s.font_size + 1.0);
         }
         if take(Modifiers::CTRL, Key::Minus) {
@@ -2477,6 +2511,7 @@ impl App {
         if !self.fonts_set {
             self.fonts_set = true;
             ctx.set_fonts(crate::fonts::egui_definitions(&self.state.fonts));
+            ctx.set_zoom_factor(self.state.ui_zoom());
             ctx.request_repaint();
             return;
         }
