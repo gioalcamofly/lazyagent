@@ -465,7 +465,8 @@ def test_the_skill_names_only_real_tools_and_agrees_with_the_preamble():
         assert callable(getattr(mcp_server, tool)), tool
     # What the preamble tells spawned agents, the skill says the same way.
     for phrase in ("ball=\"agent\"", "until", "needs_user=true", "outward=",
-                   "Decision <id>: <choice> ...", "blocking=true"):
+                   "Decision <id>: <choice> ...", "blocking=true", "artifact_path=",
+                   "artifact_url"):
         assert phrase in skill, phrase
     assert "ball='agent'" in DEFAULT_WORKER_PREAMBLE and "Decision <id>: <choice> ..." in DEFAULT_WORKER_PREAMBLE
     assert len(skill.splitlines()) < 150, "keep it tight"

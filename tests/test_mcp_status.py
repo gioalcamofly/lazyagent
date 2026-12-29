@@ -245,3 +245,19 @@ async def test_a_reviewer_reports_its_verdict_and_is_stopped(engine, monkeypatch
     [record] = records["repo:feat"].values()
     assert (record["verdict"], record["reason"], record["sha"]) == ("AUTO_OK", "scripted", sha)
     assert engine.agent_ids(feat) == [worker.agent_id]
+
+
+async def test_a_worker_attaches_a_local_page_to_its_summary(engine, monkeypatch, tmp_path):
+    worker = await engine.spawn_agent(engine.feat)
+    _as_agent(engine, worker, monkeypatch)
+    page = tmp_path / "page.html"
+    page.write_text("<h1>What changed</h1>")
+    out = await mcp_server.status_report(summary="Did it", artifact_path=str(page))
+    url = out["summary"]["artifact_url"]
+    assert url.startswith("file:///") and url.endswith(".html") and str(page) not in url
+    for bad, why in (({"artifact_path": str(page)}, "goes with a summary"),
+                     ({"summary": "s", "artifact_path": "page.html"}, "absolute path"),
+                     ({"summary": "s", "artifact_path": str(page),
+                       "artifact_url": "https://example.test/p"}, "not both")):
+        with pytest.raises(Exception, match=why):
+            await mcp_server.status_report(note="n", **bad)

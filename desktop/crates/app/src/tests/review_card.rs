@@ -414,6 +414,58 @@ fn a_long_card_never_lies_over_the_list() {
     }
 }
 
+/// A summary's local page: a link only when it is one the engine kept, both
+/// as its artifact and in its text, in the pane and on the full page.
+#[test]
+fn a_local_page_opens_only_from_the_engines_copies() {
+    for page in [false, true] {
+        local_page_links(page);
+    }
+}
+
+fn local_page_links(page: bool) {
+    let (mut h, tx, _) = open("auto-ok", WIDE, true);
+    if page {
+        h.key_press(egui::Key::V);
+        h.run_steps(3);
+    }
+    assert_eq!(h.state().state.home.page.is_some(), page);
+    let pages = crate::local_page::dir(&h.state().state.conn.env);
+    let kept = pages.join("abc/repo-export-retries/20260102T030405Z-0123456789ab.html");
+    let other = pages.parent().unwrap().join("other.html");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    for f in [&kept, &other] {
+        std::fs::write(f, "<p>x</p>").unwrap();
+    }
+    let report = |h: &mut Harness<'static, App>, file: &std::path::Path| {
+        let url = format!("file://{}", file.display());
+        let mut row = serde_json::to_value(&h.state().state.status_rows[KEY]).unwrap();
+        row["summary"]["text"] = json!(format!("Did it: [the page]({url})"));
+        row["summary"]["artifact_url"] = json!(url);
+        tx.send(event("status.updated", json!({"row": row}))).unwrap();
+        h.run_steps(4);
+        url
+    };
+    let url = report(&mut h, &kept);
+    for link in ["Open the artifact ▸", "the page"] {
+        h.get_by_label(link).click();
+        // The frame of the click hands the URL to the system.
+        let mut opened = vec![];
+        for _ in 0..3 {
+            h.run_steps(1);
+            opened.extend(h.output().platform_output.commands.iter().filter_map(|c| match c {
+                egui::OutputCommand::OpenUrl(o) => Some(o.url.clone()),
+                _ => None,
+            }));
+        }
+        assert_eq!(opened, std::slice::from_ref(&url), "{link}");
+    }
+    let url = report(&mut h, &other);
+    assert!(h.query_by_label("Open the artifact ▸").is_none() && h.query_by_label("the page").is_none());
+    assert!(has(&h, &format!("Its artifact cannot be opened: {url}")));
+    assert!(has(&h, &format!("[the page]({url})")), "as it was written");
+}
+
 /// `$TMPDIR/lazyagent-desktop-review-*.png`: each case, dark and light, and
 /// the steps of taking an AUTO_OK as seen (offscreen; skipped without a GPU
 /// unless LAZYAGENT_REQUIRE_GPU).

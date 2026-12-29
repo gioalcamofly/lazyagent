@@ -1216,6 +1216,7 @@ async def status_report(
     delegation: str | None = None,
     summary: str | None = None,
     artifact_url: str | None = None,
+    artifact_path: str | None = None,
 ) -> dict:
     """Tell the user's inbox where your work item stands, in one line.
 
@@ -1258,7 +1259,13 @@ async def status_report(
             most 1500 characters). Give it once the draft PR is ready; a new
             one replaces it. It stays on the item, and a reviewer agent
             starts only after it (when the user has that on).
-        artifact_url: With summary: a link to a longer page.
+        artifact_url: With summary, optional: a link to a longer page that
+            is hosted (http or https).
+        artifact_path: With summary, optional, instead of artifact_url: the
+            absolute path of a longer page as one local .html file (at most
+            5 MB, not a symlink). Self-contained: inline CSS and SVG, nothing
+            from the network. lazyagent keeps a copy, so the file may go
+            with the worktree; the user opens it from Home.
 
     Returns:
         Object with key (your work item; null for the orchestrator), report
@@ -1278,6 +1285,8 @@ async def status_report(
         params["summary"] = summary
     if artifact_url is not None:
         params["artifact_url"] = artifact_url
+    if artifact_path is not None:
+        params["artifact_path"] = artifact_path
     return await _get_client().call("status_report", _add_caller(params))
 
 
