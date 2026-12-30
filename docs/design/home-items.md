@@ -49,7 +49,9 @@ zones, their rules and what a line says are unchanged.
     commits, while an agent works;
   - SUMMARY and REVIEWER, a card, with a risk-based review: the agent's
     summary first, then the verdict, its critical paths (each opens the diff
-    there), questions and stage overrides, or where the reviewer is. An
+    there), questions and stage overrides, or where the reviewer is. A
+    review of only the newer commits says "delta since <sha>" and from what
+    (your approval, the previous verdict). An
     AUTO_OK that can be taken makes "Seen · approve this head · ⇧S" the main
     button of NEXT STEP; otherwise there is no such button;
   - NEXT STEP, a tinted box: one sentence of what to do now (an open brief

@@ -1400,7 +1400,7 @@ async def review_verdict_report(
     model: str | None = None,
     page_path: str | None = None,
 ) -> dict:
-    """End your review: how closely the user has to look at this draft PR.
+    """End your review: how closely the user has to look at this PR.
 
     Only for a reviewer lazyagent started (its first message says so), once,
     as its last action: lazyagent stops it then. Any other agent is refused.

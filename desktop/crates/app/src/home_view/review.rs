@@ -85,6 +85,13 @@ pub fn override_text(o: &StageOverride) -> String {
     text
 }
 
+/// `delta since abc1234 (your approval)`; none for a review of the whole PR.
+pub fn delta_text(v: &RiskVerdict) -> Option<String> {
+    let since = v.since.as_deref().filter(|s| !s.is_empty())?;
+    let what = if v.since_kind.as_deref() == Some("approval") { "your approval" } else { "previous verdict" };
+    Some(format!("delta since {} ({what})", since.get(..7).unwrap_or(since)))
+}
+
 fn small(ui: &mut Ui, text: impl Into<String>, color: Color32) {
     ui.add(egui::Label::new(RichText::new(text.into()).size(LABEL).color(color)).wrap());
 }
@@ -260,6 +267,9 @@ fn verdict_ui(ui: &mut Ui, c: &LineCtx, l: &Line, risk: &RiskReview, places: boo
         badge(ui, t, &v.verdict);
         ui.label(RichText::new(format!("{short} · {} ago", home::age(c.now - v.at))).size(LABEL).color(t.muted));
     });
+    if let Some(delta) = delta_text(v) {
+        small(ui, delta, t.muted);
+    }
     ui.add(egui::Label::new(RichText::new(&v.reason).size(BODY).color(t.text)).wrap());
     if let Some(url) = v.page_url.as_ref().filter(|u| !u.is_empty()) {
         attached(ui, c, url, "Open the review page ▸", "The review page", acts);

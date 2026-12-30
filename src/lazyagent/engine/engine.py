@@ -340,7 +340,7 @@ class Engine:
         # The user's approvals of PR heads, outside GitHub (R3d).
         self.owner_approvals = OwnerApprovals(self)
         self.review_commits = ReviewCommits(self)
-        # The reviewer agents and their verdicts on the user's draft PRs.
+        # The reviewer agents and their verdicts on the user's PRs.
         self.owner_review = OwnerReview(self)
         # The orchestrator as first responder: routing, presence, mandate,
         # caps, revert (engine/orchestrator.py); opt-in auto-delegation.
@@ -432,6 +432,7 @@ class Engine:
             self.actionables.open(actionables_path(self.repo_root))
             self.overlay.open(overlay_path(self.repo_root))
             self.owner_review.store.open(verdicts_path(self.repo_root), self.status.clock())
+            self.owner_review.clean()
             artifact_pages.prune(
                 self.repo_root, [s.get("artifact_url") for s in self.overlay.summaries.values()]
                 + self.owner_review.store.pages(),
@@ -1113,6 +1114,8 @@ class Engine:
         model: str | None = None,
         orch_id: str | None = None,
         role: str | None = None,
+        reviewer_note: str = "",
+        add_dirs: tuple[str, ...] = (),
     ) -> AgentInfo:
         """Start a new agent in a worktree (or the orchestrator, for
         ``kind="orchestrator"``, which runs in the repo root and ignores
@@ -1147,6 +1150,8 @@ class Engine:
         ``kind="reviewer"`` (engine/owner_review.py only): an agent that
         reads the worktree's PR. The notes of the agents that ended there
         stay, ``model`` goes to the CLI as it is, and it is not restorable.
+        ``reviewer_note`` goes after its system prompt; ``add_dirs``: what it
+        may read outside the worktree.
         """
         if notes_mode is not None and notes_mode not in NOTES_MODES:
             raise ValueError(f"Unknown notes mode: {notes_mode!r}")
@@ -1232,7 +1237,7 @@ class Engine:
                 permission_mode=mode,
                 resume_mode=resume_mode,
                 instruction=instruction,
-                system_prompt=REVIEWER_PROMPT if reviewer
+                system_prompt=REVIEWER_PROMPT + reviewer_note if reviewer
                 else worker_system_prompt(self.config, provider, instruction),
                 session_name=session_name,
                 env=env,
@@ -1241,6 +1246,7 @@ class Engine:
                 agent_token=token,
                 notes_path=self._notes_path(key, agent_id),
                 model=choice.model,
+                add_dirs=add_dirs,
             )
         except Exception:
             self._end_notes(self._notes_ids.pop((key, agent_id), None), keep=True)

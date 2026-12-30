@@ -24,7 +24,8 @@ is answered through the engine's ``review_reply`` method, as the
 
 A line ``verdict PR SHA VERDICT`` in its arguments is reported as a
 reviewer's (``review_verdict_report``), and ``verdict recorded`` (or
-``verdict refused: why``) is printed.
+``verdict refused: why``) is printed. With a line ``previous PATH``, the
+reason names the id of the verdict in that file.
 
 ``--paste`` turns bracketed paste (DECSET 2004) on at startup.
 ``--env=NAME`` prints ``env NAME=<value>`` (``<unset>`` when it is not set)
@@ -130,10 +131,14 @@ def review_replies(text: str) -> None:
 
 
 def report_verdict(text: str) -> None:
+    reason = "scripted"
+    if m := re.search(r"^previous (.+)$", text, re.M):
+        with open(m[1]) as f:
+            reason += f" after {json.load(f)['id']}"
     for number, sha, verdict in re.findall(r"^verdict (\d+) (\w+) (\w+)$", text, re.M):
         try:
             call("review_verdict_report", {
-                "pr": int(number), "head_sha": sha, "verdict": verdict, "reason": "scripted",
+                "pr": int(number), "head_sha": sha, "verdict": verdict, "reason": reason,
                 "ceiling": "AUTO_OK_POSSIBLE", "caller": os.environ["LAZYAGENT_AGENT_TOKEN"],
             })
             out("verdict recorded\r\n")

@@ -1410,7 +1410,8 @@ in Round?" from the engine.
 ### Risk-based owner review
 
 Not every draft needs the same look. With a reviewer agent on, a second agent
-reads each draft PR of yours before you do and says how closely to look.
+reads each draft PR of yours before you do and says how closely to look. It
+also reads what is pushed after you approved.
 
 ```toml
 # .lazyagent.toml
@@ -1429,7 +1430,8 @@ while the reviewer is on; a `worker_preamble` of your own has to ask for it too.
 
 **2. The engine starts a reviewer** in the same worktree, as another agent tab
 with a new session and notes of its own, when the PR is an open draft of
-yours, there is a summary, the head has no verdict and no approval of yours,
+yours (or a ready one with new commits after the head you approved), there is a
+summary, the head has no verdict and no approval of yours,
 no agent there is working (or says it works on in the background), and the
 worktree is clean and at the PR's head. Files your reviewer writes in the
 worktree must be ignored by git, or the tree is no longer clean. It counts as a
@@ -1439,12 +1441,29 @@ and waits for a slot when that is full; it neither counts in nor is stopped by
 
 - While it runs, lazyagent sends the branch's agent nothing: messages wait.
 - A new commit stops it, and its verdict is no longer accepted. So do your own
-  approval, and a PR that is no longer a draft.
+  approval, taking back the approval it counts from, and a PR that no longer
+  waits for you: closed, merged, or marked ready with nothing new since you
+  approved.
 - It is stopped once its verdict is in, or after `timeout_min`. One that ends
   without a verdict is tried once more on that head; one you stop is not.
 - Its token can only read, keep its own notes and report its verdict. That is
   lazyagent's side only: its terminal runs in the worktree's permission mode,
   so its instruction must say not to edit or push.
+
+**A second look reads only what is new** (a delta review):
+
+- On a **ready PR**, the commits after the head you approved. Clean merges of
+  the base alone start no review, as in `pr.commits_after_owner_approval`; nor
+  does a force push that dropped the approved head.
+- On a **draft**, the commits after the newest verdict on an ancestor of the
+  head, whatever it said. After a force push, or when that commit is not in your
+  local repository, the whole PR is reviewed.
+
+The engine tells the reviewer so in its system prompt. An `instruction` of yours
+can use `{review.since}` (the commit) and `{review.previous}` (the path of the
+previous verdict, a JSON file that goes when the run ends); both are empty when
+there is none. The verdict keeps `since` and `since_kind` (`approval` or
+`verdict`), and the desktop and `lazyagent status --why` say "delta since".
 
 **3. It reports a verdict** on that one commit, with `review_verdict_report`:
 
@@ -1483,8 +1502,9 @@ questions.
 
 **4. You take an `AUTO_OK` as seen** with `lazyagent pr seen <branch|#n>`: your
 approval of that head, marked as given on the verdict, told to the agent like
-any other. It is refused unless the head's verdict is `AUTO_OK`, there is a
-summary and the reviewer is on. Any other verdict: review, then approve. Any
+any other. On a ready PR it is your re-approval; nothing changes on GitHub. It
+is refused unless the head's verdict is `AUTO_OK`, there is a summary, the
+reviewer is on and, for a delta since your approval, that approval stands. Any other verdict: review, then approve. Any
 new head, a merge of the base too, makes a verdict stale.
 
 In the desktop's Home the line has the verdict as a badge, and its details a

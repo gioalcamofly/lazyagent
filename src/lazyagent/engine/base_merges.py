@@ -231,6 +231,12 @@ class BaseMerges:
             self._moves[key] = len(gained)
         return len(gained)
 
+    def is_ancestor(self, root: str, sha: str, head: str) -> bool:
+        """``sha`` is in ``head``'s history and is not ``head``, by what the
+        local repo has."""
+        return bool(root) and _is_sha(sha) and _is_sha(head) and sha != head \
+            and self._git(root, ["merge-base", "--is-ancestor", sha, head])[0] == 0
+
     def commits_since(self, root: str, since: str, head: str,
                       base: str) -> tuple[int, int, int] | None:
         """``(commits, clean base merges, those of them where only generated

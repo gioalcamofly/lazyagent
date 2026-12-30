@@ -337,6 +337,37 @@ fn diff_ready(h: &mut Harness<'static, App>) {
     panic!("no diff");
 }
 
+/// A delta review says from where it read, under the verdict, in the pane and
+/// on the full page; and the next step of a ready PR follows its verdict.
+#[test]
+fn a_delta_review_says_since_when_and_a_ready_pr_gets_its_next_step() {
+    let since = "abc1234def5678900000000000000000000000ff";
+    for (name, next) in [
+        ("auto-ok", "then take it as seen (⇧S)"),
+        ("focused", "Review the 3 critical paths of the PR #41, then approve it (⇧A)."),
+        ("not-ready", "The PR #41 is not ready for your review: it goes back to its agent."),
+    ] {
+        let (mut h, tx, _) = open(name, WIDE, true);
+        assert!(!has(&h, "delta since"), "{name}: a review of the whole PR");
+        for (kind, says) in [("approval", "your approval"), ("verdict", "previous verdict")] {
+            let mut row = serde_json::to_value(&h.state().state.status_rows[KEY]).unwrap();
+            row["pr"]["draft"] = json!(false);
+            (row["risk_review"]["verdict"]["since"], row["risk_review"]["verdict"]["since_kind"]) =
+                (json!(since), json!(kind));
+            tx.send(event("status.updated", json!({"row": row}))).unwrap();
+            h.run_steps(4);
+            let line = h.get_by_label(&format!("delta since abc1234 ({says})")).rect();
+            assert!(line.min.y > h.get_by_label("REVIEWER").rect().max.y, "{name}");
+        }
+        assert!(has(&h, next), "{name}");
+        assert_eq!(has(&h, SEEN), name == "auto-ok");
+        h.key_press(egui::Key::V);
+        h.run_steps(4);
+        assert!(h.state().state.home.page.is_some(), "{name}: the full page");
+        h.get_by_label("delta since abc1234 (previous verdict)");
+    }
+}
+
 #[test]
 fn a_critical_path_opens_the_diff_at_its_lines() {
     for split in [false, true] {
