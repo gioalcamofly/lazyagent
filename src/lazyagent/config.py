@@ -173,12 +173,13 @@ DEFAULT_REVIEWER_MODEL = "claude-sonnet-5-5"
 
 @dataclass
 class ReviewerConfig:
-    """``[review.reviewer]``: the agent that reads a draft PR before its owner
+    """``[review.reviewer]``: the agent that reads a PR before its owner
     does (engine/owner_review.py)."""
 
     enabled: bool = False
     # What it is started with; none, and no reviewer starts. Placeholders:
-    # {pr.number} {pr.url} {pr.head_sha} {pr.base} {item.branch}.
+    # {pr.number} {pr.url} {pr.head_sha} {pr.base} {item.branch}, and on a
+    # delta review {review.since} and {review.previous} (else empty).
     instruction: str = ""
     # A model alias or a full model id, passed to the CLI as it is: this is
     # the owner's own choice, so [agents] model_ceiling does not clamp it.

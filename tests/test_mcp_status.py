@@ -253,6 +253,46 @@ async def test_a_reviewer_reports_its_verdict_and_is_stopped(engine, monkeypatch
     assert engine.agent_ids(feat) == [worker.agent_id]
 
 
+async def test_a_delta_reviewer_reads_the_previous_verdict_and_reports(engine, monkeypatch):
+    """Whole: a second head is reviewed by a real process from the first
+    one's verdict, whose file it reads."""
+    from dataclasses import replace
+
+    feat, first = _reviewer_on(
+        engine, monkeypatch,
+        "verdict {pr.number} {pr.head_sha} AUTO_OK\nprevious {review.previous}\n{review.since}")
+    review, second = engine.owner_review, "b" * 40
+    monkeypatch.setattr(review._merges, "is_ancestor", lambda root, sha, head: sha != head)
+    review.store.records["repo:feat"] = {first: {
+        "id": "v0", "key": "repo:feat", "pr": 7, "sha": first, "at": engine.status.clock(),
+        "verdict": "NOT_READY", "reason": "r", "critical_paths": [], "questions": [],
+        "owner": {}}}
+    pr = engine.worktree_service._pr_infos[feat]
+    engine.worktree_service._pr_infos[feat] = replace(pr, head_sha=second)
+
+    async def head_sha(path):
+        return second
+
+    monkeypatch.setattr(engine, "head_sha", head_sha)
+    worker = await engine.spawn_agent(feat)
+    _as_agent(engine, worker, monkeypatch)
+    await mcp_server.status_report(summary="Did it")
+    engine.registry.states.setdefault(feat, {})[worker.agent_id] = AgentState(
+        status=AgentStatus.WAITING, agent_id=worker.agent_id)
+    records, files = review.store.records["repo:feat"], set()
+    for _ in range(200):
+        files |= {run.previous for run in review.runs.values()}
+        review.check(engine.status.clock())
+        if second in records and not review.runs:
+            break
+        await asyncio.sleep(0.05)
+    record = records[second]
+    assert (record["verdict"], record["reason"]) == ("AUTO_OK", "scripted after v0")
+    assert (record["since"], record["since_kind"]) == (first, "verdict")
+    [file] = files
+    assert file and not Path(file).parent.exists()
+
+
 async def test_a_reviewer_attaches_a_local_page_to_its_verdict(engine, monkeypatch, tmp_path):
     feat, sha = _reviewer_on(engine, monkeypatch, "wait")
     worker = await engine.spawn_agent(feat)

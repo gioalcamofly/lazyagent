@@ -274,9 +274,16 @@ pub fn next_step(c: &LineCtx, l: &Line) -> String {
             (_, "Review") if l.seen_sha().is_some() => {
                 "Read the summary, then take it as seen (⇧S), or review the PR yourself.".to_string()
             }
-            (_, "Review") => match &pr_name {
-                Some(p) => format!("Review the {p}, then approve it (⇧A)."),
-                None => "Review the work, then approve it.".to_string(),
+            (_, "Review") => match (&pr_name, l.risk().and_then(|r| r.verdict.as_ref()).filter(|v| !v.stale)) {
+                (Some(p), Some(v)) if v.verdict == "NOT_READY" => {
+                    format!("The {p} is not ready for your review: it goes back to its agent.")
+                }
+                (Some(p), Some(v)) if v.critical_paths > 0 => {
+                    let s = if v.critical_paths == 1 { "" } else { "s" };
+                    format!("Review the {} critical path{s} of the {p}, then approve it (⇧A).", v.critical_paths)
+                }
+                (Some(p), _) => format!("Review the {p}, then approve it (⇧A)."),
+                (None, _) => "Review the work, then approve it.".to_string(),
             },
             (_, "Merge") => match &pr_name {
                 Some(p) => format!("Merge {p} on GitHub."),

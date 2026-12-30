@@ -21,7 +21,7 @@ __all__ = [
 AGENT_KIND = "agent"
 ORCHESTRATOR_KIND = "orchestrator"
 SHELL_KIND = "shell"
-# Reads a worker's draft PR in the worker's worktree (engine/owner_review.py).
+# Reads a worker's PR in the worker's worktree (engine/owner_review.py).
 REVIEWER_KIND = "reviewer"
 
 

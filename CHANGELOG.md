@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Delta reviews: the reviewer agent also reads a ready PR of yours when commits
+  of its own come after the head you approved (clean merges of the base alone do
+  not count), and only those; and a draft's new head from its last verdict on,
+  or whole after a force push. `[review.reviewer] instruction` takes
+  `{review.since}` and `{review.previous}`; the verdict keeps `since` and
+  `since_kind`, shown by the REVIEWER card and `lazyagent status --why`. Taking
+  an `AUTO_OK` as seen on a ready PR is your re-approval of that head
 - `status_report` takes `artifact_path` with a summary, instead of
   `artifact_url`: a longer page as one local `.html` file. The engine keeps a
   copy that outlives the worktree, and Home's "Open the artifact" opens it in

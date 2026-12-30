@@ -1,5 +1,5 @@
-"""Risk-based owner review: a reviewer agent reads a draft PR before its
-owner does, and says how closely the owner has to look.
+"""Risk-based owner review: a reviewer agent reads a PR before its owner
+does, and says how closely the owner has to look.
 
 A worker finishes, opens its PR as a draft and reports a **summary**
 (``status_report summary``). With ``[review.reviewer] enabled``, the engine
@@ -10,12 +10,24 @@ then starts a **reviewer**: a second agent in the same worktree (kind
 
 - **When** (:meth:`OwnerReview._why_not`, then :meth:`OwnerReview._launch`,
   which reads the PR, the HEAD and the git status again): the PR is an open
-  draft of the user's; the worker reported a summary; the head has no
+  draft of the user's, or an open ready one with commits of its own after the
+  head the user approved; the worker reported a summary; the head has no
   verdict and no approval of the user's; no worker is mid-turn, holds the
   ball for its background work, or is being typed a letter; the worktree is
   clean and at the PR's head. One attempt per head, and one retry when it
   ended without a verdict. A reviewer the user stopped is not started again
   on that head. Attempts are kept, so an engine restart is one that ended.
+- **Delta** (:meth:`OwnerReview._since`): what was looked at already is not
+  read again. A run has ``since`` and ``since_kind``. ``approval``, on a ready
+  PR: the head the user approved. Commits after it are counted as in
+  ``pr.commits_after_owner_approval``, so clean merges of the base alone start
+  nothing; nor does a force push that dropped that head. ``verdict``, on a
+  draft: the newest verdict of any kind on an ancestor of the head; with none
+  (the first review, a force push, a commit not in the local repo) the whole
+  PR is reviewed. The engine appends :func:`delta_text` to the reviewer's
+  system prompt, and gives it the newest verdict on an ancestor as a JSON file
+  (0600, in a directory of the run's own under ``state_dir/reviews``), removed
+  when the run ends, or by the next engine. The verdict keeps both fields.
 - **What it is.** A new session with notes of its own; the worker's are left
   alone. It takes a slot from the limits on running agents, the project's
   share included; a full one uses up no attempt, and the row says which. The
@@ -26,7 +38,9 @@ then starts a **reviewer**: a second agent in the same worktree (kind
 - **While it runs** the mailbox holds the workers' letters (:meth:`holds`),
   so the tree it reads stays still. It is stopped once its verdict is in,
   after ``timeout_min``, when the PR's head (or the worktree's) moves, when
-  the PR stops being a draft waiting for the user, or when the user approves.
+  the PR no longer waits for the user (closed, merged, marked ready with
+  nothing new since an approval), or when the user approves, or takes back the
+  approval a delta counts from.
 - **Resume last** of the worker (:meth:`worker_conversation`): the CLI's last
   conversation in that directory may be the reviewer's, so once one ran there
   the worker's own is resumed by its id; when that is unknown, it is refused.
@@ -37,7 +51,9 @@ then starts a **reviewer**: a second agent in the same worktree (kind
   comments sent to the agent), ``revoked``; and the head that replaced it.
 - **Seen** (:meth:`seen`): the user takes an ``AUTO_OK`` without a review of
   their own. It is an owner approval of that head, marked ``seen_auto_ok``
-  with the verdict's id, and reaches the agent as any other.
+  with the verdict's id, and reaches the agent as any other. On a ready PR it
+  is their re-approval. A delta since an approval says nothing of what that
+  approval covered: once it is taken back, the verdict cannot be taken as seen.
 - **What the user made of it**, kept with the verdict, with no click of
   theirs. ``feedback``: each change they asked for, as the branch's agent
   reports it (``review_feedback``: the critical paths and questions it is
@@ -60,6 +76,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -110,7 +128,7 @@ REVIEWER_METHODS = frozenset({
 })
 
 SYSTEM_PROMPT = """\
-You were started by lazyagent as the reviewer of a draft pull request, in the \
+You were started by lazyagent as the reviewer of a pull request, in the \
 worktree of the agent that wrote it. The user reads your verdict to decide how \
 closely to look at the PR.
 - Read only: do not edit, commit, push, comment or message anyone. The \
@@ -130,11 +148,35 @@ def verdicts_path(repo_root: str) -> Path:
     return state_dir() / "verdicts" / f"{repo_digest(repo_root)}.json"
 
 
-def fill(template: str, pr: PrInfo, branch: str | None) -> str:
+def previous_dir(repo_root: str) -> Path:
+    """Where the running reviewers' previous verdicts are, a directory each."""
+    return state_dir() / "reviews" / repo_digest(repo_root)
+
+
+def delta_text(since: str, kind: str, previous: str) -> str:
+    """What the system prompt of a delta review adds."""
+    what = "the owner's approval" if kind == "approval" else "the previous verdict"
+    text = (f"Delta review: review only the commits after {since[:12]} ({what}); "
+            f"pass --since {since} to owner-review-gate.")
+    if previous:
+        text += (f" The previous verdict is in {previous} (JSON): keep its open questions and "
+                 "critical paths that the delta does not settle, and say which ones it settles.")
+    return text + "\n"
+
+
+def delta_label(record: dict[str, Any]) -> str:
+    """`` · delta since <sha12> (<kind>)``; "" for a review of the whole PR."""
+    since = record.get("since")
+    return f" · delta since {since[:12]} ({record['since_kind']})" if since else ""
+
+
+def fill(template: str, pr: PrInfo, branch: str | None, since: str = "",
+         previous: str = "") -> str:
     """The instruction with its placeholders; any other brace is the user's."""
     for name, value in (("{pr.number}", pr.number), ("{pr.url}", pr.url),
                         ("{pr.head_sha}", pr.head_sha), ("{pr.base}", pr.base_ref),
-                        ("{item.branch}", branch)):
+                        ("{item.branch}", branch), ("{review.since}", since),
+                        ("{review.previous}", previous)):
         template = template.replace(name, str(value or ""))
     return template
 
@@ -168,6 +210,11 @@ class Run:
     listed: str | None
     started_at: float
     attempt: int
+    # A delta review's start and what it is (approval, verdict); "": whole.
+    since: str = ""
+    since_kind: str = ""
+    # The previous verdict's file, in a directory of its own; "": none.
+    previous: str = ""
     reported: bool = False
 
 
@@ -412,12 +459,31 @@ class OwnerReview:
 
     # --- When ---
 
-    def _waits_for_owner(self, pr: PrInfo | None) -> bool:
-        """An open draft of the user's."""
+    def _waits_for_owner(self, key: str, pr: PrInfo | None) -> bool:
+        """An open PR of the user's: a draft, or a ready one with commits of
+        its own after the head they approved."""
         from lazyagent.engine.rules.facts import _mine
 
-        return pr is not None and pr.state == "OPEN" and pr.is_draft is True \
-            and bool(pr.head_sha) and _mine(pr, self._engine.review_requests.viewer) is True
+        if pr is None or pr.state != "OPEN" or not pr.head_sha \
+                or _mine(pr, self._engine.review_requests.viewer) is not True:
+            return False
+        if pr.is_draft is not False:
+            return pr.is_draft is True
+        fact = self._engine.owner_approvals.fact(key, pr)
+        return fact is not None and fact.state == "counted" and bool(fact.after)
+
+    async def _since(self, key: str, pr: PrInfo) -> tuple[str, str, dict[str, Any] | None]:
+        """``(since, since_kind, previous verdict)`` of a review of ``pr``
+        that waits for the user (see the module docstring)."""
+        fact = self._engine.owner_approvals.fact(key, pr)
+        older = sorted((r for r in self.store.records.get(key, {}).values()
+                        if r["pr"] == pr.number), key=lambda r: r["at"], reverse=True)
+        root = self._engine.repo_root or ""
+        previous = await asyncio.to_thread(lambda: next(
+            (r for r in older if self._merges.is_ancestor(root, r["sha"], pr.head_sha)), None))
+        if not pr.is_draft and fact is not None:
+            return fact.sha, "approval", previous
+        return (previous["sha"], "verdict", previous) if previous else ("", "", None)
 
     def _approved(self, key: str, pr: PrInfo) -> bool:
         fact = self._engine.owner_approvals.fact(key, pr)
@@ -472,7 +538,7 @@ class OwnerReview:
                 continue
             self._note_stale(key, pr)
             if not self.enabled or key in self.runs or key in self._launching \
-                    or not self._waits_for_owner(pr) \
+                    or not self._waits_for_owner(key, pr) \
                     or self.store.of_head(key, pr) is not None \
                     or self._why_not(key, wt.path, pr, now):
                 continue
@@ -516,18 +582,21 @@ class OwnerReview:
         head = ""
         try:
             pr = await engine.worktree_service.ensure_pr_info(path, refresh=True)
-            if engine.status.path_of(key) != path or not self._waits_for_owner(pr) \
+            if engine.status.path_of(key) != path or not self._waits_for_owner(key, pr) \
                     or self.store.of_head(key, pr) is not None:
                 return
             head = pr.head_sha
+            since = await self._since(key, pr)
             why = await self._tree(path, head)
             now = engine.status.clock()
             # Again: git and GitHub took their time.
+            if not self._waits_for_owner(key, pr):
+                return
             why = self._why_not(key, path, pr, now) or why
             if why:
                 self._refused[key] = (head, why, now + RETRY_AFTER)
                 return
-            await self._start(key, path, pr, now)
+            await self._start(key, path, pr, now, *since)
         except ValueError as e:
             log.warning("no reviewer started on %s: %s", key, e)
             self._failed(key, head, str(e))
@@ -552,7 +621,27 @@ class OwnerReview:
             return f"the worktree has {n} uncommitted file{'s' if n != 1 else ''}"
         return ""
 
-    async def _start(self, key: str, path: str, pr: PrInfo, now: float) -> None:
+    def _write_previous(self, record: dict[str, Any] | None) -> str:
+        """``record`` in a file of the run's own; "" with none."""
+        if record is None:
+            return ""
+        root = previous_dir(self._engine.repo_root or "")
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = Path(tempfile.mkdtemp(dir=root)) / "previous-verdict.json"
+        _atomic_write(path, json.dumps(record, indent=1, sort_keys=True).encode())
+        return str(path)
+
+    @staticmethod
+    def _drop_previous(path: str) -> None:
+        if path:
+            shutil.rmtree(Path(path).parent, ignore_errors=True)
+
+    def clean(self) -> None:
+        """The engine starts: what an earlier one's runs left."""
+        shutil.rmtree(previous_dir(self._engine.repo_root or ""), ignore_errors=True)
+
+    async def _start(self, key: str, path: str, pr: PrInfo, now: float, since: str,
+                     kind: str, previous: dict[str, Any] | None) -> None:
         from lazyagent.engine.methods import SpawnCapRefused
 
         engine = self._engine
@@ -565,22 +654,30 @@ class OwnerReview:
             return
         tries = self._attempt(key, pr.head_sha, now)
         self._keep_worker(path, now)
+        file = ""
         try:
+            file = self._write_previous(previous)
             info = await engine.spawn_agent(
-                path, fill(self.config.instruction, pr, wt.branch if wt is not None else None),
+                path, fill(self.config.instruction, pr, wt.branch if wt is not None else None,
+                           since, file),
                 kind=REVIEWER_KIND, permission_mode=engine.autodelegate.permissions(path),
-                model=self._model())
+                model=self._model(),
+                reviewer_note=delta_text(since, kind, file) if since else "",
+                # It is outside the worktree: read with no permission asked.
+                add_dirs=(str(Path(file).parent),) if file else ())
         except BaseException:
+            self._drop_previous(file)
             caps.release(reserved)
             raise
         caps.done(reserved)
         self.sessions.add(info.session_id)
         self._refused.pop(key, None)
         self.runs[key] = Run(key, path, info.agent_id, info.session_id, pr.number, pr.head_sha,
-                             getattr(wt, "head", None), now, tries["count"])
+                             getattr(wt, "head", None), now, tries["count"], since, kind, file)
         again = " again" if tries["count"] > 1 else ""
+        delta = delta_label({"since": since, "since_kind": kind})
         self._add(key, "reviewer",
-                  f"reviewer started{again}: agent {info.agent_id} on {pr.head_sha[:7]}",
+                  f"reviewer started{again}: agent {info.agent_id} on {pr.head_sha[:7]}{delta}",
                   pr.head_sha)
 
     def _model(self) -> str | None:
@@ -642,11 +739,18 @@ class OwnerReview:
             self._end(run, f"new commit {wt.head[:7]} in the worktree", "stopped")
         elif pr is not None and self._approved(run.key, pr):
             self._end(run, "you approved this head", "stopped")
-        elif pr is not None and not self._waits_for_owner(pr):
-            self._end(run, "the PR no longer waits for you as a draft", "stopped")
+        elif run.since_kind == "approval" and not self._stands(run.key, run.since):
+            self._end(run, f"you took back your approval of {run.since[:7]}", "stopped")
+        elif pr is not None and (pr.state != "OPEN" if run.since_kind == "approval"
+                                 else not self._waits_for_owner(run.key, pr)):
+            self._end(run, "the PR no longer waits for you", "stopped")
         elif now - run.started_at >= minutes * 60:
             self._end(run, f"no verdict in {minutes} min", "stopped")
             self._no_verdict(run, f"it gave no verdict in {minutes} min")
+
+    def _stands(self, key: str, sha: str) -> bool:
+        """Whether the user's approval is of ``sha``."""
+        return (self._engine.overlay.owner_approvals.get(key) or {}).get("sha") == sha
 
     def _end(self, run: Run, why: str = "", what: str = "") -> None:
         """Stop ``run``'s agent; its verdict is not accepted any more."""
@@ -655,6 +759,7 @@ class OwnerReview:
         self.runs.pop(run.key, None)
         if engine.get_agent(run.path, run.agent_id) is not None:
             engine._stop_agent(run.path, run.agent_id)
+        self._drop_previous(run.previous)
         if why:
             self._add(run.key, "reviewer", f"reviewer {what}: {why}", run.head)
         engine.status.mark_dirty()
@@ -674,6 +779,7 @@ class OwnerReview:
         if run is None:
             return
         del self.runs[run.key]
+        self._drop_previous(run.previous)
         if run.reported:
             return
         if data.get("stopped"):
@@ -812,6 +918,8 @@ class OwnerReview:
                          "conversation_id": getattr(session, "conversation_id", None)},
             "started_at": run.started_at, "attempt": run.attempt, "owner": {},
         }
+        if run.since:
+            record.update(since=run.since, since_kind=run.since_kind)
         self.store.next_id += 1
         self.store.records.setdefault(run.key, {})[run.head] = record
         self.store.save()
@@ -956,6 +1064,11 @@ class OwnerReview:
             if record["verdict"] != AUTO_OK:
                 raise ValueError(f"The verdict is {record['verdict']}, not {AUTO_OK}: "
                                  "review the PR, then approve it")
+            if record.get("since_kind") == "approval" and not (
+                    self._stands(key, record["since"]) or self._stands(key, record["sha"])):
+                raise ValueError(f"The verdict is only of what came after {record['since'][:7]}, "
+                                 "and your approval of that no longer stands: review the PR, "
+                                 "then approve it")
             return {"seen_auto_ok": True, "verdict_id": record["id"]}
 
         return await self._engine.owner_approvals.approve(key, source=source, sha=sha,
@@ -988,14 +1101,15 @@ class OwnerReview:
                now: float) -> dict[str, Any] | None:
         """The row's ``risk_review``; None when there is nothing to say."""
         record = self.store.latest(key, pr)
-        waits = self.enabled and path is not None and self._waits_for_owner(pr)
+        waits = self.enabled and path is not None and self._waits_for_owner(key, pr)
         if record is None and not waits:
             return None
         current = record is not None and record["sha"] == pr.head_sha
         out: dict[str, Any] = {"state": "stale", "text": "", "verdict": None, "seen_ok": False}
         run = self.runs.get(key)
         if current:
-            out.update(state="verdict", text=f"{record['verdict']}: {record['reason']}")
+            out.update(state="verdict",
+                       text=f"{record['verdict']}: {record['reason']}{delta_label(record)}")
         elif run is not None:
             out.update(state="running", text=self._run_text(run), agent_id=run.agent_id,
                        started_at=run.started_at)
@@ -1016,6 +1130,8 @@ class OwnerReview:
                                   questions=len(record["questions"]),
                                   overrides=record.get("overrides") or [],
                                   page_url=record.get("page_url"))
+            if record.get("since"):
+                out["verdict"].update(since=record["since"], since_kind=record["since_kind"])
             if record.get("feedback"):
                 out["verdict"]["feedback"] = len(record["feedback"])
             if record.get("owner_outcome"):

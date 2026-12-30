@@ -1385,6 +1385,15 @@ async def _():
     return await _call(_reviewed_engine(), "owner_seen", {"key": "docs-index"})
 
 
+@case("rules_explain/risk_review_delta")
+async def _():
+    engine = _reviewed_engine()
+    run = engine.owner_review.runs["repo:docs-index"]
+    run.since, run.since_kind = "d" * 40, "verdict"
+    await _call(engine, "review_verdict_report", VERDICT)
+    return await _call(engine, "rules_explain", {"key": "repo:docs-index"})
+
+
 @case("rules_explain/risk_review")
 async def _():
     engine = _reviewed_engine()

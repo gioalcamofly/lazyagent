@@ -827,6 +827,12 @@ pub struct RiskVerdict {
     /// `file://`: the engine's copy of the page the reviewer attached.
     #[serde(default)]
     pub page_url: Option<String>,
+    /// A delta review: only the commits after this one were reviewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// What `since` is: `approval` (the user's) · `verdict` (the previous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_kind: Option<String>,
 }
 
 /// A verdict in full, as the engine keeps it.
