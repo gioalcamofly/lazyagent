@@ -17,6 +17,7 @@ from lazyagent.config import Config, EngineConfig
 from lazyagent.engine import manifest as mf
 from lazyagent.engine.engine import ORCHESTRATOR_KEY, Engine
 from lazyagent.engine.events import EngineEvent
+from lazyagent.engine.notes import NotesStore
 from lazyagent.models import PrInfo
 from lazyagent.protocol import validation
 from tests.engine.fakes import fake_agent_provider, make_engine, worktree
@@ -134,6 +135,44 @@ async def test_an_approval_restores_the_branchs_agent_and_is_typed_to_it(world):
     await _until(told)
     await _until(lambda: "Owner approval: PR #7" in session.screen_text())
     assert second.list_restorable() == []
+
+
+async def test_an_approval_starts_a_new_agent_where_the_last_one_was_stopped(world):
+    engine = world.engine()
+    engine.notes = NotesStore(world.tmp / "notes")
+    feat = str(world.feat)
+    a1 = await engine.spawn_agent(feat, "hello")
+    observer = engine.get_session(feat, a1.agent_id)._observer
+    observer.conversation_id, observer.first_prompt = "conv-a1", "hello"
+    engine.poll_agents()
+    notes_id = engine.notes_id(feat, a1.agent_id)
+    engine.notes.append(notes_id, "Pending", "- merge it", "agent")
+    engine.stop_agent(feat, a1.agent_id, notes="keep")
+    assert engine.list_restorable() == []
+
+    engine.worktree_service.github.set_installed(False)
+    engine.worktree_service._pr_infos[feat] = PrInfo(
+        7, "Feat", "OPEN", [], head_sha="a" * 40, base_ref="main")
+    key = "repo:feat"
+    out = await engine.owner_approvals.approve(key, source="home")
+    assert out["delivery"]["text"] == "an agent is being started to hear it"
+    await _until(lambda: engine.worker_ids(feat))
+    [agent_id] = engine.worker_ids(feat)
+    session = engine.get_session(feat, agent_id)
+    assert "--resume conv-a1" in session.command
+    assert engine.notes_id(feat, agent_id) == notes_id
+    await _until(lambda: "your turn>" in session.screen_text())
+    with session._observer._log_path.open("a") as hooks:
+        hooks.write(json.dumps({"hook_event_name": "SessionStart", "source": "resume"}) + "\n")
+
+    def told() -> bool:
+        engine.poll_agents()
+        engine.first_responder.check(engine.status.clock())
+        engine.owner_approvals.delivery.check(engine.status.clock())
+        return engine.owner_approvals.of_key(key)["delivery"]["state"] == "sent"
+
+    await _until(told)
+    await _until(lambda: "Owner approval: PR #7" in session.screen_text())
 
 
 async def test_a_restart_offers_and_restores_the_running_agents(world):

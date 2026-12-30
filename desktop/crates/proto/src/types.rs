@@ -685,6 +685,10 @@ pub struct StatusRow {
     /// skipped: eval-suite is on the skip list" (I4g; absent otherwise).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_delegate: Option<String>,
+    /// The user's approval of the PR reached no agent, and none will hear it
+    /// unless they act (absent otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_unheard: Option<ApprovalUnheard>,
     /// The linked feeder work item's project (feature `work_items`; absent
     /// when no feeder item is linked, and on older engines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2047,6 +2051,14 @@ pub struct OwnerApproval {
     /// The rest as sent (branch, agent_id, after, merges, …).
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
+}
+
+/// An approval no agent will hear: `sha` is the approved commit, `text`
+/// says why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalUnheard {
+    pub sha: String,
+    pub text: String,
 }
 
 /// An approval on its way to the branch's agent.

@@ -143,6 +143,8 @@ enum Act {
     OwnerApprove(Line),
     /// Take the reviewer's AUTO_OK of the head shown as seen.
     TakeSeen(Line),
+    /// Start an agent to hear the approval that reached none.
+    StartToHear(Line),
     /// The worktree's diff, at a file and its lines.
     DiffAt(Line, String, Option<(u32, u32)>),
     /// Read the line's verdict again (its key).
@@ -1319,6 +1321,21 @@ impl State {
         self.record_approval(line, a.sha, "owner_approve");
     }
 
+    /// "Start agent" on a line whose approval reached no agent: the engine
+    /// starts one there and tells it.
+    pub fn start_to_hear(&mut self, line: &Line) {
+        let Some(sha) = line.approval_unheard().map(|u| u.sha.clone()) else { return };
+        let params = json!({"key": line.key, "sha": sha, "source": "home", "start_agent": true});
+        self.conn.request("owner_approve", params, |s, reply| match reply {
+            Ok(v) => {
+                s.fetch_inbox();
+                let told = v["delivery"]["text"].as_str().unwrap_or("an agent is being started");
+                s.toast(Severity::Info, format!("Your approval: {told}"));
+            }
+            Err(e) => s.toast(Severity::Error, format!("No agent started: {e}")),
+        });
+    }
+
     /// Records the user's approval of `sha` with `method`: `owner_approve`
     /// (they reviewed it), or `owner_seen` (they take the reviewer's
     /// `AUTO_OK`). The row then moves on, with an Undo.
@@ -2228,6 +2245,7 @@ impl State {
                 Act::Pass(l) => s.pass_line(&l),
                 Act::OwnerApprove(l) => s.approve_head(&l),
                 Act::TakeSeen(l) => s.take_seen(&l),
+                Act::StartToHear(l) => s.start_to_hear(&l),
                 Act::DiffAt(l, path, lines) => s.open_diff_at(&l, &path, lines),
                 Act::RiskAgain(key) => drop(s.risks.remove(&key)),
                 Act::TakeBack(l) => s.take_back(&l),
@@ -3574,6 +3592,11 @@ fn detail_buttons(c: &LineCtx, l: &Line) -> Vec<Button> {
         // where the head waits for it; ⇧A works on every approvable line.
         let mut b = button("Approve  (⇧A)", Act::OwnerApprove(l.clone()));
         b.hover = Some("You reviewed this head: only commits after it bring the review back");
+        buttons.push(b);
+    }
+    if l.approval_unheard().is_some() {
+        let mut b = button("Start agent", Act::StartToHear(l.clone()));
+        b.hover = Some("No agent heard your approval: start one in this worktree and tell it");
         buttons.push(b);
     }
     if l.place.is_some() {

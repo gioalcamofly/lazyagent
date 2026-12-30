@@ -2352,7 +2352,9 @@ class EngineMethods:
         orchestrator is refused, approval is the owner's); with no token
         (the user's): key (a row key, a branch or ``#<PR number>``), sha
         (the head the user saw: refused when it moved), source (home | cli);
-        the item's agent is told (engine/approval_delivery.py)."""
+        the item's agent is told (engine/approval_delivery.py). With
+        start_agent (true) and sha, that of a row's ``approval_unheard``:
+        nothing is approved, an agent is started to hear that approval."""
         role, _ = self._caller(params)
         approvals = self._engine.owner_approvals
         if role == ORCHESTRATOR_BY or self._project_caller(self._caller(params)[1]):
@@ -2364,6 +2366,11 @@ class EngineMethods:
         source = params.get("source", "home")
         if source not in ("home", "cli"):
             raise ValueError("source must be home or cli")
+        start = params.get("start_agent", False)
+        if type(start) is not bool:
+            raise ValueError("start_agent must be a boolean")
+        if start:
+            return approvals.start_agent(self._approval_key(params), params.get("sha"))
         return await approvals.approve(self._approval_key(params), source=source,
                                        sha=params.get("sha"), note=params.get("note", ""))
 

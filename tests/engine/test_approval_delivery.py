@@ -6,6 +6,8 @@ agents are fakes: what would be typed is recorded, nothing runs."""
 from __future__ import annotations
 
 import asyncio
+import json
+import tempfile
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -15,12 +17,15 @@ from lazyagent.config import Config, InboxConfig, OrchestratorConfig, load_confi
 from lazyagent.engine.methods import EngineMethods
 from lazyagent.engine.overlay import Overlay
 from lazyagent.models import AgentState, AgentStatus, PrInfo
+from lazyagent.protocol import validation
 from tests.engine.fakes import add_session, make_engine, worktree
 
 pytestmark = pytest.mark.asyncio
 
 NOW = 1_800_000_000.0
-FEAT = "/tmp/repo-feat"
+# A real directory: no agent is started where there is none.
+_DIR = tempfile.TemporaryDirectory()
+FEAT = _DIR.name
 KEY = "repo:feat"
 HEAD, NEXT = "a" * 40, "b" * 40
 
@@ -46,6 +51,7 @@ class Rig:
             self.sent.append((agent_id, text))
 
         self.engine.send_agent_input = send
+        self.spawns()  # never a real CLI
         self.head(HEAD)
         for agent_id in agents:
             self.start(agent_id)
@@ -93,6 +99,30 @@ class Rig:
         self.engine.restore_agents = restore
         return asked
 
+    def spawns(self, status: str = "waiting", fail: str = "") -> list[dict]:
+        """Fakes ``spawn_agent``: what each call asked for."""
+        asked: list[dict] = []
+
+        async def spawn(path, instruction=None, **kw):
+            assert path == FEAT and instruction is None
+            asked.append(kw)
+            await asyncio.sleep(0)
+            if fail:
+                raise ValueError(fail)
+            agent_id = f"n{len(asked)}"
+            self.start(agent_id, status)
+            return SimpleNamespace(agent_id=agent_id)
+
+        self.engine.spawn_agent = spawn
+        return asked
+
+    def unheard(self):
+        self.engine.status.mark_dirty()
+        row = self.engine.status.compute()[KEY]
+        validation.validate_event("status.updated", {"row": json.loads(json.dumps(row))},
+                                  strict=True)
+        return row.get("approval_unheard")
+
     async def approve(self, **kw):
         out = await self.methods.owner_approve({"key": KEY, "source": "home", **kw})
         await self.settle()
@@ -128,7 +158,7 @@ class Rig:
 async def test_two_presses_during_the_pr_read_are_one_approval():
     """Approve reads the PR again first; a second press meanwhile waited for
     the same read, and both were recorded at the same second."""
-    rig = Rig()
+    rig = Rig(Config(inbox=InboxConfig(approvals_wake_agent=False)))
     read = asyncio.Event()
 
     async def slow(path, *, refresh=False):
@@ -262,13 +292,15 @@ async def test_a_waiting_approval_survives_an_engine_restart(tmp_path):
 
 
 async def test_no_agent_at_all_sends_nothing_and_the_row_says_so():
-    rig = Rig()
+    rig = Rig(Config(inbox=InboxConfig(approvals_wake_agent=False)))
     out = await rig.approve()
     assert out["delivery"] == {"state": "none", "agent_id": None, "at": None,
                                "text": "no agent here to tell"}
     rig.engine.status.flush()
     assert rig.engine.status.row(KEY)["last_step"]["text"] == \
         "you approved aaaaaaa: no agent here to tell"
+    assert rig.unheard() == {
+        "sha": HEAD, "text": "your approval of aaaaaaa reached no agent: no agent here to tell"}
     # One started later has its own instruction; approving again tells it.
     rig.start("a1")
     await rig.step()
@@ -483,13 +515,193 @@ async def test_a_revoke_of_an_approval_not_told_wakes_nobody():
     assert asked == [] and rig.sent == [] and rig.engine.overlay.owner_revokes == {}
 
 
-async def test_nobody_to_restore_is_as_before():
+# --- nobody to restore: a new one ---
+
+
+async def test_nobody_to_restore_starts_a_new_agent_and_tells_it():
     rig = Rig()
     rig.restorable()
-    asked = rig.restores()
+    asked, spawned = rig.restores(), rig.spawns("running")
+    out = await rig.approve()
+    assert out["delivery"]["text"] == "an agent is being started to hear it"
+    assert asked == [] and len(spawned) == 1 and rig.sent == []
+    assert spawned[0]["resume_mode"].value == "new"
+    assert rig.delivery()["text"] == "agent n1 gets it when its turn is over"
+    rig.status("n1", "waiting")
+    await rig.step()
+    await rig.step()
+    [(agent, text)] = rig.sent
+    assert agent == "n1" and text.startswith("Owner approval: PR #7")
+    assert rig.texts() == ["you approved aaaaaaa", "agent n1 started to hear the approval",
+                           "agent n1 was told you approved aaaaaaa"]
+    assert len(spawned) == 1 and rig.unheard() is None
+    caps = rig.engine.spawn_caps
+    assert (len(caps._spawns), caps._pending) == (1, 0)
+
+
+@pytest.mark.parametrize("last, mode, provider, conversation", [
+    (("claude", "conv-1"), "last", "claude", "conv-1"),
+    (("claude", None), "new", "claude", None),
+    (("codex", None), "last", "codex", None)])
+async def test_the_new_agent_takes_up_what_the_last_one_left(last, mode, provider, conversation):
+    rig = Rig()
+    rig.engine.overlay.note_agent(KEY, FEAT, "a1", last[1], last[0])
+    [spawned] = await _spawned_by_approval(rig)
+    assert spawned["resume_mode"].value == mode
+    assert (spawned["provider_name"], spawned["resume_conversation"]) == (provider, conversation)
+
+
+async def _spawned_by_approval(rig: Rig) -> list[dict]:
+    spawned = rig.spawns()
+    await rig.approve()
+    return spawned
+
+
+async def test_the_last_agents_conversation_is_kept_over_a_restart(tmp_path):
+    rig = Rig()
+    overlay = rig.engine.overlay
+    overlay.note_agent(KEY, FEAT, "a1", None, "claude")
+    overlay.note_agent(KEY, FEAT, "a1", "conv-1")
+    overlay.note_agent(KEY, FEAT, "a0", "conv-0")  # an older one, still polled
+    overlay.note_agent(KEY, FEAT, "a2", None, "claude")  # it never had a prompt
+    overlay._path = tmp_path / "status.json"
+    overlay.save()
+    again = Overlay(rig.engine)
+    again.open(tmp_path / "status.json")
+    assert again.last_agents[KEY] == {"path": FEAT, "agent": "a2", "provider": "claude",
+                                      "conversation": "conv-1"}
+
+
+async def test_a_full_cap_starts_nobody_until_the_user_does():
+    rig = Rig(Config(orchestrator=OrchestratorConfig(max_spawns_per_day=1)))
+    caps = rig.engine.spawn_caps
+    caps.done(caps.reserve(rig.engine))
+    spawned = rig.spawns()
+    await rig.approve()
+    await rig.step()
+    assert spawned == [] and rig.delivery()["state"] == "gone"
+    text = rig.delivery()["text"]
+    assert text.startswith("no agent here to tell (not started: ")
+    assert "max_spawns_per_day = 1" in text
+    assert rig.unheard() == {"sha": HEAD,
+                             "text": f"your approval of aaaaaaa reached no agent: {text}"}
+    # Start agent: the user's own, so the cap does not count.
+    out = await rig.approve(sha=HEAD, start_agent=True)
+    assert out["delivery"]["text"] == "an agent is being started to hear it"
+    assert len(spawned) == 1 and [a for a, _ in rig.sent] == ["n1"]
+    assert rig.unheard() is None and len(caps._spawns) == 1
+    # Heard: another press starts nobody.
+    await rig.approve(sha=HEAD, start_agent=True)
+    assert len(spawned) == 1 and len(rig.sent) == 1
+
+
+async def test_start_agent_needs_the_standing_approval_and_a_worktree(monkeypatch):
+    rig = Rig(Config(inbox=InboxConfig(approvals_wake_agent=False)))
+    rig.spawns()
+    with pytest.raises(ValueError, match="no approval"):
+        await rig.approve(sha=HEAD, start_agent=True)
+    await rig.approve()
+    with pytest.raises(ValueError, match="no approval"):
+        await rig.approve(sha=NEXT, start_agent=True)
+    monkeypatch.setattr("lazyagent.engine.approval_delivery.os.path.isdir", lambda p: False)
+    with pytest.raises(ValueError, match="no worktree"):
+        await rig.approve(sha=HEAD, start_agent=True)
+    monkeypatch.undo()
+    # Waking is off, but the user asked.
+    await rig.approve(sha=HEAD, start_agent=True)
+    assert [a for a, _ in rig.sent] == ["n1"]
+
+
+async def test_a_start_that_fails_is_tried_once_and_said():
+    rig = Rig()
+    spawned = rig.spawns(fail="no such CLI")
+    await rig.approve()
+    await rig.step()
+    await rig.step()
+    assert len(spawned) == 1 and rig.sent == []
+    assert rig.delivery()["text"] == "no agent here to tell (not started: no such CLI)"
+    assert rig.texts()[-1] == "no agent started: no such CLI"
+    assert "not started: no such CLI" in rig.unheard()["text"]
+    assert (rig.engine.spawn_caps._spawns, rig.engine.spawn_caps._pending) == ([], 0)
+
+
+async def test_a_new_agent_that_ends_untold_is_not_replaced_and_starts_afresh_on_request():
+    rig = Rig()
+    rig.engine.overlay.note_agent(KEY, FEAT, "a1", "conv-lost", "claude")
+    spawned = rig.spawns("running")
+    await rig.approve()
+    rig.stop("n1")
+    await rig.step()
+    await rig.step()
+    assert len(spawned) == 1 and "reached no agent" in rig.unheard()["text"]
+    await rig.approve(sha=HEAD, start_agent=True)
+    assert [s["resume_mode"].value for s in spawned] == ["last", "new"]
+
+
+@pytest.mark.parametrize("change, state", [
+    ({"sha": NEXT}, "moved"), ({"sha": HEAD, "state": "MERGED"}, "closed")])
+async def test_a_head_that_moved_or_a_pr_that_ended_starts_nobody(change, state):
+    rig = Rig()
+    spawned = rig.spawns()
+    rig.engine._restoring = True
+    await rig.approve()
+    rig.engine._restoring = False
+    rig.counts[(HEAD, NEXT)] = (1, 0, 0)
+
+    async def read(path, *, refresh=False):
+        rig.head(**change)
+        return rig.engine.worktree_service.pr_info(path)
+
+    rig.engine.worktree_service.ensure_pr_info = read
+    await rig.step()
+    await rig.step()
+    assert spawned == [] and rig.sent == [] and rig.delivery()["state"] == state
+    assert rig.texts()[-1].startswith("its agent was not told") and rig.unheard() is None
+
+
+async def test_no_worktree_on_disk_starts_nobody(monkeypatch):
+    monkeypatch.setattr("lazyagent.engine.approval_delivery.os.path.isdir", lambda p: False)
+    rig = Rig()
+    spawned = rig.spawns()
     out = await rig.approve()
     await rig.step()
-    assert asked == [] and out["delivery"]["text"] == "no agent here to tell"
+    assert spawned == [] and out["delivery"]["state"] == "none"
+
+
+async def _again(rig: Rig, path) -> Rig:
+    """The next engine, on what ``rig``'s left on disk."""
+    rig.engine.overlay._path = path
+    rig.engine.overlay.save()
+    again = Rig()
+    again.engine.overlay = Overlay(again.engine)
+    again.engine.overlay.open(path)
+    return again
+
+
+async def test_the_one_start_is_kept_over_an_engine_restart(tmp_path):
+    rig = Rig()
+    rig.engine._restoring = True  # the engine ends before it could try
+    await rig.approve()
+    second = await _again(rig, tmp_path / "status.json")
+    spawned = second.spawns("running")
+    await second.step()
+    assert len(spawned) == 1 and second.sent == []
+    # It ends between the start and the delivery: no second try.
+    third = await _again(second, tmp_path / "status.json")
+    spawned = third.spawns()
+    await third.step()
+    await third.step()
+    assert spawned == [] and third.sent == [] and third.unheard() is not None
+
+
+async def test_a_revoke_starts_nobody():
+    rig = Rig(None, "a1")
+    await rig.approve()
+    rig.stop("a1")
+    spawned = rig.spawns()
+    await rig.revoke()
+    await rig.step()
+    assert spawned == [] and len(rig.sent) == 1
 
 
 async def test_waking_can_be_turned_off(tmp_path):

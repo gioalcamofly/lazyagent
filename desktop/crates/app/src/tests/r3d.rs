@@ -196,6 +196,40 @@ fn approve_says_where_its_delivery_stands_and_so_does_why() {
 }
 
 #[test]
+fn an_approval_no_agent_heard_says_so_and_starts_one() {
+    let (app, tx) = engine_home(&caps());
+    let mut h = harness(app);
+    let calls = fake_engine(&h, |m, _| {
+        let mut a = approval("head");
+        a["delivery"] = json!({"state": "gone", "agent_id": null, "at": null,
+                               "text": "an agent is being started to hear it"});
+        (m == "owner_approve").then_some(a)
+    });
+    let text = "your approval of 3f2a9c1 reached no agent: no agent here to tell (not started: full)";
+    let mut row = status_row("fix", "in_flight", None, "agent", "draft PR", 600.0);
+    tx.send(event("status.updated", json!({"row": row}))).unwrap();
+    settle(&mut h);
+    assert_eq!(h.query_all_by_label_contains("no agent heard your approval").count(), 0);
+    row["approval_unheard"] = json!({"sha": HEAD, "text": text});
+    tx.send(event("status.updated", json!({"row": row}))).unwrap();
+    settle(&mut h);
+    // On the card, before it is opened.
+    assert!(h.query_all_by_label_contains("no agent heard your approval").count() >= 1);
+    select(&mut h, "fix");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_label(text);
+    h.get_by_label("Start agent").click();
+    h.run_steps(3);
+    assert_eq!(
+        calls_of(&calls, "owner_approve"),
+        [json!({"key": "repo:fix", "sha": HEAD, "source": "home", "start_agent": true})]
+    );
+    let toasts: Vec<String> = h.state().state.toasts.iter().map(|t| t.text.clone()).collect();
+    assert!(toasts.iter().any(|t| t == "Your approval: an agent is being started to hear it"), "{toasts:?}");
+}
+
+#[test]
 fn a_second_press_before_the_answer_sends_nothing() {
     let (app, tx) = engine_home(&caps());
     let mut h = harness(app);

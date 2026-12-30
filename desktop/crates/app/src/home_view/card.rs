@@ -321,6 +321,9 @@ pub(super) fn head(ui: &mut Ui, c: &LineCtx, l: &Line, shown: Zone, cut: &mut bo
                     review::badge(ui, t, verdict);
                 }
                 let mut text = fact(c, l, shown);
+                if l.approval_unheard().is_some() {
+                    text = format!("⚠ no agent heard your approval · {text}");
+                }
                 if l.more > 0 {
                     text.push_str(&format!("  +{}", l.more));
                 }

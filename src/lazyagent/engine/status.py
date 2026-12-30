@@ -1484,6 +1484,10 @@ class StatusProjection:
             risk = self._engine.owner_review.public(facts.key, facts.worktree_path, facts.pr, now)
             if risk is not None:
                 rows[facts.key]["risk_review"] = risk
+            approval = self._engine.overlay.owner_approvals.get(facts.key)
+            unheard = self._engine.owner_approvals.delivery.unheard(approval) if approval else None
+            if unheard is not None:
+                rows[facts.key]["approval_unheard"] = unheard
             if stale:
                 # Stale rows fold at the end of In flight: what would be lost.
                 statuses = getattr(self._engine, "git_statuses", None) or {}
