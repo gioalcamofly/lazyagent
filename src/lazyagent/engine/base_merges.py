@@ -254,6 +254,30 @@ class BaseMerges:
         merges = sum(clean for clean, _ in verdicts)
         return len(commits) - merges, merges, sum(why == GENERATED for _, why in verdicts)
 
+    def changed_since(self, root: str, since: str, head: str,
+                      base: str) -> tuple[bool, list[str] | None] | None:
+        """``(as is, files)``: whether ``head`` is ``since`` with nothing but
+        clean merges of the base, and the files the branch's own commits
+        after ``since`` changed. Merge commits and the base's commits are
+        left out; so is a rebased commit whose patch ``since`` had. ``files``
+        is None when git cannot tell (``since`` is gone); None: ``head`` or
+        the base is not here."""
+        if not _is_sha(since) or not _is_sha(head) or not base or base.startswith("-") \
+                or not self._have(root, head):
+            return None
+        refs = self._base_refs(root, base)
+        if not refs:
+            return None
+        code, out = self._git(root, [
+            "log", "--no-show-signature", "--no-merges", "--cherry-pick", "--right-only",
+            "--no-renames", "--name-only", "--format=", "-z", f"{since}...{head}",
+            "--not", *refs])
+        if code != 0:
+            return False, None
+        files = sorted({f.strip("\n") for f in out.split("\0")} - {""})
+        as_is = not files and self.moved_only_by_base_merges(root, since, head, base) is not None
+        return as_is, files
+
     def commit_list(self, root: str, since: str | None, head: str,
                     base: str) -> list[dict[str, str | None]] | None:
         """The commits on ``head`` after ``since`` (None: the PR's own, all

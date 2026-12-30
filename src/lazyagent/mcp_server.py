@@ -1452,6 +1452,48 @@ async def review_verdict_report(
 
 
 @mcp.tool()
+async def review_feedback(
+    text: str,
+    paths: list[str] | None = None,
+    questions: list[dict] | None = None,
+    outside: list[str] | None = None,
+) -> dict:
+    """Record what the user asked to change in your PR after a reviewer
+    agent's verdict on it.
+
+    When to use: the user (or an orchestrator, in their words) asks for a
+    change or answers a question after a reviewer's verdict. Call it once per
+    request, before you change code. rules_explain(key) has the verdict
+    (risk_review.record): its critical paths and question ids. It only keeps
+    a record, to learn which checks are worth the user's time; it asks and
+    approves nothing.
+
+    For your own work item only; a reviewer is refused, and so is a PR with
+    no verdict (go on with the change then). It goes with the verdict of the
+    PR's head, else with the newest FOCUSED or FULL one.
+
+    Args:
+        text: The user's request, short (at most 500 characters).
+        paths: The verdict's critical paths it touches, each exactly as its
+            "path" (no lines).
+        questions: The verdict's questions it answers: [{"id": "Q1",
+            "changed": false}], changed false when no code changes for it.
+        outside: What it touches that no critical path covers, as "path" or
+            "path:lines", e.g. ["src/y.py:10-20"].
+        At least one of paths, questions and outside. A path or an id the
+        verdict does not have is refused, with those it has: correct it and
+        call again.
+
+    Returns:
+        Object with verdict_id, sha (the commit the verdict is of) and
+        feedback (the entry kept).
+    """
+    params: dict[str, Any] = {"text": text, "paths": paths or [], "questions": questions or [],
+                              "outside": outside or []}
+    return await _get_client().call("review_feedback", _add_caller(params))
+
+
+@mcp.tool()
 async def request_decision(
     question: str,
     options: list[dict],

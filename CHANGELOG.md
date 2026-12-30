@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   each critical path's diff hunk and its question. The engine keeps a copy as
   long as the verdict (`page_url`), and the REVIEWER card's "Open the review
   page" opens it, only for a verdict on the current head
+- New MCP tool `review_feedback`: when you ask for a change after a reviewer's
+  verdict, the branch's agent records which critical paths and questions it is
+  about, and what it touches outside them. With your approval the verdict also
+  keeps `owner_outcome` (`approved_as_is` or `approved_after_changes`), the
+  files the branch's own commits changed since, and whether each request agrees
+  with them. `lazyagent status --why` shows it; you click nothing
 - Risk-based owner review: with `[review.reviewer] enabled = true` and an
   `instruction`, a reviewer agent reads each draft PR of yours once its agent
   has reported a summary, and says how closely you have to look (`AUTO_OK`,

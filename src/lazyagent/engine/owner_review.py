@@ -38,6 +38,16 @@ then starts a **reviewer**: a second agent in the same worktree (kind
 - **Seen** (:meth:`seen`): the user takes an ``AUTO_OK`` without a review of
   their own. It is an owner approval of that head, marked ``seen_auto_ok``
   with the verdict's id, and reaches the agent as any other.
+- **What the user made of it**, kept with the verdict, with no click of
+  theirs. ``feedback``: each change they asked for, as the branch's agent
+  reports it (``review_feedback``: the critical paths and questions it is
+  about, and what it touches outside them). ``owner_outcome``, from the first
+  approval after it: ``approved_as_is`` (the same head, or only clean merges
+  of the base since) or ``approved_after_changes``. ``changed_files``: what
+  the branch's own commits changed between the verdict and the
+  ``approved_sha``, by local git; each feedback entry is ``consistent`` when
+  they include something it names, or it asked for no change. No outcome when
+  the approved head is not in the local repo.
 
 A verdict is about one commit. Any new head makes it stale, a clean merge of
 the base included: the reviewer looks again.
@@ -49,6 +59,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -57,6 +68,7 @@ from lazyagent.config import DEFAULT_REVIEWER_MODEL
 from lazyagent.engine import artifact_pages
 from lazyagent.engine import hierarchy as hierarchy_mod
 from lazyagent.engine.artifact_pages import KEEP
+from lazyagent.engine.base_merges import BaseMerges
 from lazyagent.engine.events import AGENT_EXITED
 from lazyagent.engine.notes import _atomic_write
 from lazyagent.engine.overlay import one_line
@@ -197,6 +209,44 @@ def _overrides(value: Any) -> list[dict[str, Any]]:
     plain = [{k: v if isinstance(v, str) or v is None else json.dumps(v) for k, v in o.items()}
              if isinstance(o, dict) else o for o in _list(value, "overrides")]
     return _objects(plain, "overrides", ("check",), ("team_value", "stage_value"))
+
+
+def check_feedback(params: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    """The payload of ``review_feedback``, checked against the verdict it is
+    about: every path and question id must be one of its own."""
+    text = _text(params.get("text"), "text", TEXT_CHARS, required=True)
+    paths, outside = ([_text(p, f"{name}[{i}]", TEXT_CHARS, required=True)
+                       for i, p in enumerate(_list(params.get(name), name))]
+                      for name in ("paths", "outside"))
+    raw = _list(params.get("questions"), "questions")
+    questions = _objects(raw, "questions", ("id",), ())
+    for i, question in enumerate(questions):
+        question["changed"] = raw[i].get("changed")
+        if type(question["changed"]) is not bool:
+            raise ValueError(f"questions[{i}].changed must be a boolean")
+    wrong = []
+    for what, given, known in (
+            ("critical path", paths, [p["path"] for p in record["critical_paths"]]),
+            ("question", [q["id"] for q in questions], [q["id"] for q in record["questions"]])):
+        unknown = [g for g in given if g not in known]
+        if unknown:
+            wrong.append(f"no {what} {', '.join(unknown)} (it has: {', '.join(known) or 'none'})")
+    if wrong:
+        raise ValueError(f"The verdict of {record['sha'][:7]} has {'; '.join(wrong)}. "
+                         "What no critical path covers goes in outside.")
+    if not (paths or questions or outside):
+        raise ValueError("Say what the request touches: paths, questions or outside")
+    return {"text": text, "paths": paths, "questions": questions, "outside": outside}
+
+
+def _consistent(entry: dict[str, Any], files: list[str]) -> bool:
+    """Whether the commits that followed ``entry`` changed something it
+    names, or it asked for no change."""
+    named = [re.sub(r":\d[\d,:-]*$", "", p).removeprefix("./").rstrip("/")
+             for p in (*entry["paths"], *entry["outside"])]
+    if any(f == n or f.startswith(f"{n}/") for n in named for f in files):
+        return True
+    return bool(entry["questions"]) and not any(q["changed"] for q in entry["questions"])
 
 
 def check_verdict(params: dict[str, Any]) -> dict[str, Any]:
@@ -343,6 +393,9 @@ class OwnerReview:
         # one (an ended agent's notes, which have it too, go when empty).
         self._noted: dict[tuple[str, str], str] = {}
         self._last: dict[str, str] = {}
+        # What an approved head changed since a verdict: local git only.
+        self._merges = BaseMerges(fetch=False)
+        self._merges.paths_of = lambda: engine.worktree_service.base_merges.generated_paths
         engine.events.subscribe(self._on_exit, (AGENT_EXITED,))
 
     @property
@@ -784,6 +837,10 @@ class OwnerReview:
         if record is not None:
             record["owner"][what] = {"at": self._engine.status.clock(), **extra}
             self.store.save()
+        if what in ("seen", "approved"):
+            self._judge(key, sha)
+        elif what == "revoked":
+            self._unjudge(key, sha)
 
     def undid(self, key: str, sha: str) -> None:
         """An approval undone right after it was given: as if never made."""
@@ -792,6 +849,87 @@ class OwnerReview:
             for what in ("seen", "approved"):
                 record["owner"].pop(what, None)
             self.store.save()
+        self._unjudge(key, sha)
+
+    async def feedback(self, path: str, agent_id: str, key: str,
+                       params: dict[str, Any]) -> dict[str, Any]:
+        """``review_feedback``: what the user asked to change after reading
+        the verdict of the PR's head, else its newest FOCUSED or FULL one."""
+        engine = self._engine
+        pr = await engine.worktree_service.ensure_pr_info(path, refresh=True)
+        record = self.store.of_head(key, pr)
+        if record is None and pr is not None:
+            record = max((r for r in self.store.records.get(key, {}).values()
+                          if r["pr"] == pr.number and r["verdict"] in ("FOCUSED", "FULL")),
+                         key=lambda r: r["at"], default=None)
+        if record is None:
+            raise ValueError(f"{key} has no reviewer verdict the user could have read: "
+                             "nothing to record, go on with the change")
+        entry = {"at": engine.status.clock(), "agent_id": agent_id,
+                 **check_feedback(params, record), "sha_at": pr.head_sha}
+        record.setdefault("feedback", []).append(entry)
+        # An approval before it was not the last word.
+        self._clear_outcome(record)
+        self.store.save()
+        engine.status.mark_dirty()
+        return {"verdict_id": record["id"], "sha": record["sha"], "feedback": dict(entry)}
+
+    def _judge(self, key: str, head: str) -> None:
+        """The user approved ``head``: what that says of each verdict of the
+        PR with no outcome yet (the first approval after it decides)."""
+        engine = self._engine
+        path = engine.status.path_of(key)
+        pr = engine.get_pr_info(path) if path is not None else None
+        if pr is None or pr.head_sha != head:
+            return
+        older = []
+        for record in self.store.records.get(key, {}).values():
+            if record["pr"] != pr.number or record.get("owner_outcome"):
+                continue
+            if record["sha"] == head:
+                self._set_outcome(record, head, True, [])
+            else:
+                older.append(record)
+        self.store.save()
+        if older:
+            engine._spawn(self._compare(key, older, head, pr.base_ref))
+
+    async def _compare(self, key: str, records: list[dict[str, Any]], head: str,
+                       base: str) -> None:
+        root = self._engine.repo_root or ""
+        found = await asyncio.to_thread(lambda: [
+            self._merges.changed_since(root, r["sha"], head, base) for r in records])
+        # Taken back meanwhile?
+        standing = self._engine.overlay.owner_approvals.get(key) or {}
+        if standing.get("sha") != head:
+            return
+        for record, changed in zip(records, found):
+            if changed is not None:
+                self._set_outcome(record, head, *changed)
+        self.store.save()
+        self._engine.status.mark_dirty()
+
+    @staticmethod
+    def _set_outcome(record: dict[str, Any], head: str, as_is: bool,
+                     files: list[str] | None) -> None:
+        record.update(owner_outcome="approved_as_is" if as_is else "approved_after_changes",
+                      approved_sha=head, changed_files=files)
+        for entry in record.get("feedback") or ():
+            entry["consistent"] = None if files is None else _consistent(entry, files)
+
+    @staticmethod
+    def _clear_outcome(record: dict[str, Any]) -> None:
+        for name in ("owner_outcome", "approved_sha", "changed_files"):
+            record.pop(name, None)
+        for entry in record.get("feedback") or ():
+            entry.pop("consistent", None)
+
+    def _unjudge(self, key: str, head: str) -> None:
+        """The approval of ``head`` was taken back: so is what it said."""
+        for record in self.store.records.get(key, {}).values():
+            if record.get("approved_sha") == head:
+                self._clear_outcome(record)
+        self.store.save()
 
     def comments_sent(self, path: str) -> None:
         """The user sent review comments to an agent in ``path``."""
@@ -878,6 +1016,10 @@ class OwnerReview:
                                   questions=len(record["questions"]),
                                   overrides=record.get("overrides") or [],
                                   page_url=record.get("page_url"))
+            if record.get("feedback"):
+                out["verdict"]["feedback"] = len(record["feedback"])
+            if record.get("owner_outcome"):
+                out["verdict"]["owner_outcome"] = record["owner_outcome"]
         out["seen_ok"] = bool(
             waits and current and record["verdict"] == AUTO_OK
             and key in self._engine.overlay.summaries and not self._approved(key, pr))
@@ -899,4 +1041,9 @@ class OwnerReview:
         record = self.store.latest(key, pr)
         if out is not None and record is not None:
             out["record"] = dict(record)
+            # A change the user asked for has a new verdict by now.
+            earlier = [dict(r) for r in self.store.records[key].values()
+                       if r is not record and r["pr"] == record["pr"] and r.get("feedback")]
+            if earlier:
+                out["earlier"] = sorted(earlier, key=lambda r: r["at"], reverse=True)
         return out

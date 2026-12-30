@@ -62,6 +62,10 @@ summary: what changed, why, how you checked it and what to look at (markdown, \
 at most 1500 characters). A longer page is optional: artifact_path for a local \
 self-contained .html file (inline CSS/SVG, no network), or artifact_url for a \
 hosted one. A reviewer agent then reads the PR; leave the worktree clean and pushed.
+- When the user asks for a change after a reviewer's verdict (themselves or \
+through an orchestrator), call review_feedback before you change code: the \
+critical paths and questions it touches, the questions it answers without a \
+change, and what it touches outside them.
 """
 
 

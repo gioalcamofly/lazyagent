@@ -1503,6 +1503,26 @@ Verdicts are kept for 180 days in lazyagent's state directory, after the
 worktree is gone too, each with what you did on that head: seen, approved,
 review comments sent to the agent, approval taken back.
 
+**What you made of a verdict** is kept with it too, so you can tell later which
+checks were worth your time. You click nothing:
+
+- `feedback`: when you ask for a change after a verdict, the branch's agent
+  reports it with `review_feedback` before it changes code: your request, the
+  critical paths and questions it is about (`changed: false` for one answered
+  with no code change), and what it touches outside them. The worker prompt asks
+  for it while the reviewer is on; a `worker_preamble` of your own has to ask
+  for it too.
+- `owner_outcome`: `approved_as_is` when the head you approve is the verdict's,
+  or has only clean merges of the base since; else `approved_after_changes`.
+  The first approval after the verdict decides; taking it back, or asking for
+  another change, clears it until you approve again. When that head is not in
+  your local repository there is none.
+- `changed_files`: what the branch's own commits changed between the two, merges
+  and the base's commits left out. A `feedback` entry is `consistent` when they
+  include a file it names, or when it only has questions that needed no change.
+
+`lazyagent status --why <branch>` shows them under the review.
+
 In `rules.toml` the verdict is a fact like any other. For example, lines that
 say how closely to look, for PRs into a project's branch:
 
@@ -1580,6 +1600,7 @@ lazyagent ships an MCP server (`lazyagent mcp`) that exposes its worktree and ag
 | `list_events` | Status changes since a cursor (to wait on agents) |
 | `list_restorable` / `restore_agents` / `dismiss_restorable` | The agents an earlier engine left: list, bring back, stop offering |
 | `review_verdict_report` | A reviewer agent's verdict on a draft PR ("Risk-based owner review"); refused to any other agent |
+| `review_feedback` | What you asked to change after a reviewer's verdict: the critical paths and questions it is about, and what it touches outside them. Only for the agent's own item |
 | `review_reply` | An agent's answer to a review comment or question from the desktop Diff view (the `comment_id` its prompt gave); shown under the code. Only the agent the comment was sent to may answer it |
 
 Agents that lazyagent itself spawns (worktree agents and the orchestrator) get the server wired up automatically, under the name `lazyagent_app` and running the same lazyagent as the app, so a `lazyagent` server you register yourself can't shadow it. To drive lazyagent from a `claude` session you start by hand, register it once at user scope:
