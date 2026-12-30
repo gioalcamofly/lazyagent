@@ -1,0 +1,45 @@
+{
+  "case": "review_feedback/recorded",
+  "method": "review_feedback",
+  "params": {
+    "caller": "tok-writer",
+    "outside": [
+      "docs/guide.md:1-9"
+    ],
+    "paths": [
+      "docs/index.md"
+    ],
+    "questions": [
+      {
+        "changed": false,
+        "id": "Q1"
+      }
+    ],
+    "text": "Link the guide too"
+  },
+  "response": {
+    "id": "req-1",
+    "result": {
+      "feedback": {
+        "agent_id": "a1",
+        "at": 1700000000.0,
+        "outside": [
+          "docs/guide.md:1-9"
+        ],
+        "paths": [
+          "docs/index.md"
+        ],
+        "questions": [
+          {
+            "changed": false,
+            "id": "Q1"
+          }
+        ],
+        "sha_at": "dddddddddddddddddddddddddddddddddddddddd",
+        "text": "Link the guide too"
+      },
+      "sha": "dddddddddddddddddddddddddddddddddddddddd",
+      "verdict_id": "v1"
+    }
+  }
+}

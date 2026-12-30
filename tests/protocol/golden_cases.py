@@ -1350,6 +1350,29 @@ async def _():
                        {**VERDICT, "page_path": "review.html"})
 
 
+FEEDBACK = {
+    "text": "Link the guide too", "paths": ["docs/index.md"],
+    "questions": [{"id": "Q1", "changed": False}], "outside": ["docs/guide.md:1-9"],
+}
+
+
+async def _feedback(**params):
+    engine = _reviewed_engine()
+    engine._tokens["tok-writer"] = ("/tmp/repo-docs", "a1")
+    await _call(engine, "review_verdict_report", VERDICT)
+    return await _call(engine, "review_feedback", {**FEEDBACK, "caller": "tok-writer", **params})
+
+
+@case("review_feedback/recorded")
+async def _():
+    return await _feedback()
+
+
+@case("review_feedback/error_unknown_path")
+async def _():
+    return await _feedback(paths=["docs/other.md"])
+
+
 @case("owner_seen/auto_ok")
 async def _():
     engine = _reviewed_engine()

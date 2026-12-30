@@ -459,7 +459,7 @@ def test_the_skill_names_only_real_tools_and_agrees_with_the_preamble():
     skill = prompts.render_skill("0.8.0")
     tools = {"status_report", "request_decision", "decision_withdraw", "notes_read", "notes_append",
              "notes_replace_section", "status_list", "orchestrator_hold", "orchestrator_release",
-             "decision_escalate", "rules_explain", "rules_catalog", "list_worktrees"}
+             "decision_escalate", "review_feedback", "rules_explain", "rules_catalog", "list_worktrees"}
     for tool in tools:
         assert f"`{tool}" in skill or f"{tool}(" in skill, tool
         assert callable(getattr(mcp_server, tool)), tool

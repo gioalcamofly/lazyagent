@@ -215,7 +215,7 @@ FEATURES: tuple[str, ...] = (
     # status_report delegation, row delegation rule / waits.
     "rule_delegation",
     # Risk-based owner review (engine/owner_review.py): owner_seen,
-    # review_verdict_report, status_report summary; row summary and
+    # review_verdict_report, review_feedback, status_report summary; row summary and
     # risk_review, rules_explain risk_review; the agent kind reviewer.
     "owner_review",
 )

@@ -991,11 +991,14 @@
             "critical_paths": {"type": "integer", "description": "How many; rules_explain has them."},
             "questions": {"type": "integer"},
             "page_url": {"type": ["string", "null"], "description": "The file:// URL of the engine's copy of the page the reviewer attached (page_path)."},
-            "overrides": {"type": "array", "description": "The team's checks the review stage judged by a value of its own.", "items": {"type": "object", "required": ["check", "team_value", "stage_value"], "properties": {"check": {"type": "string"}, "team_value": {"type": "string"}, "stage_value": {"type": "string"}}}}
+            "overrides": {"type": "array", "description": "The team's checks the review stage judged by a value of its own.", "items": {"type": "object", "required": ["check", "team_value", "stage_value"], "properties": {"check": {"type": "string"}, "team_value": {"type": "string"}, "stage_value": {"type": "string"}}}},
+            "feedback": {"type": "integer", "description": "How many changes the user asked for after it (review_feedback); absent when none."},
+            "owner_outcome": {"enum": ["approved_as_is", "approved_after_changes"], "description": "Absent until the user approves."}
           }
         },
         "seen_ok": {"type": "boolean", "description": "owner_seen would take it: AUTO_OK on the head, a summary, not approved yet."},
-        "record": {"$ref": "#/$defs/review_verdict", "description": "rules_explain only: the verdict, whole."}
+        "record": {"$ref": "#/$defs/review_verdict", "description": "rules_explain only: the verdict, whole."},
+        "earlier": {"type": "array", "items": {"$ref": "#/$defs/review_verdict"}, "description": "rules_explain only: the PR's other verdicts with feedback, newest first; absent when none."}
       }
     },
     "review_verdict": {
@@ -1024,8 +1027,43 @@
         "started_at": {"type": "number"},
         "attempt": {"type": "integer", "minimum": 1},
         "owner": {"type": "object", "description": "What the user did on that head: seen, approved, changes (review comments sent to the agent), revoked, each {at, source?}."},
-        "superseded_by": {"type": "string", "description": "The head that made it stale."}
+        "superseded_by": {"type": "string", "description": "The head that made it stale."},
+        "feedback": {"type": "array", "items": {"$ref": "#/$defs/review_feedback_entry"}, "description": "What the user asked to change after it, oldest first; absent when nothing."},
+        "owner_outcome": {"enum": ["approved_as_is", "approved_after_changes"], "description": "By the first approval after it: as is is the same head, or only clean merges of the base since. Absent until then, or when the approved head is not in the local repo."},
+        "approved_sha": {"type": "string", "description": "With owner_outcome: the head approved."},
+        "changed_files": {"type": ["array", "null"], "items": {"type": "string"}, "description": "With owner_outcome: what the branch's own commits changed from sha to approved_sha, merges and the base's commits left out; null when git could not tell."}
       }
+    },
+    "review_feedback_entry": {
+      "type": "object",
+      "required": ["at", "agent_id", "text", "paths", "questions", "outside", "sha_at"],
+      "properties": {
+        "at": {"type": "number"},
+        "agent_id": {"type": "string"},
+        "text": {"type": "string"},
+        "paths": {"type": "array", "items": {"type": "string"}, "description": "Critical paths of the verdict."},
+        "questions": {"type": "array", "items": {"type": "object", "required": ["id", "changed"], "properties": {"id": {"type": "string"}, "changed": {"type": "boolean", "description": "false: answered with no code change."}}}},
+        "outside": {"type": "array", "items": {"type": "string"}, "description": "path[:lines] no critical path covers."},
+        "sha_at": {"type": "string", "description": "The PR's head when it was reported."},
+        "consistent": {"type": ["boolean", "null"], "description": "Set with owner_outcome: changed_files has something it names, or its questions all needed no change; null when changed_files is."}
+      }
+    },
+    "review_feedback.params": {
+      "type": "object",
+      "required": ["text"],
+      "description": "Feature owner_review. Only with the token of an agent that works on the item (not its reviewer); kept with the verdict of the PR's head, else its newest FOCUSED or FULL one. At least one of paths, questions and outside; an unknown path or id is refused.",
+      "properties": {
+        "text": {"type": "string", "description": "The user's request, clipped at 500 characters."},
+        "paths": {"type": ["array", "null"], "items": {"type": "string"}},
+        "questions": {"type": ["array", "null"], "items": {"type": "object", "required": ["id", "changed"], "properties": {"id": {"type": "string"}, "changed": {"type": "boolean"}}}},
+        "outside": {"type": ["array", "null"], "items": {"type": "string"}},
+        "caller": {"$ref": "#/$defs/notes_caller"}
+      }
+    },
+    "review_feedback.result": {
+      "type": "object",
+      "required": ["verdict_id", "sha", "feedback"],
+      "properties": {"verdict_id": {"type": "string"}, "sha": {"type": "string"}, "feedback": {"$ref": "#/$defs/review_feedback_entry"}}
     },
     "review_verdict_report.params": {
       "type": "object",

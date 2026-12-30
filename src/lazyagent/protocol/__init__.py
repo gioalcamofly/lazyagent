@@ -101,10 +101,11 @@ LEGACY_METHODS: tuple[str, ...] = (
     # socket for the owner_approve MCP tool and the CLI.
     "owner_approve",
     "owner_approval_revoke",
-    # Risk-based owner review: the reviewer's verdict (MCP) and the user
-    # taking an AUTO_OK (the CLI).
+    # Risk-based owner review: the reviewer's verdict and what the user asked
+    # to change after it (MCP), and the user taking an AUTO_OK (the CLI).
     "owner_seen",
     "review_verdict_report",
+    "review_feedback",
     # Answers from Home and the orchestrator's log (proposal 0013 I4e).
     "approval_answer",
     "question_answer",

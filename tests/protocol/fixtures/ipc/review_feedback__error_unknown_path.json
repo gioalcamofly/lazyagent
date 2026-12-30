@@ -1,0 +1,27 @@
+{
+  "case": "review_feedback/error_unknown_path",
+  "method": "review_feedback",
+  "params": {
+    "caller": "tok-writer",
+    "outside": [
+      "docs/guide.md:1-9"
+    ],
+    "paths": [
+      "docs/other.md"
+    ],
+    "questions": [
+      {
+        "changed": false,
+        "id": "Q1"
+      }
+    ],
+    "text": "Link the guide too"
+  },
+  "response": {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "The verdict of ddddddd has no critical path docs/other.md (it has: docs/index.md). What no critical path covers goes in outside."
+    },
+    "id": "req-1"
+  }
+}

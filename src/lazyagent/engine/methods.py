@@ -343,6 +343,7 @@ class EngineMethods:
             "owner_approval_revoke": self.owner_approval_revoke,
             "owner_seen": self.owner_seen,
             "review_verdict_report": self.review_verdict_report,
+            "review_feedback": self.review_feedback,
             "approval_answer": self.approval_answer,
             "question_answer": self.question_answer,
             "orchestrator_actions": self.orchestrator_actions,
@@ -2415,6 +2416,15 @@ class EngineMethods:
             raise ValueError("review_verdict_report needs the token of a reviewer the engine "
                              "started")
         return {"verdict": await self._engine.owner_review.report(slot, params)}
+
+    async def review_feedback(self, params: dict) -> Any:
+        """What the user asked to change after a reviewer's verdict on the
+        PR of the caller's own work item, kept with that verdict
+        (engine/owner_review.py). Params: text, paths (critical paths of the
+        verdict), questions ([{id, changed}]), outside (path[:lines]), caller
+        (the token of the agent that does the work)."""
+        path, agent_id, key = self._worker(params, "review_feedback")
+        return await self._engine.owner_review.feedback(path, agent_id, key, params)
 
     def _approval_key(self, params: dict) -> str:
         """A live work item key from ``key``: the key itself, a branch, or

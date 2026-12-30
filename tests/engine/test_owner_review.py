@@ -706,6 +706,7 @@ async def test_the_config_and_its_defaults(tmp_path):
 
 async def test_workers_are_told_about_the_summary_only_when_it_is_on():
     assert "summary" in compose_worker_preamble(config())
+    assert "review_feedback" in compose_worker_preamble(config())
     assert compose_worker_preamble(config(enabled=False)) == compose_worker_preamble(Config())
 
 

@@ -150,6 +150,10 @@ def format_explain(result: dict[str, Any]) -> str:
                        f"{o['team_value']} for the team")
         for missing in record.get("missing") or ():
             out.append(f"         missing: {missing}")
+        _feedback(out, record)
+        for old in risk.get("earlier") or ():
+            out.append(f"         before, {old['verdict']} on {old['sha'][:7]}:")
+            _feedback(out, old)
     ci = result.get("ci")
     if ci:
         out.append("  CI     " + ("unrelated: " + ci["summary"] if ci["unrelated"] is True
@@ -181,6 +185,26 @@ def format_explain(result: dict[str, Any]) -> str:
             if a.get("facts"):
                 _facts(out, None, a["facts"], indent="        ")
     return "\n".join(out)
+
+
+def _feedback(out: list[str], record: dict[str, Any]) -> None:
+    """What the user asked to change after a verdict, and how it ended."""
+    for f in record.get("feedback") or ():
+        out.append(f"         you asked: {f['text']}")
+        parts = [f"paths {', '.join(f['paths'])}"] if f["paths"] else []
+        if f["questions"]:
+            parts.append("questions " + ", ".join(
+                f"{q['id']} ({'changed' if q['changed'] else 'no change'})"
+                for q in f["questions"]))
+        if f["outside"]:
+            parts.append(f"outside {', '.join(f['outside'])}")
+        if f.get("consistent") is not None:
+            parts.append("consistent with the commits" if f["consistent"]
+                         else "not consistent with the commits")
+        out.append(f"           {' · '.join(parts)}")
+    if record.get("owner_outcome"):
+        out.append(f"         outcome: {record['owner_outcome'].replace('_', ' ')} "
+                   f"({record['approved_sha'][:7]})")
 
 
 def _facts(out: list[str], title: str | None, facts: list[dict[str, Any]],
